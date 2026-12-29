@@ -1,4 +1,4 @@
-// The view normalization of the browser gives what Python gives (golden/view-stats.json, written by hwseg.evaluate.normalize.view_stats_golden).
+// The view normalization of the browser gives what Python gives (golden/view-stats.json, written by allineate.evaluate.normalize.view_stats_golden).
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { viewStatsOrNull } from '../src/index.js';
@@ -8,7 +8,7 @@ const golden = JSON.parse(fs.readFileSync(new URL('./golden/view-stats.json', im
 };
 
 describe('view normalization parity with Python (#157)', () => {
-  it('viewStats gives the p01 / p99 of hwseg.evaluate.normalize.view_stats on the recorded inputs', () => {
+  it('viewStats gives the p01 / p99 of allineate.evaluate.normalize.view_stats on the recorded inputs', () => {
     const cases = Object.entries(golden.viewStats);
     expect(cases.length).toBeGreaterThanOrEqual(5);
     for (const [name, c] of cases) {

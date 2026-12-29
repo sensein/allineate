@@ -5,7 +5,7 @@
 // writer breaks this test.
 // After a deliberate change, rewrite the file with WRITE_RUN_PARAM_FIXTURES=1 (then prettier) and say so in the pull request.
 import fs from 'node:fs';
-import { imageSource, SegmentationStore, type LayerSpec } from '@hwseg/core';
+import { imageSource, SegmentationStore, type LayerSpec } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
   boxAt,
@@ -21,7 +21,7 @@ import {
 } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
-const reg = read<RegistryLike>('demo/models/registry.json');
+const reg = read<RegistryLike>('packages/app/site/models/registry.json');
 const strip = read<{ strips: { zarr: string; levels: Level[] }[] }>('docs/models/gates/reference_strips.json').strips[0]!;
 const levels = strip.levels;
 const L0 = levels[0]!;

@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from hwseg import slurm
-from hwseg import snapshot as S
+from allineate import slurm
+from allineate import snapshot as S
 
 PI = "pi" + "_someone"          # a made-up PI partition
 

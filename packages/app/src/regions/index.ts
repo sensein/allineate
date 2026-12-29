@@ -1,7 +1,7 @@
 // Labels and brain regions as a layer over an image (issue #419): off until a person or a link switches it on. The files are those of the
 // dataset (find.ts); they are read whole (zarr.ts), drawn over the viewer (layer.ts), and said to be what they are (facts.ts). Its controls
 // stand in the Display panel. A region that is wrong is marked with the tools of Annotate, like anything else on the image.
-import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@hwseg/core';
+import { slabWarp, textUpTo, type JoinTable, type KnotRow, type LayerSpec } from '@allineate/core';
 import { getJson } from '../dandi.js';
 import type { PointerAt } from '../modes/at-pointer.js';
 import { h } from '../modes/dom.js';

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where the photo of a section lies in the space of each slab -> demo/photo-places.json, which the views of a slab read (issue #306).
+"""Where the photo of a section lies in the space of each slab -> packages/app/site/photo-places.json, which the views of a slab read (issue #306).
 
   python scripts/photo_places.py --table registration.tsv --others others.json --neighbors neighbors.tsv --strips strip_corrections.tsv \
       --photos <folder> --transforms transforms.json
@@ -8,7 +8,7 @@ registration.tsv: one row per slab, stain and acquisition, on the photo of its o
 sections, for slabs that may show another one than their number says; neighbors.tsv: which photo each slab is most like. A matrix takes mm of the slab, with the strips at the corrected places,
 to mm of the photo as it is stored, turned by 180 degrees. strip_corrections.tsv: the same strips where the files put them and where they
 belong. For the page without even illumination the matrix is brought back to the places of the files: a shift, and one that grows along the
-strips; strips that lie far off are named. With even illumination on, the page has the strips at the corrected places (demo/joins.json) and
+strips; strips that lie far off are named. With even illumination on, the page has the strips at the corrected places (packages/app/site/joins.json) and
 moves the whole slab a little: `page` is the matrix for that, the same for all stains, from the stain that fits best. The photos are read
 for their size and for how the camera was held, since a browser shows them upright. When the fit or the places are repeated, run it again.
 Needs the archive for the stated places.
@@ -31,9 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 from slab_places import stated  # noqa: E402
 
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
-OUT = ROOT / "demo" / "photo-places.json"
+OUT = ROOT / "packages" / "app" / "site" / "photo-places.json"
 HELD_OUT = {"155", "156", "157"}
 FAR = 1000  # um
 TURNED = {"108": None, "179": {"LEC", "NPY"}}  # slabs, or stains of a slab, that seem to have been imaged turned over
@@ -130,7 +130,7 @@ def main():
         if s["subject"] == "sub-MITU01" and s["y_with_stated_height_um"]:  # no place: a file with no part of the tissue
             strips[s["sample"], s["stain"], s["session"]].append(s)
     pixel = json.loads(arg.transforms.read_text())["sections"]
-    join = json.loads((ROOT / "demo" / "joins.json").read_text())
+    join = json.loads((ROOT / "packages" / "app" / "site" / "joins.json").read_text())
     likes = {(r["sample"], r["session"]): r for r in table(arg.neighbors) if "another" in r["verdict_of_slab"]}
     fits = defaultdict(list)  # (error, photo, group, row)
     versions = set()

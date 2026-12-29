@@ -12,9 +12,9 @@ import { JobScheduler, type SchedulerEvent } from './scheduler.js';
 
 export interface RuntimeOptions {
   registry: RegistryLike;
-  /** URL of the worker module (demo/runtime-worker.js); null runs every backend on the page */
+  /** URL of the worker module (packages/app/site/runtime-worker.js); null runs every backend on the page */
   workerUrl: string | URL | null;
-  /** directory of the model files (demo/models/) */
+  /** directory of the model files (packages/app/site/models/) */
   modelsBase: string;
   /** backends that must run on the page (Pyodide reads the view through the page's Python bridge) */
   pageBackends?: Record<string, Backend>;

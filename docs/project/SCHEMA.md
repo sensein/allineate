@@ -1,16 +1,16 @@
-# Project file format (`hwseg.project` 1.x)
+# Project file format (`allineate.project` 1.x)
 
 A project file holds a viewer session: the view, model runs, label documents, data sources, Python code and who saved it
 when. The user guide is [docs/user/PROJECT-FILE.md](../user/PROJECT-FILE.md). This page is the reference.
 
 | | |
 | --- | --- |
-| Schema id | `hwseg.project` |
+| Schema id | `allineate.project` |
 | Version | `1.1.0` (semantic versioning, see [Versions](#versions)); 1.1.0 added Annotate's settings in `view.ui.annotate` |
 | JSON Schema | [packages/annotate/schema/project-1.schema.json](../../packages/annotate/schema/project-1.schema.json) (draft 2020-12, for `project.json`) |
-| Reader and writer, browser | `packages/annotate/src/project.ts` (built to `demo/project.js`), zip handling in `packages/annotate/src/zip.ts` |
-| Reader and writer, Python | `src/hwseg/project.py` (`python -m hwseg.project info FILE`) |
-| Label documents | `hwseg.labels` 1.4.0 or later in 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
+| Reader and writer, browser | `packages/annotate/src/project.ts` (built to `packages/app/site/project.js`), zip handling in `packages/annotate/src/zip.ts` |
+| Reader and writer, Python | `src/allineate/project.py` (`python -m allineate.project info FILE`) |
+| Label documents | `allineate.labels` 1.4.0 or later in 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
 | File name | `*.allineate.zip` (a plain ZIP: any unzip tool opens it) |
 
 ## Layout
@@ -32,7 +32,7 @@ code/editor.py                                the Python panel's code (optional)
 
 ### Label documents
 
-`labels/<name>/document.json` is the JSON form of a `hwseg.labels` document (docs/labels/SCHEMA.md), with one change.
+`labels/<name>/document.json` is the JSON form of a `allineate.labels` document (docs/labels/SCHEMA.md), with one change.
 Each chunk record `{"data": <base64>, "sha256": ...}` becomes `{"file": "labels/<name>/chunks/<set>/<array>/<key>",
 "sha256": ...}`, and the array's `encoding` is `zlib` instead of `zlib+base64`. The chunk entry holds the bytes the
 base64 string decodes to. `sha256` is unchanged: the hash of the decompressed chunk, as in the JSON form.
@@ -44,7 +44,7 @@ open line is a `polyline` with its `plane`, a polygon or freehand region a `poly
 (`isTracedShape` in project.ts, `is_traced_shape` in project.py) for the save report and the summary.
 
 Readers turn the document back into the JSON form exactly as it was written. Number literals are kept as written (`26.0`
-stays `26.0`), so the document's `version.content_hash` still verifies in `hwseg.labels`.
+stays `26.0`), so the document's `version.content_hash` still verifies in `allineate.labels`.
 
 ### Names
 
@@ -57,9 +57,9 @@ Saving without names (the page's "include names" off) changes exactly these fiel
 | every annotation `author` (who drew a traced shape, label schema 1.2) | `anonymous` |
 | every annotation `properties.edited_by` (who edited a shape loaded from a file, in files before issue #451) | `anonymous` |
 | in every record of a shape (`properties.records`) and of the document (`records`, label schema 1.5.0): `by`, and of its history `author` and `from.annotator` (issue #451) | `anonymous` |
-| provenance `params.identity` (display names and the input records' own annotators, written by `hwseg.merge`) | removed (and `params` too, when nothing else is left in it) |
+| provenance `params.identity` (display names and the input records' own annotators, written by `allineate.merge`) | removed (and `params` too, when nothing else is left in it) |
 | provenance `params.exported_annotator` (where earlier merge drafts put the original annotator) | removed |
-| `version.author` and every `history[].author` | `anonymous`, except `hwseg.labels`: a version the library recorded when it read another form (a newer patch version of the label schema, issue #261) is not a person's |
+| `version.author` and every `history[].author` | `anonymous`, except `allineate.labels`: a version the library recorded when it read another form (a newer patch version of the label schema, issue #261) is not a person's |
 
 Everything else stays as written, and the save report lists what may still identify someone (`report.kept`, shown as
 "kept as written"): free text (provenance `notes`, version and history messages, the free-text labels of annotations,
@@ -69,14 +69,14 @@ label set names and shape ids of a merged document (`<task>__<id>`, `<id>/<shape
 `report.names` is true when any field in the table still holds a name.
 
 Annotators and shape authors are part of the content the hash covers, so when the document's version held
-(`hwseg.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
+(`allineate.labels.verify_version`), the writer records a new version: `number` + 1, `parent` the previous `content_hash`,
 `author` `anonymous`, `date` the save's `created`, and the message "names removed when the project was saved". The previous
 version moves to `history`. The document then still verifies, and the version chain continues. A version that did not hold
-before (edits since the last commit) is left as it was. The browser computes the hash as `hwseg.labels` does: SHA-256 of
+before (edits since the last commit) is left as it was. The browser computes the hash as `allineate.labels` does: SHA-256 of
 the canonical JSON (sorted keys, one-space indent) without `version` and `history`, numbers as written, of the document as
 it was written, with its own label schema version (`labelContentHash`, `labelVersionHolds`; `stored_hash`, `verify_stored`).
 The page writes each label document in the form it was read, so a document of a newer patch version keeps its version;
-`hwseg.labels` records one when it reads that form (docs/labels/SCHEMA.md, "Versions and diffs").
+`allineate.labels` records one when it reads that form (docs/labels/SCHEMA.md, "Versions and diffs").
 
 The browser writes the tracing module's export as `trace`. A project it loaded keeps all its label documents: saving it
 again writes every document under its own name, unchanged, and replaces only the one the page shows (`trace`, or else
@@ -88,18 +88,18 @@ without a format change.
 
 ```json
 {
- "schema": "hwseg.project",
+ "schema": "allineate.project",
  "schema_version": "1.1.0",
  "created": "2026-12-16T15:04:05Z",
  "created_by": "annotator name or null",
  "app": {"name": "allineate", "url": "https://sensein.group/allineate/"},
  "view": {
   "ui": {"stain": "YO", "sub": "MITU01", "sample": "98", "mode": "slab", "model": "unet3d_tissue", "...": "..."},
-  "neuroglancer": {"position": [], "layers": [{"name": "hwseg regions (hierarchical)", "type": "segmentation", "source": "run:0"}]}
+  "neuroglancer": {"position": [], "layers": [{"name": "allineate regions (hierarchical)", "type": "segmentation", "source": "run:0"}]}
  },
  "sources": [{"zarr": "<uuid>", "dandiset": "000108", "sub": "MITU01", "stain": "YO", "sample": "98", "layers": ["..."]}],
  "model_runs": [
-  {"layer": "hwseg regions (hierarchical)", "params": {"kind": "hregions", "level": 3, "...": "..."}, "code": null},
+  {"layer": "allineate regions (hierarchical)", "params": {"kind": "hregions", "level": 3, "...": "..."}, "code": null},
   {"layer": "py: blobs", "params": {"kind": "py", "name": "blobs", "view": {}}, "code": {"entry": "code/1f2e....py", "sha256": "...", "bytes": 512}},
   {"layer": null, "params": {"model": "cellpose", "...": "..."}, "code": null}
  ],
@@ -110,7 +110,7 @@ without a format change.
 
 | Key | Meaning |
 | --- | --- |
-| `schema`, `schema_version` | `hwseg.project` and `MAJOR.MINOR.PATCH`. |
+| `schema`, `schema_version` | `allineate.project` and `MAJOR.MINOR.PATCH`. |
 | `created` | ISO 8601 date or date-time of saving. Self-asserted. |
 | `created_by` | Who saved it (at most 200 characters), or `null` when names were left out. Self-asserted: there is no signature. |
 | `app` | The writer (`{name, url?}`) or `null`. |
@@ -120,7 +120,7 @@ without a format change.
 | `sources` | The DANDI zarr assets the view reads (`zarr` UUID, or `url` / `asset`), with the layers that read them and descriptive fields from `assets.json`. A file on the person's computer has `computer: true`, `folder` (the folder's name), `asset` (its path in the folder), `size` and `digest`. |
 | `model_runs[]` | `layer`: the view layer it backs, or `null` for a run kept for provenance only. `params`: the parameters the viewer's `SegmentationStore` computes the layer from (packages/core), without Python code. `code`: the Python code entry for `kind: "py"` runs, else `null`. `code_stripped: true`: saved without its code. Such a run backs no layer, and its layer was left out of the view. `params.kind: "shape-code"` with `layer: null`: `code` drafted shapes that a person kept (`properties.params.run.code_sha256` in the label document, equal to `params.code_sha256` and `code.sha256`). Each code is there once, and no reader runs it. The page takes only code for which the three agree and says how many others it left out. |
 | `labels[]` | `{name, entry}`, with `name` matching `[A-Za-z0-9_-]{1,64}` and `entry` equal to `labels/<name>/document.json`. |
-| label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `hwseg.labels`, `hwseg.project` and project.ts, the limit `hwseg.merge` keeps for `<task>__<author>` names (issue #130). |
+| label set names | `[A-Za-z0-9_-]{1,64}`: `SET_NAME_MAX` (64) in `allineate.labels`, `allineate.project` and project.ts, the limit `allineate.merge` keeps for `<task>__<author>` names (issue #130). |
 | `editor_code` | The Python panel's code (`code/editor.py`), or `null`. |
 
 A code reference is `{entry: "code/<name>.py", sha256: <64 hex>, bytes: <0..1 MiB>}`. Readers check the hash and that the
@@ -160,7 +160,7 @@ Rules a JSON Schema cannot express, which both readers check:
 - layer names are unique;
 - a `py` run that backs a layer has `code`;
 - `params` has no `code` key;
-- label documents: `hwseg.labels` 1.4.0 or later in 1.x (an older one: the file is not opened, with the reason), semantic sets with `uint8` labels and `uint16` provenance, instance sets with
+- label documents: `allineate.labels` 1.4.0 or later in 1.x (an older one: the file is not opened, with the reason), semantic sets with `uint8` labels and `uint16` provenance, instance sets with
   `uint32` labels, array shapes equal to `volume.shape`, chunk keys `i.j.k` (whole numbers without leading zeros) inside
   the chunk grid, every chunk entry decompressing to exactly its size and matching its SHA-256. One spelling per chunk
   means a document decodes to at most its grid: `volume.shape` times the bytes per voxel of its arrays.
@@ -168,7 +168,7 @@ Rules a JSON Schema cannot express, which both readers check:
 ## Limits
 
 Readers refuse files over these limits (`PROJECT_LIMITS` in project.ts, `LIMITS` in project.py, and for the label
-documents `hwseg.labels.LIMITS`). The label-document caps are checked before any chunk is decompressed; they also apply
+documents `allineate.labels.LIMITS`). The label-document caps are checked before any chunk is decompressed; they also apply
 to label files loaded on their own ([docs/labels/SCHEMA.md](../labels/SCHEMA.md#limits-on-files-from-others)), whose
 size cap is the JSON cap below (64 MiB):
 
@@ -181,7 +181,7 @@ size cap is the JSON cap below (64 MiB):
 | Compression ratio of a deflated entry | 1000:1 |
 | `project.json`, each `document.json`, a 0.x JSON project | 64 MiB |
 | Nesting of lists and objects in that JSON | 256 levels |
-| Decoded label voxels | each document at most its grid; all documents together 256 MiB in the page, 2 GiB in `hwseg` (checked before decompressing) |
+| Decoded label voxels | each document at most its grid; all documents together 256 MiB in the page, 2 GiB in `allineate` (checked before decompressing) |
 | Label documents | 16 |
 | Annotations per label document | 200,000 |
 | Label sets per label document | 64 |
@@ -197,13 +197,13 @@ size cap is the JSON cap below (64 MiB):
 ## Versions
 
 - **Same major version (1.x):** readable. A newer minor or patch version is accepted. Unknown keys are allowed
-  everywhere and kept in the manifest a reader returns. `hwseg.project.write_project` writes unknown top-level keys
+  everywhere and kept in the manifest a reader returns. `allineate.project.write_project` writes unknown top-level keys
   back. The page writes what it holds.
 - **Newer major version:** refused with a message naming the version.
-- **0.x (the single-JSON draft of `hwseg.labels.to_project`, 0.1.0):** migrated on read to 1.0.0, with a warning.
+- **0.x (the single-JSON draft of `allineate.labels.to_project`, 0.1.0):** migrated on read to 1.0.0, with a warning.
   Its `neuroglancer_state` becomes `view.neuroglancer`, its `labels` become the document `labels`, and its
   `model_runs` become runs with `layer: null` (provenance only).
-- A label file (`hwseg.labels`) given as a project is refused with a pointer to "Load labels". The page's drop zone loads
+- A label file (`allineate.labels`) given as a project is refused with a pointer to "Load labels". The page's drop zone loads
   it as labels.
 
 A change that old readers would misread (a key whose meaning changes, a new required key) needs a new major version and
@@ -212,11 +212,11 @@ a migration in both readers. Adding optional keys is a minor version. 1.1.0 adde
 ## Python
 
 ```python
-from hwseg import project
+from allineate import project
 
 p = project.read("session.allineate.zip")        # validated; raises project.ProjectError
 p.manifest, p.view, p.model_runs, p.sources, p.created, p.created_by
-p.labels                                         # {name: hwseg.labels.LabelDocument}
+p.labels                                         # {name: allineate.labels.LabelDocument}
 p.label_json                                     # {name: JSON form, numbers as written}
 p.code                                           # {entry: text}
 p.run_params(0)                                  # parameters of run 0, code included for Python runs

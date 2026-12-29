@@ -191,7 +191,7 @@ jobs:
           old="$(api "commits/$BRANCH" --jq .commit.message 2>/dev/null)" || old=""
           case "$old" in "" | "$TITLE"*) ;; *) echo "somebody has worked on $BRANCH: left alone"; exit 0 ;; esac
           echo '[]' > tree.json
-          for f in scripts/build_neuroglancer.sh demo/credits.json CITATION.cff; do
+          for f in scripts/build_neuroglancer.sh packages/app/site/credits.json CITATION.cff; do
             api "contents/$f?ref=$main" -H "Accept: application/vnd.github.raw" > file
             grep -q "$PIN" file || { echo "$f does not name the pin"; exit 1; }
             sed -i "s/$PIN/$COMMIT/g" file
@@ -210,7 +210,7 @@ jobs:
 
           - **Close and reopen this pull request to start CI.** GitHub starts no checks for a pull request that a workflow made.
           - Read what is new before you merge. The workflow never merges.
-          - If Neuroglancer has a new version number, change it in \`demo/credits.json\` and \`CITATION.cff\` too.
+          - If Neuroglancer has a new version number, change it in \`packages/app/site/credits.json\` and \`CITATION.cff\` too.
 
           Part of #311
           EOF

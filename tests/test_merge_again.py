@@ -1,6 +1,6 @@
 """A merged file merged again (issue #562): a merge takes only the shapes of the label sets it takes, so a merged file, given
 as one input per person, gives each shape once, in the set of the person who drew or changed it, with its comments and
-history. What it does not take is named in the report and in the file. hwseg.merge `inputs_of` gives these inputs."""
+history. What it does not take is named in the report and in the file. allineate.merge `inputs_of` gives these inputs."""
 import collections
 import copy
 import warnings
@@ -8,8 +8,8 @@ from itertools import pairwise
 
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 VOL = L.VolumeRef(shape=(3, 8, 8), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108",
                   asset="sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr", level=3)
@@ -52,7 +52,7 @@ def merge(inputs, n=1):
 
 
 def split(doc):
-    """A merged file as one input per person, with the sets of that person (what hwseg.merge.inputs_of gives)."""
+    """A merged file as one input per person, with the sets of that person (what allineate.merge.inputs_of gives)."""
     people = collections.defaultdict(dict)
     for name, ls in doc.label_sets.items():
         who = M.parse_set_name(name)[1]
@@ -172,7 +172,7 @@ def test_a_merged_file_is_given_as_one_input_per_person():
     assert [(i.author, i.doc is m, i.sets) for i in got] == [(i.author, True, i.sets) for i in split(m)]
     assert [i.sets for i in got] == [{"cells": "cells__ana", "regions": "regions__ana", "tissue": None},
                                      {"cells": "cells__ben", "regions": "regions__ben", "tissue": None}]
-    with pytest.raises(M.MergeError, match=r"several label sets.*hwseg\.merge\.inputs_of"):
+    with pytest.raises(M.MergeError, match=r"several label sets.*allineate\.merge\.inputs_of"):
         merge([M.AuthorInput("m", m)])
     with pytest.raises(M.MergeError, match="several label sets") as e:     # a file that is no merge: the hint is not given
         d = copy.deepcopy(FILES["ana"])

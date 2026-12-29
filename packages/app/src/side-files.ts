@@ -1,6 +1,6 @@
 // Side files of images (BIDS), for a dandiset and for a folder on the computer (issue #269): an image's own, and those it inherits from
 // the folders above. How a folder is listed and a file is read is injected.
-import type { ResolvedItems } from '@hwseg/core';
+import type { ResolvedItems } from '@allineate/core';
 import { inheritedFrom, sideFile } from './bids.js';
 
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);

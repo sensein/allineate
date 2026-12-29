@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build the external laminar tools from source for hwseg.levelsets (issue #156). Run on a compute node.
-#   EXT: directory holding the clones (default $HWSEG_WORK/ext).
+# Build the external laminar tools from source for allineate.levelsets (issue #156). Run on a compute node.
+#   EXT: directory holding the clones (default $ALLINEATE_WORK/ext).
 # Every repository is pinned to the commit the design note's results were built from (docs/models/LEVELSETS.md);
 # an existing clone is checked out at that commit, and the build fails if the commit is not reachable.
 # LAYNII: make (C++). CBS Tools: javac on the classes nighres's volumetric_layering uses, plus LayeringDriver (this
 # folder), which replaces nighres's JCC wrapper so only a JDK is needed. When javac is missing, an exact Eclipse
 # Temurin JDK release is fetched and its SHA-256 checked (the build stops on a mismatch). Prints the environment
-# variables hwseg.levelsets reads.
+# variables allineate.levelsets reads.
 set -euo pipefail
-EXT=${EXT:-${HWSEG_WORK:?set HWSEG_WORK or EXT}/ext}
+EXT=${EXT:-${ALLINEATE_WORK:?set ALLINEATE_WORK or EXT}/ext}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # repository  commit (built 2026-12-20)

@@ -6,7 +6,7 @@ import { Slab, Zarr } from '@legacy/zarr.js';
 import { checkJoins, checkSlabId, joinOf, slabVolumeId, type JoinAsset } from '../src/index.js';
 import stated from './fixtures/stated-places.json' with { type: 'json' };
 
-const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8'));
+const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../packages/app/site/${f}`, import.meta.url), 'utf8'));
 const table = checkJoins(read('joins.json'));
 const assets = read('assets.json') as JoinAsset[];
 const known = new Set(assets.map((a) => a.zarr));

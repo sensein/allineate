@@ -1,4 +1,4 @@
-// Chunks are unpacked in workers (demo/unpack.js, issue #329): the same values as in the page, an error where the chunk is bad, and
+// Chunks are unpacked in workers (packages/app/site/unpack.js, issue #329): the same values as in the page, an error where the chunk is bad, and
 // the page does it itself when no worker can start or one stops.
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';

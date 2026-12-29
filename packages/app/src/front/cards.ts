@@ -1,5 +1,5 @@
 // The cards of the featured datasets and the ways to open something else, for the front page (index.ts) and for the app while nothing is
-// open in it (modes/start-panel.ts). Styles: demo/front.css.
+// open in it (modes/start-panel.ts). Styles: packages/app/site/front.css.
 import { h } from '../modes/dom.js';
 import { handedOn } from '../pasted-link.js';
 import type { Dataset, Picture } from './featured.js';
@@ -9,7 +9,7 @@ const out = (href: string, ...kids: (string | Node)[]) => h('a', { href, target:
 
 // ------------------------------------------------------------ pictures, each with a scale bar that is true at the size it is shown
 const placed = new WeakMap<Element, () => void>();
-const watch = new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()));
+let watch: ResizeObserver | null = null;
 export function picture(p: Picture, width: number, height: number, lazy: boolean, name = ''): HTMLElement {
   const img = h('img', { src: p.src, alt: p.alt, width, height, decoding: 'async', ...(lazy ? { loading: 'lazy' } : {}) });
   const line = h('i');
@@ -35,7 +35,7 @@ export function picture(p: Picture, width: number, height: number, lazy: boolean
       m.style.top = `${Math.max(6, y + p.marks[i]!.y * height * k + 6)}px`;
     });
   });
-  watch.observe(box);
+  (watch ??= new ResizeObserver((l) => l.forEach((e) => placed.get(e.target)?.()))).observe(box);
   return box;
 }
 

@@ -12,16 +12,16 @@ import pathlib
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import snapshot as S
-from hwseg.evaluate import accuracy as A
-from hwseg.evaluate import consistency as K
-from hwseg.evaluate import models as M
-from hwseg.evaluate import report as R
-from hwseg.evaluate import stats as ST
-from hwseg.evaluate import transforms as T
-from hwseg.evaluate import views as V
-from hwseg.evaluate.__main__ import main
+from allineate import labels as L
+from allineate import snapshot as S
+from allineate.evaluate import accuracy as A
+from allineate.evaluate import consistency as K
+from allineate.evaluate import models as M
+from allineate.evaluate import report as R
+from allineate.evaluate import stats as ST
+from allineate.evaluate import transforms as T
+from allineate.evaluate import views as V
+from allineate.evaluate.__main__ import main
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TWO = ["background", "tissue"]
@@ -401,7 +401,7 @@ def test_resolve_specs():
         M.resolve("builtin:nope")
     with pytest.raises(ValueError, match="model spec 'tf:x'"):
         M.resolve("tf:x")
-    assert M.resolve("python:hwseg.evaluate.models:otsu_tissue").name == "otsu-tissue"
+    assert M.resolve("python:allineate.evaluate.models:otsu_tissue").name == "otsu-tissue"
     with pytest.raises(TypeError, match="must return an EvalModel"):
         M.resolve("python:collections:OrderedDict")
     with pytest.raises(ValueError, match="model spec 'program:hier_cells'"):   # taken out in December 2026 (#646)
@@ -601,9 +601,9 @@ def test_clean_fmt_and_ci_formatting():
 
 
 def test_paths_are_made_shareable(tmp_path, monkeypatch):
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path / "work"))
+    monkeypatch.setenv("ALLINEATE_WORK", str(tmp_path / "work"))
     assert R.rel_path(str(ROOT / "docs" / "x.md")) == "docs/x.md"
-    assert R.rel_path(str(tmp_path / "work" / "runs" / "a")) == "$HWSEG_WORK/runs/a"
+    assert R.rel_path(str(tmp_path / "work" / "runs" / "a")) == "$ALLINEATE_WORK/runs/a"
     assert R.rel_path(str(pathlib.Path.home() / "w" / "x")) == "~/w/x" or pathlib.Path.home() == pathlib.Path("/")
     assert R.rel_path("/srv/data/bank/v1") == ".../bank/v1"
     assert R.sha256_file(None) is None and R.sha256_file(tmp_path / "missing") is None
@@ -700,7 +700,7 @@ def test_cli_argument_errors(tmp_path):
         main(["run", "--model", "builtin:constant", "--public-sample", "--stains", "NOPE", "--families", "scale", "--out", out])
     with pytest.raises(SystemExit):                                         # argparse: one data source only
         main(["run", "--model", "builtin:constant", "--synthetic", "1", "--public-sample", "--out", out])
-    from hwseg.evaluate.__main__ import _docs, _levels, _map
+    from allineate.evaluate.__main__ import _docs, _levels, _map
     assert _levels("") is None and _levels("0-2,5") == [0, 1, 2, 5] and _map("a=b,c=d=e") == {"a": "b", "c": "d=e"}
     doc = tmp_path / "one"
     L.write_store(human_doc(stack(levels=(0,))[0]), doc)
@@ -738,9 +738,9 @@ def test_model_card_appends_the_harness_card_section(tmp_path, monkeypatch):
     gr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gr)
     monkeypatch.setattr(gr, "EVAL", tmp_path)
-    m = json.loads((ROOT / "demo/models/registry.json").read_text())["models"][0]
+    m = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"][0]
     plain = gr.card(m, None)
-    assert "python -m hwseg.evaluate" not in plain
+    assert "python -m allineate.evaluate" not in plain
     (tmp_path / m["id"]).mkdir()
-    (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation (hwseg.evaluate)\n\nnumbers\n\n\n")
-    assert gr.card(m, None) == plain + "\n## Evaluation (hwseg.evaluate)\n\nnumbers\n"
+    (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation (allineate.evaluate)\n\nnumbers\n\n\n")
+    assert gr.card(m, None) == plain + "\n## Evaluation (allineate.evaluate)\n\nnumbers\n"

@@ -97,13 +97,20 @@ alone.
 
 ### Open other images
 
-**A link of a dashboard or of Neuroglancer** goes into **Open data** too. A slab of this list opens as a slab, any other image as an
+**A link of a dashboard or of Neuroglancer** goes into **Open**, **From a link or number**, too. A slab of this list opens as a slab, any other image as an
 image. Only the images are used, not the colors or the position, and the page says how many images of the link it does not show.
 
-**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
+**Open** in the top bar has three ways to an image, in every mode:
+
+- **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
+  find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
+- **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
+- **From this computer** [reads files or a folder](#open-images-on-your-computer).
+
+For a link or a number:
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
-   examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or put it in another order.
 2. Pick one image, or [several to open them together](#images-together), and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
@@ -116,8 +123,8 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
-  point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. A very dark
-  color image offers **Brighten it**.
+  point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. Auto runs once by itself when
+  an image opens; **Auto for every image** in Display switches that off.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
@@ -131,7 +138,15 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
 
-Pick several OME-Zarrs and press **Open**: volumes, slides, or both. The list **Images** at the upper left of the view has a line for
+Pick several images, and the page asks how you want to see them. For the sections of a dataset the list is under its cards:
+**Choose several to open together**.
+
+- **On each other, to align them**: each image is a layer, also when they are different sections. OME-Zarr only.
+- **One after the other, as a stack**: for different sections. When the page does not know that they are different ones, the button says
+  **Together, as their files say**.
+- **Side by side**: a stack with up to four images next to each other.
+
+Volumes, slides, or both can be open on each other. The list **Images** at the upper left of the view has a line for
 each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
 
 - **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
@@ -150,7 +165,7 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 ##### Scenes of a dataset
 
 Some datasets hold scene files: views in which their makers put several images together, such as a whole hemisphere and finer scans in it.
-"Open data" lists them above the images, under **Scenes**.
+**From a link or number** lists them above the images, under **Scenes**.
 
 - The images open together, each where the scene puts it, with its brightness. Switch one on or off in the list, and zoom in.
 - The places that the scene names are buttons in the list. One moves the view there.
@@ -195,7 +210,13 @@ Their list has only these images; **Show the other images too** adds the rest, s
 
 ### Open images on your computer
 
-**Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.
+**Open**, then **From this computer**, reads images on your computer. The files stay there: nothing is uploaded. TIFF, PNG, and JPEG open.
+OME-Zarr and NIfTI on your computer do not open yet.
+
+- **A few images**: press **Choose files…**, or drop them anywhere on the page. One image opens at once. Several are picked in the list, and the
+  page asks [how you want to see them](#images-together).
+- **A project file** that you saved opens in the same way, by itself. When it asks where its images are, choose them or drop them on the page.
+- **A folder**: drop it on the page (Chrome and Edge), or follow these steps.
 
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
    upload. That only lets the page read the files.
@@ -203,7 +224,7 @@ Their list has only these images; **Show the other images too** adds the rest, s
    from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
    shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
    sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
-3. Choose the order (section, position or contrast), pick the images, and press **Open**.
+3. Choose the order (section, position or contrast), pick the images, and press **One after the other, as a stack**.
 
 The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
 the same. Files of other formats, such as CZI, are counted but not shown.
@@ -358,7 +379,7 @@ that you draw in a view of stains shows in all of them. One that you draw on the
 
 ### Compare stains and sections
 
-Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+Open the images that belong together as one stack: pick them in the list under **Open** and press **One after the other, as a stack**. Give their sections and
 contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Explore
 and in Annotate. You can draw in every view.
 
@@ -527,7 +548,7 @@ stains side by side). At the lower right are the place under the pointer (click 
 
 **Let a model find shapes (experimental).** Press **Run** in the bar (`R`). The column on the right then shows a second tab with the settings.
 
-1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. Today that is one model: the tissue outline.
+1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. These steps are for the tissue outline; for nuclei and other results that are layers see [section 9](#9-models-and-python).
 2. Choose the label for what it finds, and leave out small pieces if you like. **Run** works on the part of the slab that you see, on this plane.
    You can go on drawing meanwhile. **Stop** ends it.
 3. What it finds is shown with dashed lines. It is only a proposal. **Keep** makes an annotation of it, **Remove** drops it. **Keep all** and
@@ -552,7 +573,7 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
 ```
 
 - A line `# setting: name value, least to most unit` makes a box in the tab. The code reads it as a number with that name.
-- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
+- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are shown only when the **Result** is layers (section 9).
 - While it runs, the tab shows the time, the step (loading Python, reading the image, computing, making outlines) and what `ng.progress` says. The
   page can draw only while the code waits, so put `await ng.progress(...)` in long loops.
 - Until it ends, the shapes, the tools, the planes, other images, the code and **Save** wait. You can still move and zoom the image and use **Display**.
@@ -562,7 +583,7 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
   Python code out. The file of **Export** and a link do not hold it.
 - Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
 
-**•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
+**•••** in the top bar holds what you need less often: the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
 If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
@@ -592,7 +613,7 @@ A project file, exported labels and a copied link wait until the last shape is f
 
 **Unsaved work.** Shapes and painted labels count as saved once they are in a project file or a label export.
 Annotations drawn with Neuroglancer's own tools count once they are in a project file, and review decisions once they are
-exported. Before anything drops unsaved work (opening another sample or stain, **Fit whole slab**, a new review queue),
+exported. Before anything drops unsaved work (opening another sample or stain, a new review queue),
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
@@ -654,11 +675,11 @@ shapes are not filled, with an option to omit your current name. Then it downloa
 With shapes on the photo or the MRI, too, you get a ZIP with a label file for each: `labels-trace.json` for the stains, `labels-trace-photo.json` for the
 photo and `labels-trace-mri.json` for the MRI. **Load labels** reads each of them. Those of the photo and the MRI need that picture beside the image.
 
-**Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/hwseg/` reads
+**Load labels** (in the same place) opens such a file again for the same volume. The evaluation code in `src/allineate/` reads
 the same format. A label file made before outlines could have holes (label format older than 1.4.0) is not opened: the page
 says so on the image, in every mode, and does not change the file. A file that cannot be opened leaves the view as it was.
 
-A file that was merged from the labels of several people (`hwseg.merge`) shows the accepted labels filled, or the merged ones when
+A file that was merged from the labels of several people (`allineate.merge`) shows the accepted labels filled, or the merged ones when
 nobody has accepted them yet. What each person drew is there as outlines. The box of a shape says from whose labels it is, and **Find**
 finds a person's shapes by that name. In Explore, a click on a layer such as `trace: regions__alice` shows that person's labels
 filled. Saving keeps everything.
@@ -746,33 +767,34 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-The tissue model and Python run in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models will move there too
-([#450](https://github.com/sensein/allineate/issues/450)). Until then they, and Python that adds layers, run in Workbench, which has no button anymore: open
-<https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
+Models and Python run in Annotate: press **Run** in the bar (`R`), see [section 4](#4-draw-and-label-regions-annotate).
 
-**Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
-**show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
-no model for vessels or cortical regions at the moment. A result may cover only part of the view, change with brightness
-or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
-and adds the result as a segmentation layer. When the view needs more tiles than one run may use, only the middle is run: the page
-says so, in Annotate over the image, and the layer's name ends with "(part of the view)", also in links and project files. Zoom in, or move,
-and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
-results and its card. No result has been checked against human labels yet.
+**Models.** They are experimental: no model has passed every acceptance gate yet, and no result has been checked against human labels.
+There are drafts for tissue (all stains) and for nuclei (YO and NN), and none for vessels or cortical regions at the moment. A result may
+change with brightness or zoom, or find things on an empty image. When the view needs more tiles than one run may use, only the middle is
+run, and the page says so. Zoom in, or move, and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+results and its card.
 
-**Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
-code, then click **Run Python on this view**. **Self-test** checks that Python works in your browser. The first run loads
-Python and takes longer. Your code is kept in this browser.
+- The tissue model proposes **shapes**, which you keep or remove.
+- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. Its result is a **layer over the image**. Zoom in until you see
+  single cells. In the cortex it marks most of the bright cells, with marks smaller than the cells. Where there are few cells, it marks noise. A new run takes the place of the one before.
+- **Results over the image**, at the end of the **Run** tab, lists the layers of models and of Python, also those that came with a link or a file.
+  **Run again** computes one again, with the settings that it was made with. **Remove** takes it off the image. Show, hide, and opacity are in **Display**.
+
+**Python.** It runs in your browser with [Pyodide](https://pyodide.org). In the **Run** tab choose **Python: your code**, open the drawer with
+**Open code**, and take one of the **Examples** or write your own. **Result** says what comes out: shapes that you can keep, or layers over the
+image. The examples come as layers. One of them, "Tissue, inner region and depth from level sets", shows the regions and bands of depth. The first run
+loads Python and takes longer. Your code is kept in this browser.
 
 ```python
 v = await ng.read(depth=5)          # the image under the view: v.data is log(intensity + 1), a numpy array (z, y, x)
 print(v)                            # shape, pyramid level, voxel size in um
 mask = (v.data > 6.0).astype("uint32")
-await ng.segmentation(mask, view=v, name="bright")   # adds the layer "py: bright"
+await ng.segmentation(mask, view=v, name="bright")   # with layers as the result: adds "py: bright"
 ```
 
-Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The demos
-and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab lists the layers in the view, and the
-**Figures** tab is not built yet.
+Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The examples
+and `packages/app/site/py/ng_prelude.py` show the rest of the `ng` module.
 
 ## 10. Share a link
 
@@ -790,8 +812,7 @@ a few seconds. When the browser refuses to copy, the page shows the link, so tha
 - **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
   in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
   [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
-- A link that names a model that has since left the menu (a retired one) still opens, and says so. You can still run that
-  model in this view; it does not run by itself.
+- A link that names a model that has since left the menu (a retired one) still opens, and says so. The model does not run by itself.
 
 A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
 
@@ -825,7 +846,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Figures from Python | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
 | Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
-| OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
+| OME-Zarr, NIfTI, models and Python for images opened from elsewhere | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 
 ## 13. When something goes wrong
@@ -839,6 +860,6 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
   a moment, because all parts at this zoom are read again. The message goes when the parts have come or are out of view.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
-- **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).
+- **Python does not start:** the output in the drawer of **Run** says why (see [Models and Python](#9-models-and-python)).
 - **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
   **Copy link**, your browser and its version, and the log from the status.

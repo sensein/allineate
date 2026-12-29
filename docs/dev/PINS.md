@@ -49,7 +49,7 @@ keeps it that way.
 `uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
 torch comes from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for
 Linux. The `onnx` dependency group (onnx, onnxruntime, onnxscript, exact versions in `pyproject.toml`) is for the ONNX
-export parity test (#12), which CI runs with `HWSEG_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
+export parity test (#12), which CI runs with `ALLINEATE_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
 The package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it
 from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
@@ -139,6 +139,23 @@ A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: 
 | `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
 | `server-error-retry.patch` | not proposed yet; the branch `fix/retry-server-errors` of our fork is ready (#458). The rule that leaves out the page's own site stays with us |
 | `dropped-requests.patch` | ours: it tells this site's own service worker which requests are not needed any more (#279) |
+
+Our fork is [sensein/neuroglancer](https://github.com/sensein/neuroglancer), with one branch for each fix. Nothing is sent to Neuroglancer before the
+project lead has said yes to it ([#458](https://github.com/sensein/allineate/issues/458)). The build does not use the fork yet: it takes the pinned commit and the patches above.
+
+### What an unchanged Neuroglancer does not do
+
+Tried or read in the code in December 2026. Look again when the pin moves.
+
+| Limit | What we do |
+| --- | --- |
+| It does not read the `scene` of OME-Zarr 0.6 | Neuroglancer scenes, with the place of each image as a matrix ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It takes no names or colors from OME-Zarr label images | Colors go into the scene. Names go into a `segment_properties` source ([#419](https://github.com/sensein/allineate/issues/419#issuecomment-8124039371)) |
+| It does not show JPEG photos | A small Zarr copy ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It does not read JPEG XL in Zarr v3, which the sections of DANDI:001762 use | `zarr3-jpegxl.patch` |
+| It cannot apply a light correction. As a layer on top it is fine for NN, but YO gets dark patches | The page applies it ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It drops fields that it does not know when it saves a scene | The file in the dataset stays the original ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It asks for each chunk by itself, and for the index of each shard | Shards lower the number of objects, not of requests. Deeper chunks lower the requests |
 
 ### Building without install scripts
 

@@ -2,10 +2,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { VIEW_DEPTH } from '../../core/src/shared-view.js';
 import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLayout, startsEmpty } from '../src/modes/first.js';
-import { LIST_KEY, PANE_KEY } from '../src/modes/pane.js';
-import { MODES, SHOWN_MODES } from '../src/modes/state.js';
+import { LIST_KEY } from '../src/modes/pane.js';
+import { MODES } from '../src/modes/state.js';
 
-vi.mock('../src/modes/loading.js', () => ({ showLoading: () => {} })); // it needs a page: demo/test/loading_text_test.mjs
+vi.mock('../src/modes/loading.js', () => ({ showLoading: () => {} })); // it needs a page: tests/browser/loading_text_test.mjs
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));
@@ -19,7 +19,6 @@ describe('the first layout', () => {
       list: 'list',
       review: 'queue',
       guest: false,
-      py: 'open',
       image: false,
     });
   });
@@ -28,13 +27,10 @@ describe('the first layout', () => {
     expect(at('?app=annotate').mode).toBe('annotate');
     expect(at('?app=explore', view({ ui: { app: 'review' } })).mode).toBe('review'); // the view's own wins, as in decodeModes
   });
-  it('opens Workbench only when the address asks for it, not for a link that was made there (#450)', () => {
-    const made = view({ ui: { app: 'workbench' } });
-    expect(at('?app=workbench').mode).toBe('workbench');
-    expect(at('?app=workbench', made).mode).toBe('workbench');
-    expect(at('?app=workbench', view({ ui: { app: 'annotate' } })).mode).toBe('workbench'); // no button leads there
-    expect(at('', made).mode).toBe('explore');
-    expect(at('?app=annotate', made).mode).toBe('annotate');
+  it('opens Explore for the address of the Workbench, which is gone, and the mode of the link when it names another (#450)', () => {
+    expect(at('?app=workbench').mode).toBe('explore');
+    expect(at('', view({ ui: { app: 'workbench' } })).mode).toBe('explore');
+    expect(at('?app=workbench', view({ ui: { app: 'annotate' } })).mode).toBe('annotate');
   });
   it('opens Explore for a link without a mode, an unknown one, or one that cannot be read', () => {
     expect(at('', view({ ui: { image: 'x' } })).mode).toBe('explore');
@@ -67,10 +63,6 @@ describe('the first layout', () => {
     expect(at('', view({ ui: {} }), store(), again)).toMatchObject({ mode: 'explore', review: 'queue' });
     expect(at('?sample=98', '', store(), again).mode).toBe('explore');
     expect(reviewAsked('?review=../x', '').named).toBeNull();
-  });
-  it('keeps the Python pane open or closed as the person left it', () => {
-    expect(at('', '', store({ [PANE_KEY]: '{"open":false}' })).py).toBe('closed');
-    expect(at('', '', store({ [PANE_KEY]: 'nope' })).py).toBe('open');
   });
   it('works without storage, or with storage that throws', () => {
     const throws = {
@@ -105,7 +97,7 @@ describe('the first layout', () => {
     for (const v of odd)
       for (const k of keys) {
         expect(at('', view({ ui: { [k]: v } })).mode).toBe('explore');
-        for (const app of SHOWN_MODES) {
+        for (const app of MODES) {
           expect(at('', view({ ui: { app, [k]: k === 'app' ? app : v } })).mode).toBe(app); // what else the link holds does not matter
           for (const k2 of keys) expect(at('', view({ ui: { app, [app]: { [k2]: v }, explore: { [k2]: v } } })).mode).toBe(app);
         }
@@ -206,6 +198,6 @@ describe('the first layout', () => {
     const body = { classList: { add: (c: string) => cls.add(c) }, dataset: {} as Record<string, string> };
     drawFirst(body as unknown as HTMLElement, at('?review=set-1'));
     expect([...cls]).toEqual(['hw-modes']);
-    expect(body.dataset).toEqual({ hwMode: 'review', hwExplore: 'browse', hwList: 'list', hwReview: 'set', hwPy: 'open', hwGuest: '1' });
+    expect(body.dataset).toEqual({ hwMode: 'review', hwExplore: 'browse', hwList: 'list', hwReview: 'set', hwGuest: '1' });
   });
 });

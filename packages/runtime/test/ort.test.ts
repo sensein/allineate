@@ -1,5 +1,5 @@
 // Loading ONNX Runtime Web for the exported networks (backends/ort.ts, issues #15 and #135): the two pinned files of
-// ORT_ONNX (demo/vendor/runtime.js) are fetched from this site and checked, then the module is imported from its own
+// ORT_ONNX (packages/app/site/vendor/runtime.js) are fetched from this site and checked, then the module is imported from its own
 // same-origin URL, never from a blob: URL (which the worker's script-src 'self' policy refuses once the service worker
 // serves it, #71/#97), and a base URL of another origin is refused before anything is fetched. The bytes are the
 // installed onnxruntime-web 1.31.1, the build the site vendors (onnx.test.ts checks the pins against it).

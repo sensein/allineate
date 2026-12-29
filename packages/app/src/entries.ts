@@ -23,7 +23,7 @@
 // they open as the card of the front page shows them, and must be those of its view. When this app cannot open the image yet:
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
 //
-// demo/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
+// datasets/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
 //
 // The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
 import { bidsProperties } from './bids.js';
@@ -192,15 +192,20 @@ export const isOpen = (e: Entry | undefined, files: readonly { asset: string; pa
   e.open.assets.length === files.length &&
   e.open.assets.every((a, i) => a.asset === files[i]!.asset || (!!a.path && a.path === files[i]!.path));
 /**
- * What a dataset's list says about an image of the archive: by its asset, else by its path in the same dandiset (a file that was uploaded again
+ * The entry of a dataset's list for an image of the archive: by its asset, else by its path in the same dandiset (a file that was uploaded again
  * has another asset). Without `dandiset` the entries are those of the image's own.
  */
-export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string; dandiset?: string }) => Facts | undefined {
+export function entryIn(entries: readonly Entry[]): (image: { id: string; path: string; dandiset?: string }) => Entry | undefined {
   const one = entries.filter((e) => 'assets' in e.open && e.open.assets.length === 1);
-  const byAsset = new Map(one.map((e) => [(e.open as { assets: SpecAsset[] }).assets[0]!.asset, e.facts]));
+  const byAsset = new Map(one.map((e) => [(e.open as { assets: SpecAsset[] }).assets[0]!.asset, e]));
   const from = (e: Entry) => (e.open as { assets: SpecAsset[] }).assets[0]!.dandiset;
-  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ['', from(e)].map((d) => [`${d}/${e.path}`, e.facts] as const)));
+  const byPath = new Map(one.filter((e) => e.path).flatMap((e) => ['', from(e)].map((d) => [`${d}/${e.path}`, e] as const)));
   return (i) => byAsset.get(i.id) ?? byPath.get(`${i.dandiset ?? ''}/${i.path}`);
+}
+/** What a dataset's list says about an image of the archive. */
+export function factsIn(entries: readonly Entry[]): (image: { id: string; path: string; dandiset?: string }) => Facts | undefined {
+  const of = entryIn(entries);
+  return (i) => of(i)?.facts;
 }
 
 /**

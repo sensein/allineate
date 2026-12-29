@@ -11,7 +11,7 @@
 // is refused and the panel says why. While the panel is open it does not change under the pointer: code that arrives meanwhile is
 // announced, not shown, and the allow button approves only the code on screen; the person shows the update, and the allow button
 // then waits a moment before it takes a click (RUN_HOLD_MS).
-// Built into demo/review.js (scripts/build.mjs). The DOM is built with createElement and textContent only.
+// Built into packages/app/site/review.js (scripts/build.mjs). The DOM is built with createElement and textContent only.
 import {
   arrivedSince,
   describeScope,

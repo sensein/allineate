@@ -1,5 +1,5 @@
 // One shape in several files (issue #469): its copies hold the same comments, and each its own history. The cases are those of
-// hwseg.labels join_same_shapes (tests/fixtures/history/same.json, tests/test_same_shape.py).
+// allineate.labels join_same_shapes (tests/fixtures/history/same.json, tests/test_same_shape.py).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { joinCopies, joinSame, readRecords, sameShapes, shapeKey, type Rec } from '../src/comments.js';
@@ -12,7 +12,7 @@ const byId = (l: readonly Ann[]) => [...l].sort((a, b) => (a.id < b.id ? -1 : 1)
 
 describe('copies of one shape', () => {
   for (const c of SAME.cases)
-    it(`are joined as hwseg.labels joins them: ${c.name}`, () => {
+    it(`are joined as allineate.labels joins them: ${c.name}`, () => {
       expect(joinSame(c.annotations)).toEqual(c.want);
       expect(byId(joinSame([...c.annotations].reverse()))).toEqual(byId(c.want));
       expect(joinSame(c.want)).toEqual(c.want);

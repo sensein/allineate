@@ -1,4 +1,4 @@
-// The page's real "Save project" / "Load project" handlers (demo/project-ui.js, issue #22) driven with a simulated DOM and a
+// The page's real "Save project" / "Load project" handlers (packages/app/site/project-ui.js, issue #22) driven with a simulated DOM and a
 // stand-in for the tracing module. Issue #128: saving a loaded project keeps every label document under its own name and
 // replaces only the shown one; leaving one out needs the person's OK.
 import fs from 'node:fs';
@@ -28,7 +28,7 @@ const PHOTO = (() => {
 })();
 
 /**
- * The tracing module as project-ui.js sees it (demo/trace-ui.js api): a loaded document passes through export untouched,
+ * The tracing module as project-ui.js sees it (packages/app/site/trace-ui.js api): a loaded document passes through export untouched,
  * edits are added on top (here: one provenance record per edit), clear() starts a new store with a new session id.
  */
 class FakeTrace {
@@ -568,11 +568,10 @@ describe('project file in the modes UI', () => {
 
   it('a loaded project opens in Review if it was saved there, else in Annotate', async () => {
     expect(modeAfterLoad({ app: 'review' })).toBe('review');
-    expect(modeAfterLoad({ app: 'workbench' })).toBe('annotate'); // nobody lands there without having asked (#450)
+    expect(modeAfterLoad({ app: 'workbench' })).toBe('annotate'); // saved before it went (#450)
     expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
     expect(modeAfterLoad({})).toBe('annotate');
     expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');
-    for (const app of ['annotate', 'review', 'workbench']) expect(modeAfterLoad({ app }, 'workbench')).toBe('workbench'); // no way back there
     const order: string[] = [];
     const t = trace();
     const loadJson = t.loadJson.bind(t);

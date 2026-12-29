@@ -4,7 +4,6 @@ import { readableView } from '../../core/src/shared-view.js';
 import { setLayersVisible, setLayout, setUiVisibility, type NgLayoutViewerLike } from '../../core/src/layout.js';
 import {
   MODES,
-  SHOWN_MODES,
   blindHides,
   decodeAnnotate,
   decodeModes,
@@ -57,15 +56,16 @@ describe('the mode in links', () => {
       notice: expect.stringMatching(/unknown mode/),
     });
   });
-  it('names no Workbench: only the address opens it, and the top bar does not show it (#450)', () => {
-    expect(SHOWN_MODES).toEqual(['explore', 'annotate', 'review']);
-    expect(encodeModes(newSession('workbench'))).not.toHaveProperty('app');
-    expect(decodeModes({ app: 'workbench' }, '')).toMatchObject({ notice: '', session: { mode: 'explore' } }); // an older link
-    expect(decodeModes({ app: 'workbench' }, '?app=workbench').session.mode).toBe('workbench');
-    expect(decodeModes({}, '?app=workbench').session.mode).toBe('workbench');
+  it('says where the tools of the Workbench are, and opens in Explore (#450)', () => {
+    expect(MODES).toEqual(['explore', 'annotate', 'review']);
+    for (const d of [decodeModes({ app: 'workbench' }, ''), decodeModes({}, '?app=workbench')]) {
+      expect(d.session.mode).toBe('explore');
+      expect(d.notice).toMatch(/Workbench is gone.*Annotate, under Run/);
+    }
+    expect(decodeModes({ app: 'annotate' }, '?app=workbench')).toMatchObject({ notice: '', session: { mode: 'annotate' } });
   });
   it('round-trips every mode of the top bar and its per-mode state', () => {
-    for (const m of SHOWN_MODES) {
+    for (const m of MODES) {
       const s = newSession(m);
       s.annotate = { task: 'layers', cls: 9, stroke: 'subtract', blind: true };
       s.review = { seed: 1234, i: 6 };
@@ -76,7 +76,7 @@ describe('the mode in links', () => {
     }
   });
   it('is among the choices that a link is read for: nothing that the page writes is left out', () => {
-    for (const m of SHOWN_MODES) {
+    for (const m of MODES) {
       const s = newSession(m);
       s.review = { seed: 1234, i: 6 };
       s.explore = { group: ['subject'], order: 'date', filter: { region: 'cortex' } };
@@ -131,8 +131,8 @@ describe('switching', () => {
     p = planSwitch(p.session, 'annotate', '4panel');
     expect(p.layout).toBe('xz');
   });
-  it('Explore and Workbench keep the current layout, but never one of several views', () => {
-    expect(planSwitch(newSession('annotate'), 'workbench', 'xy-3d').layout).toBeNull();
+  it('Explore keeps the current layout, but never one of several views', () => {
+    expect(planSwitch(newSession('annotate'), 'explore', 'xy-3d').layout).toBeNull();
     const row = { type: 'row', children: [] };
     expect(planSwitch(newSession('annotate'), 'explore', row).layout).toBe('xy');
   });
@@ -148,7 +148,7 @@ describe('switching', () => {
       expect(planSwitch(review, first, 'xy').layout, first).toBe(back);
       expect(planSwitch(planSwitch(newSession(first), 'review', one).session, first, 'xy').layout, first).toBe(back);
     }
-    expect(planSwitch(newSession('annotate'), 'workbench', one).layout).toBe('xy');
+    expect(planSwitch(newSession('annotate'), 'explore', one).layout).toBe('xy');
   });
   it('is idempotent', () => {
     for (const m of MODES as readonly ModeName[]) {
@@ -163,16 +163,16 @@ describe('switching', () => {
   });
 });
 
-describe('result layers of links made before the rename (#177)', () => {
-  const OLD = [
+describe('result layers of a link', () => {
+  const LINKED = [
     { name: 'slab (10 strips, stitched)', type: 'image' },
-    { name: 'hwseg regions (hierarchical): depth bands / white matter', type: 'segmentation' },
-    { name: 'hwseg detections', type: 'annotation' },
+    { name: 'allineate regions (hierarchical): depth bands / white matter', type: 'segmentation' },
+    { name: 'allineate detections', type: 'annotation' },
     { name: 'trace outlines', type: 'annotation' },
   ];
-  it('knows and hides `hwseg ...` layers as model results, like `allineate ...` ones', () => {
-    expect(OLD.filter((l) => isResultLayer(l)).map((l) => l.name)).toEqual([OLD[1]!.name, OLD[2]!.name]);
-    expect(blindHides(OLD)).toEqual(['hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections']);
+  it('knows and hides `allineate ...` layers as model results', () => {
+    expect(LINKED.filter((l) => isResultLayer(l)).map((l) => l.name)).toEqual([LINKED[1]!.name, LINKED[2]!.name]);
+    expect(blindHides(LINKED)).toEqual(['allineate regions (hierarchical): depth bands / white matter', 'allineate detections']);
   });
 });
 

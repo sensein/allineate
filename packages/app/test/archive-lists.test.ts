@@ -1,12 +1,12 @@
-// demo/test/archive_lists.mjs (issue #414): the archive's lists of files, answered from a record in the browser tests. The page's own check
-// (`held` in demo/zarr.js) reads these answers here; archive_lists_test.mjs compares the record with the archive once a day.
+// tests/browser/archive_lists.mjs (issue #414): the archive's lists of files, answered from a record in the browser tests. The page's own check
+// (`held` in packages/app/site/zarr.js) reads these answers here; archive_lists_test.mjs compares the record with the archive once a day.
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Zarr } from '@legacy/zarr.js';
 
 type Levels = Record<string, (number | string)[]>;
 type Route = { request: () => { url: () => string }; fulfill: (a: { body: string }) => Promise<void>; fallback: () => void };
-const file = fileURLToPath(new URL('../../../demo/test/archive_lists.mjs', import.meta.url));
+const file = fileURLToPath(new URL('../../../tests/browser/archive_lists.mjs', import.meta.url));
 const { strips, recordedFiles, listOf, listsOf } = (await import(/* @vite-ignore */ file)) as {
   strips: Record<string, Levels>;
   recordedFiles: (url: string, record?: Record<string, Levels>) => string[] | null;

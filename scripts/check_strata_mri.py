@@ -4,10 +4,10 @@
     python scripts/check_strata_mri.py check --out DIR [--figure slabs.jpg]
 
 ``fetch`` streams a slab of DANDI:000108 at a coarse level (a few MB to 100 MB, no whole files), with its strips at the
-measured places (demo/joins.json, docs/models/STRIPS.md), and writes one .npz per slab.
+measured places (packages/app/site/joins.json, docs/models/STRIPS.md), and writes one .npz per slab.
 
-``check`` applies the bank's rule (hwseg.snapshot.tissue_masks) and compares its cortex and white matter with the MRI
-(DANDI:000026), placed in each slab by demo/slab-places.json. In that MRI gray matter is bright and white matter dark, so it
+``check`` applies the bank's rule (allineate.snapshot.tissue_masks) and compares its cortex and white matter with the MRI
+(DANDI:000026), placed in each slab by packages/app/site/slab-places.json. In that MRI gray matter is bright and white matter dark, so it
 does not depend on how bright the slab is. The MRI is split by software too, and the places are good to 0.5 to 2 mm, so only
 voxels at least 1 mm from the border between the two MRI classes count. Only MITU01 has an MRI. The first time, one level of
 it is read (466 MB) and kept in DIR. Per slab:
@@ -29,16 +29,16 @@ from scipy import ndimage as ndi
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from hwseg import snapshot as S  # noqa: E402
-from hwseg.data import StreamedSlab, StreamedZarr  # noqa: E402
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate import snapshot as S  # noqa: E402
+from allineate.data import StreamedSlab, StreamedZarr  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
 BASE = "https://dandiarchive.s3.amazonaws.com/zarr/"
 MRI_LEVEL = 1                                 # 240 um
 
 
 def table(name):
-    with open(os.path.join(ROOT, "demo", name)) as f:
+    with open(os.path.join(ROOT, "packages", "app", "site", name)) as f:
         return json.load(f)
 
 

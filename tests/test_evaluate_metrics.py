@@ -12,16 +12,16 @@ import numpy as np
 import pytest
 from scipy.stats import mannwhitneyu, rankdata
 
-from hwseg import labels as L
-from hwseg.evaluate import accuracy as A
-from hwseg.evaluate import boundary as BD
-from hwseg.evaluate import instances as IN
-from hwseg.evaluate import models as M
-from hwseg.evaluate import report as R
-from hwseg.evaluate import roc as RC
-from hwseg.evaluate import stats as ST
-from hwseg.evaluate import views as V
-from hwseg.evaluate.metrics import average_precision
+from allineate import labels as L
+from allineate.evaluate import accuracy as A
+from allineate.evaluate import boundary as BD
+from allineate.evaluate import instances as IN
+from allineate.evaluate import models as M
+from allineate.evaluate import report as R
+from allineate.evaluate import roc as RC
+from allineate.evaluate import stats as ST
+from allineate.evaluate import views as V
+from allineate.evaluate.metrics import average_precision
 
 
 def boxes(shape, *specs):
@@ -849,7 +849,7 @@ def test_report_html_and_card_show_the_new_sections(cis_from_two_clusters):
 
 
 def test_cli_accuracy_writes_detection_boundary_and_roc_sections(tmp_path, cis_from_two_clusters):
-    from hwseg.evaluate.__main__ import main
+    from allineate.evaluate.__main__ import main
     vs = []
     for s in range(3):
         vs += V.synthetic_stack(levels=(0, 1), seed=s, subject=f"syn{s}", center_um=(1000.0, 5000.0 + 3000 * s, 5000.0),

@@ -18,7 +18,7 @@ import ci_browser_tests as cb  # noqa: E402
 
 @pytest.mark.parametrize("name", [
     "README.md", "CONTRIBUTING.md", "docs/dev/DEPLOY.md", "docs/user/new/page.md", "docs/design/img/mode-annotate.jpg",
-    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/hwseg/evaluate/roc.py", "tests/test_unet_bank.py",
+    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/allineate/evaluate/roc.py", "tests/test_unet_bank.py",
 ])
 def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
     assert cb.is_safe(name)
@@ -27,11 +27,11 @@ def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
 @pytest.mark.parametrize("name", [
     "docs/models/runs/stack/slabs.json",            # slab_mri_test.mjs reads it
     "docs/dev/page.html", "docs/new.wasm", "docs/README", "docsite/a.md",   # another kind, another place
-    "src/hwseg/labels.py",                          # Python on the page
-    "src/hwseg/merge.py",                           # project_edit_test.mjs merges files with it
-    "src/other/a.py", "src/hwseg/data.yaml", "tests/fixtures/deploy/2026-12-23.json", "tests/run.sh",
+    "src/allineate/labels.py",                          # Python on the page
+    "src/allineate/merge.py",                           # project_edit_test.mjs merges files with it
+    "src/other/a.py", "src/allineate/data.yaml", "tests/fixtures/deploy/2026-12-23.json", "tests/run.sh",
     "LICENSE", "CITATION.cff", "NEWS.md", "pyproject.toml", "uv.lock", "package.json", "package-lock.json", "tsconfig.json",
-    "demo/README.md", "demo/py/demos/02_tissue.py", "packages/core/README.md", ".github/README.md", "scripts/README.md",
+    "packages/app/site/README.md", "packages/app/site/py/demos/02_tissue.py", "packages/core/README.md", ".github/README.md", "scripts/README.md",
 ])
 def test_anything_else_is_not(name):
     assert not cb.is_safe(name)
@@ -46,14 +46,14 @@ def test_nothing_of_the_page_the_build_or_the_publishing_is_on_the_list():
 
 
 def test_python_that_the_page_loads_is_named_as_the_script_copies_it():
-    copied = re.findall(r'cp "\$ROOT/(src/hwseg/[a-z_]+\.py)" ', (ROOT / "scripts/sync_browser_py.sh").read_text())
+    copied = re.findall(r'cp "\$ROOT/(src/allineate/[a-z_]+\.py)" ', (ROOT / "scripts/sync_browser_py.sh").read_text())
     assert copied and set(cb.ON_THE_SITE) == set(copied)
 
 
 # ---- on a small repository, as a pull request's run checks it out: the merge into the base branch
 
 FILES = {"README.md": "a", "docs/dev/E2E.md": "a", "docs/dev/PINS.md": "a long text, so that git sees that it was moved\n" * 9, "docs/models/runs/stack/slabs.json": "{}",
-         "demo/shell.js": "a", "demo/note.md": "another long text, for the same reason\n" * 9, "src/hwseg/labels.py": "a", "src/hwseg/data.py": "a",
+         "packages/app/site/shell.js": "a", "packages/app/site/note.md": "another long text, for the same reason\n" * 9, "src/allineate/labels.py": "a", "src/allineate/data.py": "a",
          "scripts/ci_browser_tests.py": SCRIPT.read_text()}
 
 
@@ -99,21 +99,21 @@ def pull_request(tmp_path):
 
 @pytest.mark.parametrize("files, untouched", [
     ({"docs/dev/E2E.md": "b"}, True),
-    ({"docs/dev/E2E.md": "b", "src/hwseg/data.py": "b", "tests/test_new.py": "b"}, True),
+    ({"docs/dev/E2E.md": "b", "src/allineate/data.py": "b", "tests/test_new.py": "b"}, True),
     ({"docs/dev/E2E.md": None}, True),
-    ({"docs/dev/E2E.md": "b", "demo/shell.js": "b"}, False),                             # both kinds
+    ({"docs/dev/E2E.md": "b", "packages/app/site/shell.js": "b"}, False),                             # both kinds
     ({"docs/dev/E2E.md": "b", "docs/models/runs/stack/slabs.json": "[]"}, False),
     ({"docs/dev/E2E.md": "b", "docs/new.bin": "b"}, False),
-    ({"src/hwseg/labels.py": "b"}, False),
-    ({"demo/note.md": None, "docs/dev/note.md": FILES["demo/note.md"]}, False),        # moved out of the page
-    ({"docs/dev/PINS.md": None, "demo/README.md": FILES["docs/dev/PINS.md"]}, False),                 # and into it
+    ({"src/allineate/labels.py": "b"}, False),
+    ({"packages/app/site/note.md": None, "docs/dev/note.md": FILES["packages/app/site/note.md"]}, False),        # moved out of the page
+    ({"docs/dev/PINS.md": None, "packages/app/site/README.md": FILES["docs/dev/PINS.md"]}, False),                 # and into it
     ({"docs/\u00fc\nx.md": "b"}, True),                                             # a name that git quotes
     ({"scripts/ci_browser_tests.py": SCRIPT.read_text() + "#"}, False),
     ({}, False),
 ])
 def test_what_a_pull_request_changes(pull_request, files, untouched):
     """What changed on main meanwhile does not count: that is not the pull request's."""
-    code, out, log = pull_request(files, on_main={"demo/zarr.js": "b"})
+    code, out, log = pull_request(files, on_main={"packages/app/site/zarr.js": "b"})
     assert (code, out) == (0, f"untouched={str(untouched).lower()}\n"), log
     assert ("are skipped" in log) == untouched
 
@@ -128,4 +128,4 @@ def test_take_away_leaves_all_that_can_matter(pull_request, tmp_path):
     code, _, log = pull_request({"docs/dev/note.md": "b"}, cmd="take-away")
     left = sorted(str(f.relative_to(tmp_path / "repo")) for f in (tmp_path / "repo").rglob("*") if f.is_file() and ".git" not in f.parts)
     assert code == 0 and left == sorted(n for n in FILES if not cb.is_safe(n)), log
-    assert "docs/models/runs/stack/slabs.json" in left and "src/hwseg/labels.py" in left
+    assert "docs/models/runs/stack/slabs.json" in left and "src/allineate/labels.py" in left

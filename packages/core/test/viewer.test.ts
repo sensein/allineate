@@ -302,13 +302,13 @@ describe('layer list: never resets the view, survives an active mouse', () => {
   it('patchLayer edits the live layer: no layer-list restore, the view untouched', () => {
     const f = fakeViewer(initial());
     const core = createViewerCore(f.viewer);
-    core.setLayers([...initial().layers, segLayer('hwseg a', 'precomputed://a', 0.5)]);
+    core.setLayers([...initial().layers, segLayer('allineate a', 'precomputed://a', 0.5)]);
     const restores = f.viewer.layerSpecification.restoreState.mock.calls.length;
     const name = initial().layers[0]!.name;
     const before = f.viewer.layerManager.managedLayers[0];
     const r = core.patchLayer(name, { opacity: 1.5, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
     expect(r).toBe('live');
-    expect(core.patchLayer('hwseg a', { selectedAlpha: 0.25, visible: false })).toBe('live');
+    expect(core.patchLayer('allineate a', { selectedAlpha: 0.25, visible: false })).toBe('live');
     expect(f.viewer.layerSpecification.restoreState.mock.calls.length).toBe(restores);
     expect(f.viewer.layerManager.managedLayers[0]).toBe(before);
     expect(core.layers()[0]).toMatchObject({ name, opacity: 1, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
@@ -749,7 +749,7 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     const location = { hash: '', href: 'https://site.example/ng/' };
     // opened without a link (hash-gate.test.ts: with one)
     const win = Object.assign(new EventTarget() as EventTarget & { __hwHashGate?: Gate }, { location, history: { state: null } });
-    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
+    const src = fs.readFileSync(new URL('../../../packages/app/site/ng-early.js', import.meta.url), 'utf8');
     vm.runInNewContext(src, { window: win, URL, URLSearchParams, location }); // a plain script
     const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
     win.addEventListener('hashchange', ng);

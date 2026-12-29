@@ -2,10 +2,10 @@
 # Real-GPU recipe: headless Chromium with hardware WebGPU (Dawn over Vulkan) on a GPU node, through the group's allocation
 # guard, timing the whole page as a visitor uses it. From the repo root:
 #   sbatch scripts/slurm/gpu_bench.sbatch                (an RTX PRO 6000; another type: sbatch -p mit_normal_gpu --gres=gpu:h100:1 ...)
-# Environment (sbatch passes yours on): HWSEG_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
+# Environment (sbatch passes yours on): ALLINEATE_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
 #   NG_DIST, a Neuroglancer build to reuse; E2E_LOG_DIR as in e2e.sbatch. Results go to $E2E_LOG_DIR/gpu-bench-<job>/ and a
 #   summary to $E2E_LOG_DIR/gpu-bench-<job>.log, never inside the checkout.
-# What is measured (docs/dev/E2E.md): e2e/smoke.json, demo/test/smoke_test.mjs with WEBGPU=hw on the assembled site: wall seconds of the
+# What is measured (docs/dev/E2E.md): e2e/smoke.json, tests/browser/smoke_test.mjs with WEBGPU=hw on the assembled site: wall seconds of the
 #   blob demo (Pyodide) and of the tiny network on a small view (streaming from DANDI included), and the adapter the page got (a check
 #   fails if it is not a hardware adapter).
 #SBATCH -J allineate-gpu-bench
@@ -19,15 +19,15 @@ set -uo pipefail
 umask 027
 REPO=${E2E_REPO:-${SLURM_SUBMIT_DIR:-$PWD}}
 [ -x "$REPO/scripts/e2e.sh" ] || { echo "run sbatch from the repo root (or set E2E_REPO): no scripts/e2e.sh in $REPO" >&2; exit 2; }
-LOG_DIR=${E2E_LOG_DIR:-${HWSEG_WORK:+$HWSEG_WORK/logs}}; LOG_DIR=${LOG_DIR:-$HOME/allineate-logs}
+LOG_DIR=${E2E_LOG_DIR:-${ALLINEATE_WORK:+$ALLINEATE_WORK/logs}}; LOG_DIR=${LOG_DIR:-$HOME/allineate-logs}
 JOB=${SLURM_JOB_ID:-$$} OUT="$LOG_DIR/gpu-bench-${SLURM_JOB_ID:-$$}"
 mkdir -p "$OUT" || exit 2
 exec > >(tee -a "$LOG_DIR/gpu-bench-$JOB.log") 2>&1
 
 # Allocation guard before any GPU work: never run on GPUs outside this job's allocation (never bypass it; if it refuses on a
 # node, resubmit with another GPU type or --exclude that node).
-GUARD=${HWSEG_ALLOC_GUARD:-$HOME/.orcd-jobs/orcd_alloc_guard.py}
-[ -f "$GUARD" ] || { echo "allocation guard not found at $GUARD (set HWSEG_ALLOC_GUARD)"; exit 1; }
+GUARD=${ALLINEATE_ALLOC_GUARD:-$HOME/.orcd-jobs/orcd_alloc_guard.py}
+[ -f "$GUARD" ] || { echo "allocation guard not found at $GUARD (set ALLINEATE_ALLOC_GUARD)"; exit 1; }
 python3 "$GUARD" || { echo "the allocation guard refused this node: nothing was run"; exit 1; }
 
 cd "$REPO" || exit 2

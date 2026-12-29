@@ -139,11 +139,11 @@ describe('formatting and sidecars', () => {
   });
 });
 
-describe('demo/catalog.json', () => {
-  it('parses whole and covers every slab in demo/assets.json', () => {
+describe('packages/app/site/catalog.json', () => {
+  it('parses whole and covers every slab in packages/app/site/assets.json', () => {
     const root = new URL('../../../', import.meta.url);
-    const cat = parseCatalog(JSON.parse(fs.readFileSync(new URL('demo/catalog.json', root), 'utf8')));
-    const assets = JSON.parse(fs.readFileSync(new URL('demo/assets.json', root), 'utf8')) as {
+    const cat = parseCatalog(JSON.parse(fs.readFileSync(new URL('packages/app/site/catalog.json', root), 'utf8')));
+    const assets = JSON.parse(fs.readFileSync(new URL('packages/app/site/assets.json', root), 'utf8')) as {
       sub: string;
       sample: string;
       stain: string;

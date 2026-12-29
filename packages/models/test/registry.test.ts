@@ -17,8 +17,8 @@ import {
 } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
-const reg = read<Registry>('demo/models/registry.json');
-const schema = read<JsonSchema>('demo/models/registry.schema.json');
+const reg = read<Registry>('packages/app/site/models/registry.json');
+const schema = read<JsonSchema>('packages/app/site/models/registry.schema.json');
 const mutated = (mut: (r: Registry) => void) => {
   const r = structuredClone(reg);
   mut(r);
@@ -311,7 +311,7 @@ describe('menuEntries', () => {
   const withExp = menuEntries(reg, { experimental: true });
   it('lists only stable menu models by default: none yet, so the default menu is empty', () => {
     expect(base).toEqual([]);
-    expect(withExp.map((e) => e.key)).toEqual(expect.arrayContaining(['unet3d_tissue', 'unet3d_nuclei', 'synth_det3d', 'synth_det2d']));
+    expect(withExp.map((e) => e.key)).toEqual(['unet3d_tissue', 'synth_det2d']); // the two other models for nuclei are no longer offered (#668)
     const promoted = structuredClone(reg);
     (promoted.models.find((m) => m.id === 'unet3d_tissue') as { status: string }).status = 'stable';
     expect(menuEntries(promoted).map((e) => e.key)).toEqual(['unet3d_tissue']);

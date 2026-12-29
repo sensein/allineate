@@ -1,7 +1,7 @@
 // Multi-channel views (issue #18). Several stains of one acquisition share one voxel grid; each stain is its own image layer
 // (a channel) and the layers are blended additively. This module is the pure part: the channel shader and its controls,
 // reading the channels of a layer list, their colors, solo / mute, the Neuroglancer edits that show a channel state, the JSON form
-// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (demo/channels-ui.js)
+// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (packages/app/site/channels-ui.js)
 // renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
 // Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
 import {
@@ -16,12 +16,12 @@ import {
   type LayerPatch,
   type LayerSpec,
   volumeIdOf,
-} from '@hwseg/core';
+} from '@allineate/core';
 
 export { STAIN_NOTES } from './stains.js';
 
 /** First line of the channel shader: marks an image layer as a channel the channel manager may edit. */
-export const CHANNEL_TAG = '// hwseg channel v1';
+export const CHANNEL_TAG = '// allineate channel v1';
 /**
  * The shader of every channel: the app's display pipeline (log(I+1) window lo / hi, contrast, brightness, gamma; the same
  * controls as the single-stain shader, so a window applies to both) plus a color and a fire look-up table.
@@ -67,6 +67,8 @@ export interface ChannelDisplay {
   opacity: number;
 }
 export interface Channel extends ChannelDisplay {
+  /** Auto set its range when the image opened: beside others it gets the range for that, as if nobody had set one */
+  auto?: true;
   /** Neuroglancer layer name */
   layer: string;
   /** stain (YO, NN, LEC, ...), '' when unknown */
@@ -184,7 +186,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 // ---- reading channels from layers
 
 export const isChannelShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(CHANNEL_TAG);
-/** The app's single-stain shader (demo/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
+/** The app's single-stain shader (packages/app/site/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
 const isPlainShader = (shader: unknown): boolean =>
   typeof shader === 'string' &&
   /#uicontrol float lo\b/.test(shader) &&
@@ -287,7 +289,7 @@ export function channelState(
       };
     });
   const overlays = layers
-    .filter((l) => l.type === 'segmentation' && !l.name.startsWith('trace: ')) // annotations have a line of their own (demo/fill-ui.js)
+    .filter((l) => l.type === 'segmentation' && !l.name.startsWith('trace: ')) // annotations have a line of their own (packages/app/site/fill-ui.js)
     .map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
   const first = layers.find((l) => l.type === 'image' && channelKind(l) !== 'plain');
   const blend: BlendMode = first?.blend === 'additive' ? 'additive' : 'default';
@@ -682,6 +684,7 @@ export function serializeChannelState(s: ChannelState, start?: ChannelState | nu
       visible: c.visible,
       ...(c.gray ? { gray: true as const } : {}),
       ...(c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {}),
+      ...(c.auto ? { auto: true as const } : {}),
     })),
     overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) })),
   };
@@ -725,6 +728,7 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
       visible: c.visible !== false,
       ...(c.gray === true && isWhite(look) ? { gray: true } : {}),
       ...readFit(c.fit),
+      ...(c.auto === true ? { auto: true as const } : {}),
     });
   }
   const overlays: Overlay[] = [];
@@ -742,7 +746,7 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
 // ---- automatic window
 
 /**
- * What Auto sets for a stain that is shown alone (@hwseg/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
+ * What Auto sets for a stain that is shown alone (@allineate/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
  * coarser. Counts under 10 are outside the data. null when there is hardly any tissue in view.
  */
 export function autoWindow(
@@ -903,7 +907,7 @@ export function offsetTransform(
   };
 }
 
-/** An asset row (demo/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
+/** An asset row (packages/app/site/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
 export interface AssetRow {
   zarr: string;
   sub: string;

@@ -103,11 +103,11 @@
    "source": "human"
   }
  ],
- "schema": "hwseg.labels",
+ "schema": "allineate.labels",
  "schema_version": "1.5.0",
  "version": {
   "author": "annotator-a",
-  "content_hash": "5c7103f9753a1416512873214cdecf986d1127f56b3b86301e90bd6dbb700fd3",
+  "content_hash": "c8d9d212064c633fb009fc02036d840b3ec778f7cc0651c75b4cd90ba775ec3a",
   "date": "2026-12-15T12:00:00Z",
   "message": "first labels",
   "number": 1,

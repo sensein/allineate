@@ -1,5 +1,5 @@
 // TIFF and OME-TIFF: one file with one or more pages (geotiff.js).
-import type { DataType } from '@hwseg/core';
+import type { DataType } from '@allineate/core';
 import type { GeoTIFF, GeoTIFFImage } from 'geotiff';
 import { blockDecoder, checkCompression, type DecoderPool } from './blocks.js';
 import { omeSeries } from './ome.js';

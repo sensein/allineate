@@ -1,6 +1,6 @@
-"""The stored reference of CI's real-weights run under the site's policy (issue #109): demo/test/onnx_csp/.
+"""The stored reference of CI's real-weights run under the site's policy (issue #109): tests/browser/onnx_csp/.
 
-demo/test/onnx_csp_test.mjs runs the registry's unet3d_tissue with its Hugging Face weights in the Neuroglancer page and
+tests/browser/onnx_csp_test.mjs runs the registry's unet3d_tissue with its Hugging Face weights in the Neuroglancer page and
 compares the output with this reference (made by scripts/onnx_csp_golden.py with ONNX Runtime on the CPU). These checks
 keep the committed files consistent with each other and with the registry: when the registry's weights change, the first
 test fails until the reference is made again. The script itself runs here on the tiny 3-D network of the runtime's unit
@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-GOLDEN = ROOT / "demo/test/onnx_csp"
+GOLDEN = ROOT / "tests/browser/onnx_csp"
 TINY = ROOT / "packages/runtime/test/fixtures/tiny3d.onnx"
 
 
@@ -27,7 +27,7 @@ def _script():
 
 
 def _registry_entry(model="unet3d_tissue"):
-    m = next(m for m in json.loads((ROOT / "demo/models/registry.json").read_text())["models"] if m["id"] == model)
+    m = next(m for m in json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"] if m["id"] == model)
     return m, next(f for f in m["files"] if f["precision"] == "fp32")
 
 
@@ -66,11 +66,11 @@ def test_the_reference_files_agree_with_the_index_and_with_each_other():
 
 
 def test_the_browser_test_uses_it_by_default_and_ci_runs_it():
-    src = (ROOT / "demo/test/onnx_csp_test.mjs").read_text()
+    src = (ROOT / "tests/browser/onnx_csp_test.mjs").read_text()
     assert "path.join(HERE, 'onnx_csp')" in src
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert "node demo/test/onnx_csp_test.mjs" in ci and 'WEIGHTS: "${{ runner.temp }}/weights"' in ci
-    assert "onnx_csp " not in (ROOT / "demo/test/slurm-only.txt").read_text()
+    assert "node tests/browser/onnx_csp_test.mjs" in ci and 'WEIGHTS: "${{ runner.temp }}/weights"' in ci
+    assert "onnx_csp " not in (ROOT / "tests/browser/slurm-only.txt").read_text()
 
 
 def test_padded_shape_is_the_runtime_s():
@@ -80,7 +80,7 @@ def test_padded_shape_is_the_runtime_s():
 
 
 def test_the_script_crops_normalizes_runs_and_writes_the_layout_the_test_reads(tmp_path, monkeypatch):
-    need = os.environ.get("HWSEG_REQUIRE_ONNX") == "1"
+    need = os.environ.get("ALLINEATE_REQUIRE_ONNX") == "1"
     try:
         import onnxruntime  # noqa: F401
     except ImportError:

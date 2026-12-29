@@ -1,6 +1,6 @@
 // The small bar over the stack of all slabs (issue #267): which slab is at the cross, or where the person clicked, and a button that opens
-// it at the same point. Over one of these slabs it leads back to the stack. demo/shell.js says what is on screen and opens things.
-import { besideName, type ViewerCore } from '@hwseg/core';
+// it at the same point. Over one of these slabs it leads back to the stack. packages/app/site/shell.js says what is on screen and opens things.
+import { besideName, type ViewerCore } from '@allineate/core';
 import { h } from '../modes/dom.js';
 import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
 import { goTo, pageOf, until, xyz } from './go-to.js';

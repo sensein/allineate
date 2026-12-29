@@ -2,9 +2,9 @@
 per-zoom availability and ignore masks, and the density phantom."""
 import numpy as np
 
-from hwseg.levelsets import density as D
-from hwseg.levelsets import phantom as PH
-from hwseg.levelsets import zoomlabels as ZL
+from allineate.levelsets import density as D
+from allineate.levelsets import phantom as PH
+from allineate.levelsets import zoomlabels as ZL
 
 
 # ------------------------------------------------------------------------------------------------ density
@@ -166,7 +166,7 @@ def test_density_phantom_small():
 
 
 def test_end_to_end_phantom():
-    from hwseg.levelsets import zoomlabels_eval as E
+    from allineate.levelsets import zoomlabels_eval as E
     rows, out = E.phantom_case(0, "crown")
     r = {(x["task"], x["method"]): x for x in rows}
     new = r[("coarse GM/WM", "new (density split, density naming)")]
@@ -227,7 +227,7 @@ def test_split_test_needs_a_real_and_deep_difference():
 
 
 def test_no_white_matter_phantom_is_not_named():
-    from hwseg.levelsets import zoomlabels_eval as E
+    from allineate.levelsets import zoomlabels_eval as E
     rows, out = E.phantom_case(0, "crown", nowm="homogeneous")
     new = [r for r in rows if r["method"].startswith("new")][0]
     assert not new["wm_named"] and out["new"]["naming"]["validated"] is False
