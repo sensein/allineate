@@ -498,9 +498,9 @@ def strata_agreement(runner, views, unit="acquisition", n_boot=1000, seed=0) -> 
     not annotations), for models whose classes include stratum names. View classifiers: the predicted class of the
     view; dense models: the majority label in a ~100 um box at the view center. Strict agreement compares with the
     sampled stratum; lenient accepts any stratum flagged at the center (strata overlap: vessels lie in cortex).
-    Imbalance-aware metrics come from ``hwseg.train.metrics.classification_report``."""
+    Imbalance-aware metrics come from ``hwseg.evaluate.metrics.classification_report``."""
     from ..snapshot import TISSUES
-    from ..train.metrics import classification_report
+    from .metrics import classification_report
 
     model = runner.model
     shared = [c for c in model.classes if c in TISSUES]

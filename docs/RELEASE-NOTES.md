@@ -10,6 +10,13 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 **Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
 with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
 
+### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
+
+**Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
+image, not a list of shapes. Two other models for nuclei are no longer offered: one missed many cells, and one was not checked. A link that names
+one of them opens the image and says so. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
+
 ### The line "Visible" is gone (issue #646)
 
 The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
