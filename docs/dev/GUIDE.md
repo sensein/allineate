@@ -280,6 +280,8 @@ the code already: when the test names it for a new dataset, add it to `GENERAL` 
 - **Ports.** Several end-to-end runs can share a node, so give each test run a free port (`PORT`).
 - **Data.** Stream from DANDI:000108 (`allineate.data.StreamedZarr` and `StreamedSlab` read only the chunks a crop touches).
   Never download whole datasets. Point `HF_HOME` at the lab's shared Hugging Face cache, not at your home directory.
+- **Browser tests.** They can stand still on nodes with 128 or more CPUs. Start them some seconds apart, and only a few on one node.
+- **Caches.** Keep the npm cache and other caches on scratch: `export npm_config_cache=<folder on scratch>`.
 - **Resource logs.** Wrap long commands in con-duct (`duct`) and report what was measured, not guesses.
 
 ## Labels and the snapshot bank
