@@ -1,10 +1,10 @@
 // Objects over the borders of the tiles. A tile core that is decoded on its own cuts a nucleus on its border into two to four objects. So the
 // foreground that reaches a border waits until all cores are there. The rule: foreground voxels (probability above `fg_thr`) that share a face,
-// also over a border, are one region, and each region is decoded once and whole (decodeInstances). A region is what the decoding divides into
-// objects by its seeds, and regions do not act on each other, so the objects are those of a run without tiles: a nucleus on a border is one
-// object, and two nuclei that touch there are two exactly when they would be two inside a tile. What can differ is single voxels: of a
-// rim, since the distance output of the background just over a border is taken as 0, and between two objects that touch, where equal voxels are
-// reached in another order. Pure.
+// also over a border, are one region, and each region is decoded once and whole (decodeInstances). Seeds divide a region into objects, and no
+// seed counts outside its region, so there are as many objects as in a run without tiles: a nucleus on a border is one object, and two nuclei
+// that touch there are two exactly when they would be two inside a tile. What can differ is which voxels of a rim are left out, and which of two
+// touching objects gets a voxel between them: the watershed takes equal voxels in an order that depends on all that it is given (watershedIft),
+// and the distance output of the background just over a border is taken as 0. Pure.
 import type { LabelBlock } from '@allineate/core';
 import type { Detection } from './backend.js';
 import { decodeInstances, label3, type OnnxDecodeInstances } from './onnx.js';
