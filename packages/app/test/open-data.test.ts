@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { VolumeInfo } from '@allineate/core';
-import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
+import { inOrder } from '../src/arrange.js';
+import { bidsProperties, inheritedFrom, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { inKnownSpace, knownPixel, readKnown } from '../src/known.js';
 import {
@@ -111,13 +112,13 @@ describe('BIDS', () => {
     expect(inheritedFrom('a/sub-1_sample-2_SEM_seg-axon-manual.png', f)).toEqual([]);
   });
   it('order by a property, then by the numbers in the names', () => {
-    const l: { path: string; props: Record<string, string> }[] = [
+    const l = [
       { path: 's10.tif', props: { contrast: 'a' } },
       { path: 's2.tif', props: { contrast: 'b' } },
       { path: 's1.tif', props: {} },
-    ];
-    expect(ordered(l, null).map((x) => x.path)).toEqual(['s1.tif', 's2.tif', 's10.tif']);
-    expect(ordered(l, 'contrast').map((x) => x.path)).toEqual(['s10.tif', 's2.tif', 's1.tif']);
+    ].map((x) => ({ ...x, id: x.path, facts: {}, props: x.props as Record<string, string> }));
+    expect(inOrder(l, ['path']).map((x) => x.path)).toEqual(['s1.tif', 's2.tif', 's10.tif']);
+    expect(inOrder(l, ['contrast', 'path']).map((x) => x.path)).toEqual(['s10.tif', 's2.tif', 's1.tif']);
   });
 });
 

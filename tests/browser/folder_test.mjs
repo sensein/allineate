@@ -9,7 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { readProject } from '../../packages/app/site/project.js';
-import { lookOf, openData, zoomThenFit } from './controls.mjs';
+import { arranged, lookOf, openData, zoomThenFit } from './controls.mjs';
 const PORT = +(process.env.PORT || 8453), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -67,8 +67,9 @@ check('a contrast in a name is known, a number alone is not taken for a section'
 await A.click('#od-factsbox summary'); await A.fill('#od-pattern', '*_{section}_{contrast}'); check('a pattern says how many names it fits', /Fits 6 of 6 names\. First: mousebrain_\S+: section \d+, contrast .* Middle: .* Last: /.test(await A.textContent('#od-facts-say')), await A.textContent('#od-facts-say'));
 await A.fill('#od-pattern', '{sektion}'); check('a wrong one is explained', /knows \{section\}/.test(await A.textContent('#od-facts-say'))); await A.fill('#od-pattern', '*_{section}_{contrast}'); await A.click('#od-pattern-use');
 await A.fill('#od-apart', '60'); await A.click('#od-apart-use'); await A.click('#od-pattern-use'); /* reading the names again leaves these positions assumed: seen in the line about a plane below */ check('positions from the section numbers', (await facts(A)).filter((f) => /at 480 µm/.test(f)).length === 3, (await facts(A)).join(' / '));
+async function arrangedOnly(p, by) { if ((await arranged(p, '#od-by')) !== by) { await p.click('#od-by .arr-name'); await p.click(`#od-by .arr-menu button:has-text("Change to: ${by}")`); } }
 const cell = (n, k) => `#od-factsbox tr:has(th:text-is("${SECRET}_${n}.tif")) input[data-fact=${k}]`; for (const s of [2, 10]) { await A.fill(cell(`${s}_NS`, 'contrast'), 'nissl'); await A.press(cell(`${s}_NS`, 'contrast'), 'Tab'); }
-await shot(A, 'sections'); await A.selectOption('#od-sort', 'section'); check('one section after the other, its contrasts together', (await names(A)).join() === '2_BF,2_DF,2_NS,10_BF,10_DF,10_NS', (await names(A)).join());
+await shot(A, 'sections'); await arrangedOnly(A, 'Section'); check('one section after the other, its contrasts together', (await names(A)).join() === '2_BF,2_DF,2_NS,10_BF,10_DF,10_NS', (await names(A)).join());
 check('images of other formats are counted', /1 file of other formats is not shown \(CZI: 1\)/.test(await say(A)), await say(A));
 check('"Remember this folder" is off, and says who could read it', !(await A.isChecked('#od-keep')) && /Other pages on sensein\.group.*could then read this folder\. Do not tick it for confidential data\./.test(await A.textContent('#od-keepbox')), await A.textContent('#od-keepbox'));
 await A.check('#od-keep'); await A.click('#od-all'); await A.click('#od-factsbox summary'); await shot(A, 'list'); await A.click('#od-open'); await A.waitForSelector('#od-ok', { timeout: 60000 }); await shot(A, 'panel');
@@ -130,7 +131,7 @@ check('the same folder chosen again keeps what was typed, and asks nothing', l.s
 await C.click('#od-way-link'); await C.fill('#od-input', '000999'); await C.click('#od-form button[type=submit]'); await C.waitForSelector('#leave[open]', { timeout: 10000 }); check('"Look up" asks before it drops them', /1 image under "Open"/.test(await asks()), await asks()); await shot(C, 'ask');
 await C.click('#leave-stay'); check('and staying keeps them', (await says()).some((t) => /section 41/.test(t)));
 await C.click('#od-way-here'); await pickIn(WRONG); await C.waitForSelector('#leave[open]', { timeout: 10000 }); check('so does another folder', /Not saved/.test(await asks())); await C.click('#leave-stay');
-await C.selectOption('#od-sort', ''); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C);
+await arrangedOnly(C, 'Name'); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C);
 const go = async (z) => { await C.evaluate((k) => { const e = document.getElementById('hw-plane-slider'); e.value = k; e.dispatchEvent(new Event('input')); }, z); await sleep(1500); await C.waitForFunction(() => window.__shell.hook().imageState() !== 'loading', null, { timeout: 30000 }).catch(() => {}); return C.textContent('#plane-text'); };
 const lines = []; for (const z of [0, 1, 2, 3]) lines.push(await go(z)); check('the line about a plane tells the two apart', lines.some((t) => /A\/sec_1_DF\.tif/.test(t)) && lines.some((t) => /B\/sec_1_DF\.tif/.test(t)), lines.join(' / '));
 const planeOf = (at) => C.evaluate((q) => window.__shell.current.image.files.findIndex((f) => f.local.path === q), at), last = await planeOf('B/sec_3_DF.tif');
@@ -142,7 +143,7 @@ await correct(last, '34'); check('and again after the next correction', await lo
 
 // not one of the section on screen: those are loaded ahead (#280)
 const lost = await planeOf('B/sec_3_DF.tif'), away = path.join(PAIR, 'B/sec_3_DF.tif'), kept = fs.readFileSync(away); await C.reload(); await ready(C); check('the browser asked', C.leaving === 1, C.leaving);
-await openData(C, 'here'); await pickIn(PAIR); await found(C, 4); await C.selectOption('#od-sort', ''); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C); await go(0); fs.rmSync(away); await go(lost); await sleep(1500); let t = await C.textContent('#openfail');
+await openData(C, 'here'); await pickIn(PAIR); await found(C, 4); await arrangedOnly(C, 'Name'); await C.click('#od-all'); await C.click('#od-open'); await C.waitForSelector('#od-ok', { timeout: 60000 }); await C.fill('#od-px', '1'); await C.click('#od-ok'); await up(C); await go(0); fs.rmSync(away); await go(lost); await sleep(1500); let t = await C.textContent('#openfail');
 check('a file that went away is said on its plane, by its name', await C.isVisible('#openfail') && t.startsWith(`Plane ${lost} cannot be read: sec_3_DF.tif was changed, moved or deleted`), t); await shot(C, 'gone');
 const draw = (z) => C.evaluate(async (k) => { const h = window.__shell.hook(), n = h.core.dimensionNames(), q = (x, y) => n.map((d) => ({ x, y, z: k + 0.5 })[d]); await h.trace.trace([q(100, 100), q(260, 100), q(260, 220)], 'z', {}, { kind: 'polygon', fill: true }); return h.trace.shapes().length; }, z);
 check('nothing can be drawn there', (await draw(lost)) === 0); await go(0); check('the next plane is fine: no message, and it takes a shape', !(await C.isVisible('#openfail')) && (await draw(0)) === 1);

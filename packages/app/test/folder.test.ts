@@ -2,7 +2,8 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { FileRef, VolumeInfo } from '@allineate/core';
-import { guessFacts, inStackOrder, namePattern, patternSample, positionsFrom, said, withFacts } from '../src/facts.js';
+import { inOrder } from '../src/arrange.js';
+import { guessFacts, namePattern, patternSample, positionsFrom, said, withFacts } from '../src/facts.js';
 import {
   findAgain,
   FolderCollection,
@@ -143,8 +144,8 @@ describe('sections and contrasts', () => {
       { path: 'c10', facts: { section: '10', contrast: 'darkfield' } },
       { path: 'd', facts: {} },
       { path: 'e2', facts: { section: '2', contrast: 'brightfield' } },
-    ];
-    expect(inStackOrder(l, 'section').map((x) => x.path)).toEqual(['e2', 'b2', 'c10', 'a10', 'd']);
+    ].map((x) => ({ ...x, id: x.path, props: {} }));
+    expect(inOrder(l, ['section']).map((x) => x.path)).toEqual(['e2', 'b2', 'c10', 'a10', 'd']);
     expect(withFacts([{ name: 'a', section: '1' }], [{ section: undefined, position: 4 }])).toEqual([
       { name: 'a', section: undefined, position: 4 },
     ]);
