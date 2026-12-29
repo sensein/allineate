@@ -12,6 +12,7 @@ For a person, or an AI assistant that runs the scripts, with a new dataset. Two 
 | this page | the map, 1 (look at the data), 8 (open in allineate), stop points, gaps |
 | [convert.md](convert.md) | 2, with a test that takes a minute |
 | [slabs.md](slabs.md) | 3 to 6 for thick slabs |
+| [label-stores.md](label-stores.md) | 5 and 7: how label files are laid out and named |
 | [sections.md](sections.md) | 3 to 6 for thin sections |
 | [publish.md](publish.md) | 7, files for BIDS and DANDI |
 
