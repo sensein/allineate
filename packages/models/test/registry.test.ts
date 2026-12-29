@@ -311,7 +311,7 @@ describe('menuEntries', () => {
   const withExp = menuEntries(reg, { experimental: true });
   it('lists only stable menu models by default: none yet, so the default menu is empty', () => {
     expect(base).toEqual([]);
-    expect(withExp.map((e) => e.key)).toEqual(expect.arrayContaining(['unet3d_tissue', 'unet3d_nuclei', 'synth_det3d', 'synth_det2d']));
+    expect(withExp.map((e) => e.key)).toEqual(['unet3d_tissue', 'synth_det2d']); // the two other models for nuclei are no longer offered (#668)
     const promoted = structuredClone(reg);
     (promoted.models.find((m) => m.id === 'unet3d_tissue') as { status: string }).status = 'stable';
     expect(menuEntries(promoted).map((e) => e.key)).toEqual(['unet3d_tissue']);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeLines, PYTHON_EXAMPLE, RunCodes, pythonSettings, pythonValues } from '../src/python-run.js';
+import { codeLines, PYTHON_EXAMPLE, RunCodes, pythonSettings, pythonValues, withValues } from '../src/python-run.js';
 import { runProvenance } from '../src/proposals.js';
 import { madeText } from '../src/history.js';
 
@@ -77,5 +77,16 @@ describe('the code that drafted shapes', () => {
       a.put('a', 'x');
       expect(a.get('a')).toBe('x');
     }
+  });
+});
+
+describe('withValues', () => {
+  it('writes the settings of the run into the code, so that a layer is computed again with them', () => {
+    const code = '# setting: cut 4, 0 to 9 um\r\nx = 1  # setting: cut 4\n# setting: low -1.5, -2 to 0\nprint(cut)';
+    const got = withValues(code, { cut: 5.25, low: -0.0000001, no: 3 });
+    expect(got).toBe('# setting: cut 5.25, 0 to 9 um\r\nx = 1  # setting: cut 4\n# setting: low -0.0000001, -2 to 0\nprint(cut)');
+    expect(pythonValues(got)).toEqual({ cut: 5.25, low: -0.0000001 });
+    expect(withValues('print(1)', { cut: 2 })).toBe('print(1)');
+    expect(pythonValues(withValues('# setting: n 1, 0 to 1000', { n: 100 }))).toEqual({ n: 100 });
   });
 });
