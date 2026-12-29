@@ -7,6 +7,7 @@ import { outputBytes, type Backend, type Detection, type PreparedJob, type TileO
 import { ByteLru, canonicalJson } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';
 import { tileKeyPrefix, type JobDescription } from './job.js';
+import { CoreDecoder } from './join.js';
 import { decodeChannels } from './onnx.js';
 import { FeatherAssembler, boxArea, clampBox, planTiles, type Tile } from './tiler.js';
 
@@ -228,6 +229,9 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   // float outputs (backend blend 'feather'): overlapping tiles are averaged, and each core is decoded into labels once final
   const asm = prep.caps.blend === 'feather' ? new FeatherAssembler(use, job.box, prep.halo, planes) : null;
   const float: FloatBlock[] = [];
+  // single objects: what lies over the borders of the cores is decoded once all cores are there
+  const decode = prep.decode ?? { kind: 'threshold' as const };
+  const joiner = asm && decode.kind === 'instances' ? new CoreDecoder(decode) : null;
   let channels: string[] | undefined;
   const { zA, zB, zA2 } = job.z;
   // what the tiles run on: prepare's expectation, then what the last computed tile reported (a WebGPU run that fell back to
@@ -272,13 +276,10 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
       channels ??= out.channels;
       for (const b of asm.add(t, out.float)) {
         const [by0, by1, bx0, bx1] = b.tile.core;
-        const d = decodeChannels(prep.decode ?? { kind: 'threshold' }, b.data, [planes, by1 - by0, bx1 - bx0]);
-        blocks.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes, lab: offsetIds(d.lab, d.n ? idBase : 0) });
-        // objects found in the core (core-local voxels) whose center lies in the job's slab, in level coordinates
-        for (const c of d.objs)
-          if (zA2 + c.z >= zA - 0.5 && zA2 + c.z < zB - 0.5) comps.push({ ...c, x: bx0 + c.x, y: by0 + c.y, z: zA2 + c.z });
-        idBase += d.n;
-        if (o.keepFloat) float.push({ x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes, data: b.data });
+        const at = { x0: bx0, x1: bx1, y0: by0, y1: by1, z0: zA2, z1: zA2 + planes };
+        if (joiner) joiner.add(at, b.data);
+        else blocks.push({ ...at, lab: decodeChannels(decode, b.data, [planes, by1 - by0, bx1 - bx0]).lab });
+        if (o.keepFloat) float.push({ ...at, data: b.data });
       }
     } else if (out.blocks) blocks.push(...out.blocks);
     else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
@@ -296,6 +297,12 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
       seconds: seconds(),
       ...epOf(info ?? prep.info),
     });
+  }
+  if (joiner) {
+    const d = joiner.done();
+    blocks.push(...d.blocks);
+    // the objects whose center lies in the job's slab
+    comps.push(...d.objs.filter((c) => c.z >= zA - 0.5 && c.z < zB - 0.5));
   }
   onProgress?.({ key: job.key, phase: 'done', done: use.length, total: use.length, cached, seconds: seconds() });
   return {

@@ -304,10 +304,11 @@ export function installColor(o) {
   const together = (h) => (h.sets && h.sets.on ? h.sets.slabs() : !!view && (view.rows.filter((r) => r.shown).length > 1 || !view.slab && (view.beside >= 0 || !!(view.im.beside && view.im.beside.length))));
   async function atOpening() {
     const id = begin(), h = hook();
-    if (id === null || o.fresh() === null && !start.asked || start.busy || busy || dragging || !h) return; start.busy = true;
+    const held = o.fresh() === null && !start.asked ? o.held() : null;   // a link, a card or a file brought this view: what it shows stays, and a picture that a person puts beside it later gets Auto
+    if (id === null || held && !(h && h.sets && h.sets.on) || start.busy || busy || dragging || !h) return; start.busy = true;
     try {
       for (const q of lone(h)) {
-        if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
+        if (start.done.has(q.key) || held && !(q.key.startsWith('picture ') && q.open && !held.includes(q.key.slice(8)))) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
         if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
         const until = (start.since[q.key] ??= Date.now()) + WAIT, ran = Promise.resolve(q.run()), late = Symbol('late'); ran.catch(() => {}); let timer = 0;
         const w = await Promise.race([ran, new Promise((r) => { timer = setTimeout(() => r(late), Math.max(0, until - Date.now())); })]); clearTimeout(timer);

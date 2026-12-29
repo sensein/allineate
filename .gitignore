@@ -7,7 +7,6 @@ runs/
 build/
 .claude/worktrees/
 node_modules
-!bank-manifests/**/*.npz
 !docs/models/runs/
 # built by npm run build (scripts/build.mjs) and scripts/sync_browser_py.sh
 /packages/app/site/channels.js

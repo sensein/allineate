@@ -1,5 +1,6 @@
 """Model registry, cards and gate reports (issue #6): schema, loader, menu selection, and that the committed reports match the registry."""
 import copy
+import importlib.util
 import json
 import re
 import shutil
@@ -152,3 +153,27 @@ def test_validator_parity_edge_cases(reg):
     del f["url"]
     f["path"] = ""
     assert any("exactly one of path / url" in e for e in check_registry(r, SCHEMA))
+
+
+def _gate_report():
+    spec = importlib.util.spec_from_file_location("gate_report_under_test", ROOT / "scripts/model_gates/report.py")
+    gr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gr)
+    return gr
+
+
+def test_gates_measured_by_anyzoom_decide_the_status():
+    g = {k: {"pass": True} for k in ("detects_something", "empty", "intensity", "levels")}
+    rep = _gate_report().gate_report(dict(id="m", files=[]), {"m": {"gates": g, "pass": True, "source": "anyzoom.checks"}})
+    assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"
+    assert rep["decided_status"] == "experimental"  # coverage and time are not measured there
+
+
+def test_a_model_card_ends_with_the_section_of_the_checks(tmp_path, monkeypatch):
+    gr = _gate_report()
+    monkeypatch.setattr(gr, "EVAL", tmp_path)
+    m = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"][0]
+    plain = gr.card(m, None)
+    (tmp_path / m["id"]).mkdir()
+    (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation\n\nnumbers\n\n\n")
+    assert gr.card(m, None) == plain + "\n## Evaluation\n\nnumbers\n"

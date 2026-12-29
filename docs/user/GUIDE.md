@@ -325,15 +325,20 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Template**: the same view for the macaque sections of DANDI:001762: the MRI template of a macaque brain, not of this brain, cut in the plane
   of the section, and the image. There is no photo.
 
-**Map** in this row shows all slabs or sections as lines on a cut through the MRI or the template. Click a line to open that one at that place, or
+**Map of slabs** or **Map of sections** in this row shows all of them as lines on a cut through the MRI or the template, and puts
+that beside the image. Click a line to open that one at that place, or
 use the arrows and the list. They follow the same order as the list of Explore: sections by sample number, Nissl and tracer in turn, and slabs by
 their place along the brain. For sections, choose **both**, **Nissl**, or **tracer** to step through one series. Dashed orange lines are those whose
 order, number, or place is in question. The map also names those without a place, and says why. It opens by itself when the window is wide enough.
 
 A section with several images, such as dark field (DF) and bright field (BF), has a button for each at the bottom left, as the stains of a slab do. F goes to
-the next one, and the views **DF and BF** and **Template** show them side by side. Place and zoom stay the same, and the matrices in the files lay one image
+the next one, and the views **DF and BF** and **Template** show them side by side. There each button at the bottom left switches one view on or off, and
+leaves the others: **Template (MRI)**, **DF**, **BF**, and **Nissl**, the Nissl section before or after this one. Place and zoom stay the same, and the matrices in the files lay one image
 on the other. **Display** is about the image in the chosen view. The two have colors of their own, so they are not added up. You can draw on the image that
 is open: open the other one from the list to draw on that.
+
+All slabs or sections of a brain in one volume: choose the dataset under **Filter** in Explore, and press **All in one view**. The buttons at the
+bottom left switch the MRI and each stain on or off.
 
 The place of a section in the template is approximate: one flat plane. The view says how far that plane is from the stored map of points. How good
 that map is, nobody has checked. After section 40 the numbers of the two series drift apart, so a step by number can jump on the map.
@@ -780,7 +785,10 @@ run, and the page says so. Zoom in, or move, and run again. [docs/models/STATUS.
 results and its card.
 
 - The tissue model proposes **shapes**, which you keep or remove.
-- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. Its result is a **layer over the image**. Zoom in until you see
+- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. They come as **one annotation**, such as "Nuclei: 1,234", with the
+  model and the area that it looked at. **Keep** puts it into the list, where you hide, show, or delete it as a whole, and Save keeps it with the record of the model.
+  Until then it is a layer over the image, and it is not saved. Single nuclei cannot be corrected yet. A link does not carry kept nuclei: save the project and send the file.
+  When there are too many for one annotation, the page says so, and the result stays a layer: zoom in, and run again. Zoom in until you see
   single cells. In the cortex it marks most of the bright cells, with marks smaller than the cells. Where there are few cells, it marks noise. A new run takes the place of the one before.
 - **Results over the image**, at the end of the **Run** tab, lists the layers of models and of Python, also those that came with a link or a file.
   **Run again** computes one again, with the settings that it was made with. **Remove** takes it off the image. Show, hide, and opacity are in **Display**.

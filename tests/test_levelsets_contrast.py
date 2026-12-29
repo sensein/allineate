@@ -233,31 +233,3 @@ def test_stable_windows_use_same_index_distances():
     assert st[("YO", 6)]["tested"] == ["lower/g1", "p1-99.5/g1", "p5-95/g1"]           # windows only, by name
     assert st[("YO", 6)]["stable"] == ["p1-99.5/g1", "p5-95/g1"]
     assert st[("YO", 6)]["views"] == 1 and st[("all", None)]["stable"] == ["p1-99.5/g1", "p5-95/g1"]
-
-
-def test_contour_classes_tell_seams_from_edges():
-    from allineate.levelsets import contrast_figs as F
-    sp = (100.0, 100.0, 100.0)
-    yy, xx = np.mgrid[:4, :40, :40][1:]
-    yy, xx = np.broadcast_to(yy, (4, 40, 40)), np.broadcast_to(xx, (4, 40, 40))
-    phi_t = (xx - 30.0) * 100.0                     # tissue for x < 30 (edge along y)
-    seam = (yy - 20.0) * 100.0                      # a contour on the seam row 20
-    edge = (xx - 29.0) * 100.0                      # a contour one voxel inside the edge, parallel to it
-    c = F.contour_classes([seam, edge], phi_t, [20], sp)
-    assert c[0]["seam_parallel"] > 0.9 and c[0]["edge_parallel"] < 0.2
-    assert c[1]["edge_parallel"] > 0.9 and c[1]["seam_parallel"] < 0.2
-
-
-def test_cli_errors(capsys):
-    from allineate.levelsets.__main__ import _views, main
-    with pytest.raises(SystemExit) as e:
-        main(["contrast", "--manifest", "m", "--bank", "b", "--out", "o", "--k", "1"])
-    assert e.value.code == 2 and ">= 2" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as e:
-        main(["contrast-ranges", "--manifest", "m", "--bank", "b", "--out", "o"])        # --stability is required
-    assert e.value.code == 2 and "--stability" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as e:
-        main(["contrast-figures", "--manifest", "m", "--bank", "b", "--out", "o"])
-    assert "--stability-dir" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="unknown view id"):
-        _views({"a": {}}, ["a", "nope"])

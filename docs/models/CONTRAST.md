@@ -1,5 +1,9 @@
 # Contrast, gamma and dynamic range: what the display exposes, and contrast-aware level sets (issue #180)
 
+> The programs that made these numbers (the sweep, the ranges per stain, and their command line) left with the snapshot bank and are no longer in this repository. They are in its
+> [history up to commit `0897a222`](https://github.com/sensein/allineate/tree/0897a222972931e7e2b89e2909b82ee2ffa35f4a/src/allineate/levelsets), and the commands below work there.
+> The level sets themselves are in `src/allineate/levelsets/`.
+
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
 Follow-up to the level-set prototype ([LEVELSETS.md](LEVELSETS.md), #156). Those YO figures rendered every view

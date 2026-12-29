@@ -79,7 +79,7 @@ import { NO_MEMORY, PictureTurn } from './picture-turn.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
-export { besideLayers, installLayerList, pixelsAt } from './layer-list.js';
+export { besideLayers, installLayerList, pixelsAt, stackName } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';

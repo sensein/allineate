@@ -134,6 +134,8 @@ export interface Beside {
   load?: () => Promise<LayerSpec>;
   /** another image of the piece, once it is loaded: what its file says. As an image of its own it has the rule of one for Auto, not that of a photo */
   file?: VolumeInfo;
+  /** an image of another piece: F does not step to it */
+  apart?: true;
   /** of a photo: its file in the archive */
   asset?: string;
   /** what the page reads it from, once it is open here: then a person can draw on it. `from`: what says where it lies. `pixels`: its size is not known, its

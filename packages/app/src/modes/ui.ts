@@ -37,7 +37,7 @@ import {
 } from './annotate-bars.js';
 import { labelAtPointer, type PointerAt, type RegionAt, type ShapeAt } from './at-pointer.js';
 import type { OverlayViewer } from '../structures/overlay.js';
-import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
+import { annotatePanel, type Label, type PanelCells, type PanelRegion } from './annotate-panel.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { commentsPanel } from './comments-panel.js';
 import type { Rec } from '../../../annotate/src/comments.js';
@@ -66,7 +66,7 @@ import {
   type ReviewState,
 } from './review.js';
 import { busy } from './busy.js';
-import { runPanel, type RunHook } from './run-panel.js';
+import { fromModel, runPanel, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
@@ -131,6 +131,9 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   naming?: { names(): Map<string, string>; stain(): string };
   /** every shape as the list shows it */
   regions?(): Region[];
+  /** many small objects, each group one entry (#681) */
+  groups?(): PanelCells[];
+  goToGroup?(id: string): unknown;
   /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
   readonly waiting?: number;
   setHidden?(id: string, on: boolean): boolean;
@@ -201,7 +204,7 @@ export interface ShellLike extends ExploreShell {
   /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
-  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string> } | null;
+  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string>; each?: true } | null;
   /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
   middle?(): Promise<number | null>;
   middleText?(): string;
@@ -260,6 +263,8 @@ export interface ModesApi {
   /** the control for the planes and the bar above the image, for what is open now */
   updatePlane(): void;
   scaleBar(): void;
+  /** the buttons on the image follow the views */
+  stainButtons(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
@@ -892,6 +897,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const annots = annotatePanel(
     {
       regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      cells: () => shell.hook()?.trace?.groups?.() ?? [],
+      fromModel: (id) => fromModel(id, shell.hook()?.shapeModels?.() ?? []),
+      goCells: (g) => {
+        const t = shell.hook()?.trace;
+        if (t?.hold?.()) return;
+        if (g.hidden) t?.setHidden?.(g.id, false);
+        t?.goToGroup?.(g.id);
+      },
       waiting: () => shell.hook()?.trace?.waiting ?? 0,
       current: currentLabel,
       classes: () => classes().map(listLabel),
@@ -1917,8 +1930,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
           'button',
           {
             type: 'button',
-            title: `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
-            onclick: () => shell.showStain?.(n),
+            title: s?.each
+              ? `${s.tips?.[n] ? `${n}, ${s.tips[n]}` : n}: show or hide it`
+              : `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
+            onclick: () => {
+              shell.showStain?.(n);
+              renderStains();
+            },
           },
           n,
         );
@@ -2733,6 +2751,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return unsavedReview();
     },
     scaleBar: showScale,
+    stainButtons: renderStains,
     panel: () => {
       if (regions.dataset.live === '1') annots.render();
     },

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { readArrangement } from '../src/compare/arrangement.js';
 import {
   bestGrid,
+  choicesOf,
   defaultSets,
   fitTo,
   inColors,
   nextImage,
   onImages,
+  pressed,
   readViewSet,
   resultOver,
   resultsAgain,
@@ -23,6 +25,26 @@ const made = (id: ViewSet['set'], shows_: string[], more: Partial<ViewSet> = {})
   views: shows_.map((s) => ({ show: s.split('+') })),
   active: 0,
   ...more,
+});
+
+describe('the choices of a section, side by side', () => {
+  const choices = ['mri', 'stain:DF', 'image:BF', 'image:Nissl'].map((role) => ({ role, name: role }));
+  const has = { stains: ['DF'], images: ['DF', 'BF'], choices };
+  it('are there where images stand side by side', () => {
+    expect(choicesOf(has, made('mri', ['mri', 'stain:DF']))).toBe(choices);
+    expect(choicesOf(has, made('flip', ['stain:DF']))).toBeNull();
+    expect(choicesOf(has, null)).toBeNull();
+    expect(choicesOf(three, made('mri', ['mri', 'stains']))).toBeNull();
+  });
+  it('each is on or off by itself, at its place in the row', () => {
+    const s = made('mri', ['mri', 'image:BF']);
+    expect(pressed(choices, s, 'image:BF')).toEqual({ off: [1] });
+    expect(pressed(choices, s, 'stain:DF')).toEqual({ at: 1 });
+    expect(pressed(choices, s, 'image:Nissl')).toEqual({ at: 2 });
+    expect(pressed(choices, made('mri', ['image:BF']), 'image:BF')).toHaveProperty('no');
+    expect(pressed(choices, made('mri', ['image:BF', 'image:BF']), 'image:BF')).toHaveProperty('no');
+    expect(pressed(choices, made('mri', ['mri', 'stain:DF', 'next', 'before']), 'image:BF')).toHaveProperty('no');
+  });
 });
 
 describe('the sets a slab offers', () => {

@@ -26,6 +26,45 @@ export function imagesOf(p: SlabPlaces, path: string): { sample: string; own: Pi
   const own = all.find((q) => path.endsWith(`/${q.image}`));
   return own && all.length > 1 ? { sample: at.sample, own, all } : null;
 }
+/**
+ * The section before or after this one that was stained in another way, as an image to lay on this one: both have a place in the reference,
+ * and the way goes through there. Between the two planes the way is dropped. Null: there is none, or one of them has no place.
+ */
+export function neighborOf(p: SlabPlaces, sample: string): { sample: string; image: PieceImage; doubt: boolean } | null {
+  const here = p.slabs[sample];
+  const mine = here && Object.values(here.stains)[0]?.slab_from_mri_um;
+  if (!here || here.order === undefined || !here.series || !mine) return null;
+  for (const by of [-1, 1])
+    for (const [key, s] of Object.entries(p.slabs)) {
+      const [first, ...more] = Object.values(s.stains);
+      if (s.order !== here.order + by || !s.series || s.series === here.series || !first?.image || !first.slab_from_mri_um || more.length)
+        continue;
+      const back = inverse(mine);
+      const at = (x: number, y: number) => apply(first.slab_from_mri_um!, apply(back, [x, y, 0]));
+      const [o, x, y] = [at(0, 0), at(1, 0), at(0, 1)];
+      const row = (k: 0 | 1) => [x[k]! - o[k]!, y[k]! - o[k]!, 0, o[k]!] as const;
+      const from = [[...row(0)], [...row(1)], [0, 0, 1, 0]] as unknown as Affine;
+      return { sample: key, image: { name: s.series, image: first.image, from }, doubt: !!(here.doubt || s.doubt) };
+    }
+  return null;
+}
+/** ... and what the view says about it */
+export function neighborBeside(
+  own: PieceImage,
+  near: NonNullable<ReturnType<typeof neighborOf>>,
+  on: VolumeInfo,
+  piece: string,
+  open: () => Promise<VolumeInfo>,
+): Beside {
+  // the same object: what its file says comes into it later
+  return Object.assign(imageBeside(own, near.image, on, '', open), {
+    apart: true as const,
+    text:
+      `The ${piece} beside this one, ${near.sample}. Approximate: both were fitted to the template by software, not checked.` +
+      (near.doubt ? ` The order of these ${piece}s is in question.` : ''),
+    trust: `Another ${piece} of the brain, so no cell is in both. It lies here by its place in the template and that of this ${piece}.`,
+  });
+}
 type Grid = Pick<VolumeInfo, 'voxel'>;
 const size = (v: Grid) => [2, 1, 0].map((i) => v.voxel[i] ?? 1); // x, y, z
 /** a place in `a` (x, y, z, in its voxels as the viewer counts them) -> the same tissue in `b` */

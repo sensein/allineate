@@ -91,8 +91,27 @@ export function shortNames(names: readonly string[]): string[] {
   });
 }
 
+/** what a dataset says of its stains and contrasts */
+export type Contrasts = readonly { id: string; meaning?: string }[];
+/**
+ * An image of a stack in words, from its path: the stain if the dataset knows it, else the contrast (`DF (dark field)`), else the reference
+ * that the stack lies in. '' when the path says none of them.
+ */
+export function stackName(path: string, contrasts: Contrasts): string {
+  const file = path.split('/').pop()!.replace(/\..*$/, '');
+  const stain = /_stain-([A-Za-z0-9]+)/.exec(file)?.[1];
+  const last = file.split('_').pop()!;
+  const is = (w: string | undefined) => contrasts.find((c) => c.id.toLowerCase() === w?.toLowerCase());
+  const c = is(stain) ?? (stain ? is(last) : undefined);
+  if (c) return c.meaning ? `${c.id} (${c.meaning})` : c.id;
+  if (stain) return stain;
+  return /^(tpl|template)[-_]/.test(file) ? 'Template (MRI)' : /_ses-MRI(_|$)|_(T1w|T2w|PDw|T2starw|FLAIR)$/.test(file) ? 'MRI' : '';
+}
 /** what the list calls the layers: by the scene file's names, else by what differs in the names of the files */
-export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v)): string[] {
+export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v), words?: (name: string) => string): string[] {
+  const said = words && !v.scene ? items.map((i) => words(i.name)) : [];
+  // a name for each of them, and no two alike
+  if (said.length && said.every(Boolean) && new Set(said).size === said.length) return said;
   const short = shortNames(items.map((i) => i.name));
   return items.map((i, k) => v.scene?.names[i.id] ?? short[k]!);
 }
@@ -136,6 +155,8 @@ interface Core {
 export interface LayerListOptions {
   root: HTMLElement;
   core(): Core | null;
+  /** an image of a dataset in words, from the name of its file; '' when nobody knows it */
+  words?(name: string): string;
   /** opens the viewer's own controls of a layer: brightness, colors */
   adjust(layer: string): void;
   /** why a layer cannot be shown, or '' */
@@ -147,6 +168,8 @@ export interface LayerListOptions {
 }
 export function installLayerList(o: LayerListOptions) {
   let items: LayerItem[] = [];
+  /** the names of the items, where all of them are said in words */
+  let said: string[] | null = null;
   let sig = '';
   const rows = h('ul', {});
   const note = h('p', { className: 'll-note' });
@@ -186,14 +209,36 @@ export function installLayerList(o: LayerListOptions) {
     });
   }
   return {
+    /** the images of a stack for the buttons on the view, as the stains of a slab; null: no stack, or images without names in words */
+    buttons(): { all: string[]; on: string[]; each: true } | null {
+      const c = items.length > 1 && said ? o.core() : null;
+      if (!c) return null;
+      const on = new Set(c.layers().flatMap((l) => (l.visible === false ? [] : [l.name])));
+      return { all: said!, on: said!.filter((_, k) => on.has(items[k]!.layer)), each: true };
+    },
+    /** switches one of them on or off, and leaves the others */
+    press(name: string): void {
+      const i = items[said?.indexOf(name) ?? -1];
+      const l =
+        i &&
+        o
+          .core()
+          ?.layers()
+          .find((q) => q.name === i.layer);
+      if (!l) return;
+      o.core()!.patchLayer(i.layer, { visible: l.visible === false });
+      refresh();
+    },
     /** the list of an opened image; hidden for one image alone */
     show(v: Shown | null) {
       items = v?.beside?.length ? besideLayers(v) : [];
+      said = null;
       o.root.hidden = !items.length;
       sig = '';
       made.clear();
       if (!v || !items.length) return void rows.replaceChildren();
-      const names = namesOf(v, items);
+      const names = namesOf(v, items, o.words);
+      said = o.words && !v.scene && items.every((i, k) => names[k] === o.words!(i.name)) ? names : null;
       count.textContent = `(${items.length})`;
       rows.replaceChildren(
         ...items.map((i, k) => {

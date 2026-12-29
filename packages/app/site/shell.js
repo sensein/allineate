@@ -18,12 +18,12 @@ import { cutAxis, hashValue, openFrame, Joins, layByHand, memoryLimits, onThisSi
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText, zarrIdsOf } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
-import { readAnnotateSettings, writeZip } from './project.js';
+import { labelDocBytes, readAnnotateSettings, wontOpen, writeZip } from './project.js';
 import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, keepLost, keptHash, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { fitTo, imageBeside, imagesOf, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, onImages, resultOver, resultsAgain, sameTissue } from './view-sets.js';
+import { fitTo, imageBeside, imagesOf, neighborBeside, neighborOf, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, onImages, resultOver, resultsAgain, sameTissue } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -90,7 +90,7 @@ const channels = installChannels({
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
-const colors = installColor({ root: $('chanpanel'), slab: channels.panel, fresh: () => (current && plainView === opens && dressed !== opens ? opens : null), number: () => (current ? opens : null), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
+const colors = installColor({ root: $('chanpanel'), slab: channels.panel, fresh: () => (current && plainView === opens && dressed !== opens ? opens : null), held: () => heldRoles, number: () => (current ? opens : null), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
 $('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put them into the one panel over the image
 $('ci-more').querySelector('summary').after($('filesrow'));                       // for checking the original data: under More
 // labels and brain regions over the image (#419), below the settings of the image. Of a slab they hold for its strips at their corrected places
@@ -250,6 +250,7 @@ let nameNote = '';                                                              
 function sayOver(text) { const e = $('imagenote'); if (text) { e.firstChild.textContent = `${text} ${e.hidden ? '' : e.firstChild.textContent}`.trim(); e.hidden = false; } }
 let unsaid = () => '';                                                           // said over the next image of the data panel: the page started with that panel (?data=)
 let dressed = -1;                                                                // `opens` of a view that a scene file gave its brightness
+let heldRoles = [];                                                              // what the views of the link or file on screen show, by role
 let plainView = -1;                                                              // `opens` of a view that no link, file or project brought its shapes with
 let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         // cameUp: an image was open before this view. viewLeft: settles when the slab on screen is taken off
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
@@ -320,7 +321,7 @@ async function wholeSlabs(ng, ids, rows, skip) {
  */
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
-  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens;
+  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens; heldRoles = ngOverride ? rolesIn(viewSet) : [];
   const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
@@ -383,7 +384,10 @@ const byHand = {
   async save(i) { const { alignFile } = await import('./open-data.js'), im = current && current.image, f = im && alignFile(im, i); if (!f) return; const short = (n) => n.replace(/\.ome\.zarr$/, '').replace(/[^\w+-]+/g, '-').slice(0, 80), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: 'application/json' })); a.download = `${short(im.beside[i].name)}_to_${short(im.name)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
-const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
+let layersNow = null;                                                             // the list, once it is there
+/** the stains and contrasts of the dataset of the image on screen */
+const contrastsNow = () => { const f = current && current.image && filesIn(current.image)[0], d = f && f.dandi && datasetsHere && datasetsHere.find((q) => q.id === f.dandi.dandiset); return (d && d.contrasts) || null; };
+const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ words: (n) => { const c = contrastsNow(); return c ? m.stackName(n, c) : ''; }, root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => { layersNow = l; const put = () => l.show(current && current.image === info ? info : null); put(); if (info && info.beside && !datasetsHere) readDatasets().then(put); }); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
 const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }, null, 'link', im.beside ? { views: Array.from({ length: Math.min(4, im.info.size[0]) }, (_, plane) => ({ plane })), active: 0 } : null), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, project: (f) => window.__project.load(f), open: { slab: (c) => openCard(openSample, c), image: (c) => openCard(openEntry, c) }, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
@@ -409,7 +413,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
     const place = own && own.same && !ng ? placeFor(info) : null;
-    clearView(''); if (!ng) plainView = opens; imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
+    clearView(''); if (!ng) plainView = opens; heldRoles = rolesIn(readViewSet(arrangement)); imageEven(); const pick = pickers(), bt = banner.start('open', `Opening ${nameOf(at)}`), box = $('ng').getBoundingClientRect(), levels = withVoxel(imageLevels(info), info.voxel);
     window.__openImages.set(info.id, { info, files: im.local || im.files.map(({ name, size, url }) => ({ name, size, url })) });
     const state = fileNgState(info, zarrSourceUrl('vol', fileVolumeAddress(info.id, info.voxel), new URL('.', location.href).href), { width: box.width - 330, height: box.height }, im.windows.length ? im.windows : null);
     Object.assign(state, place || (ng ? {} : colors.ground()));
@@ -493,10 +497,10 @@ function fitResults(h) {
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 const MAP_WIDE = 340, mapWish = {}; let mapHere = null; let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', map: { on: () => (mapHere ? document.body.classList.contains('hw-map') : null), press: () => pressMap() }, shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', map: { on: () => (mapHere ? document.body.classList.contains('hw-map') : null), press: (on) => pressMap(on), opens: () => !!mapOf(current, true) }, shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set && h && h.sets && h.sets.on && h.sets.colored() ? inColors(set) : set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { if (current && current.image) current.called = calledNow(current); showMap(); setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
+function refreshSets() { if (current && current.image) current.called = calledNow(current); showMap(); setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.stainButtons(); window.__modes.updatePlane(); } }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
@@ -529,6 +533,7 @@ function photoAhead(c) {
 // each image as for the slabs, is read when a person first opens this view.
 let datasetsHere = null, datasetsAsked = null, seenRef = null, pieceMap = null, mapLoads = null; const refFiles = new Map(), refAsked = new Map();
 const readDatasets = () => (datasetsAsked ||= fetch('collections/index.json', { signal: AbortSignal.timeout(20000) }).then((r) => r.json()).then((j) => { datasetsHere = j.datasets; }, () => { datasetsAsked = null; }));
+const rolesIn = (set) => (set ? set.views.flatMap((v) => v.show) : []);
 const wantsMri = (set) => !!set && (set.set === 'mri' || set.views.some((v) => v.show.includes('mri')));
 function refOf(c) {
   const im = c && c.image, f = im && !isStack(im) && !im.beside && im.size[0] === 1 ? filesIn(im) : [], at = f.length === 1 && f[0].dandi; if (!at) return null;
@@ -556,23 +561,25 @@ function referenceBeside(c) {
   const r = refOf(c); if (!r) return { list: [], has: {} }; const has = { reference: r.name, piece: r.piece }; if (!r.list && !r.failed) return { list: [], has: { ...has, others: ['mri'] } };
   const at = r.list && !r.failed && pieceNow(c, r), b = r.failed ? { no: r.failed } : at && mriFor(r.list, at) || { no: `This image is not in the list of places in the ${r.name.toLowerCase()}.` };
   if (b.layer && !(refFiles.get(r.places.file) || {}).checked) { const { layer } = b; delete b.layer; b.load = async () => { await readRef(c, true); const { failed } = refFiles.get(r.places.file); if (failed) throw new Error(failed.replace(/\.$/, '')); return layer; }; }
-  const more = imagesBeside(c, r), others = more.map((q) => q.role); return b.no ? { list: more, has: { ...has, others, missing: { mri: b.no } } } : { list: [...more, b], has: { ...has, others: ['mri', ...others] } };
+  const more = imagesBeside(c, r), others = more.map((q) => q.role); const its = imagesNow(c), choices = !its ? undefined : [...(b.no ? [] : [{ role: 'mri', name: `${r.name} (MRI)`, tip: 'not of this brain' }]), ...its.all.map((q) => ({ role: q === its.own ? `stain:${q.name}` : `image:${q.name}`, name: q.name, tip: meaningOf(r, q.name) })), ...more.filter((q) => !its.all.some((i) => `image:${i.name}` === q.role)).map((q) => ({ role: q.role, name: q.name, tip: `the ${r.piece} beside this one` }))];
+  return b.no ? { list: more, has: { ...has, others, choices, missing: { mri: b.no } } } : { list: [...more, b], has: { ...has, others: ['mri', ...others], choices } };
 }
 /** the images of the section on screen, as the stains of a slab: which there are, the name of the open one, and the others, laid on it by the matrices of the files */
 const imagesNow = (c) => { const r = c && c.image && refOf(c); return r && r.list ? imagesOf(r.list, r.at.path) : null; }, ownOf = (c) => { const l = imagesNow(c); return l ? l.own.name : IMAGE; };
 const meaningOf = (r, name) => { const d = datasetsHere.find((q) => q.id === r.at.dandiset), m = d && (d.contrasts || []).find((q) => q.id === name.split('-')[0]); return (m && m.meaning) || ''; };
 const imagesHas = (c) => { const l = imagesNow(c), r = l && refOf(c); return l ? { images: l.all.map((q) => q.name), tips: Object.fromEntries(l.all.map((q) => [q.name, meaningOf(r, q.name)])) } : {}; };
 function imagesBeside(c, r) {
-  const l = imagesNow(c); return l ? l.all.filter((q) => q !== l.own).map((q) => imageBeside(l.own, q, c.image, meaningOf(r, q.name), async () => (await dataPanel()).describeAsset(await assetOf(r, q.image)))) : [];
+  const l = imagesNow(c); if (!l) return []; const open = (q) => async () => (await dataPanel()).describeAsset(await assetOf(r, q.image)), near = neighborOf(r.list, l.sample);
+  return [...l.all.filter((q) => q !== l.own).map((q) => imageBeside(l.own, q, c.image, meaningOf(r, q.name), open(q))), ...(near ? [neighborBeside(l.own, near, c.image, r.piece, open(near.image))] : [])];
 }
 /** an image of the dataset by the name of its file */
 async function assetOf(r, image) {
   const d = await fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come')))), e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
   return { dandiset: r.at.dandiset, version: r.at.version, path: e.path, ...e.open.assets[0], facts: e.facts };
 }
-/** the map of all pieces for the one on screen, slab or section alike: the list of places, its name in it, and how another one is opened; null: there is no map now */
-function mapOf(c) {
-  if (!c || !wantsMri(viewSet) || !SET_MODES.includes(modeNow())) return null;
+/** the map of all pieces for the one on screen, slab or section alike: the list of places, its name in it, and how another one is opened; null: there is no map now. `could`: also before the reference is shown */
+function mapOf(c, could = false) {
+  if (!c || !could && !wantsMri(viewSet) || !SET_MODES.includes(modeNow())) return null;
   if (isSlab(c)) return hasPlaces(c) && places && places.map ? { file: 'slab-places.json', places, key: `${c.at.sample} ${c.at.session}`, at: (n = c) => ({ sample: n.at.sample, session: n.at.session, stain: n.at.stain, sp: n.sp, off: n.off, corrected: !!n.joins && !filesPlaces() }), open: (key, stains) => openSlabOf(c, key, stains) } : null;
   const r = refOf(c); return r && r.list && r.list.map ? { file: r.places.file, places: r.list, key: (pieceNow(c, r) || { sample: '' }).sample, at: (n = c) => pieceNow(n, r), open: (key, stains) => openSection(r, key, stains) } : null;
 }
@@ -1112,6 +1119,7 @@ $('copy').onclick = async () => {
     else if (!hasPython(c)) banner.log(`the link carries ${describeLink(c).join('; ')}`);
     const t = traceApi(), ti = t && t.info();
     const said = t ? t.regions().reduce((n, r) => n + (r.comments || 0), 0) : 0; if (said) { const m = `${said === 1 ? 'The comment is' : `The ${said} comments are`} not in a link. Save the project and send the file.`; banner.log(`copy link: ${m}`); tell(m); }
+    if (ti && ti.groups) { const m = 'The nuclei in the list are not in a link. Save the project and send the file.'; banner.log(`copy link: ${m}`); tell(m); }
     if (ti && ti.loaded) banner.log('this view has labels loaded from a file: links do not carry them (only traced outlines); use "Export labels" to share them', 'error');
     if (u.length > LINK_WARN) banner.log(`the link is ${(u.length / 1024).toFixed(0)} KB (traced outlines are part of it); it may be cut off when pasted: use "Export labels" to share the labels instead`, 'error');
   } catch (e) { banner.log('could not copy: ' + e.message, 'error'); askChoice({ doc: document, id: 'share-dialog', title: 'The link is not copied', intro: `${e.message.replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message) ? '' : '.'}`, lines: [], buttons: [{ id: 'close', label: 'Close' }] }); }
@@ -1305,6 +1313,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
     const q = describeKeptNames(JSON.parse(d.omitted), who), last = q.lines.pop(); if (!last) continue;   // its last line is the same for each file
     if (kept.lines.length) kept.lines.pop(); else kept.intro = q.intro; kept.lines.push(...q.lines.map((l) => `${of(d)}: ${l}`), last);
   }
+  for (const x of [text, ...more.map((d) => d.text)]) { const big = wontOpen({ labelBytes: labelDocBytes(JSON.parse(x)), json: x.length }); if (big) lines.unshift(big); }   // exported all the same
   const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...lines, ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
     sections: [{ id: 'kept', ...kept }],
     buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],
@@ -1419,7 +1428,7 @@ showLabel();
 // annotations (not the tool: Annotate always opens with Select). Loading checks them (project.js, readAnnotateSettings) and applies
 // what this page accepts.
 function annotateSettings() {
-  const t = traceApi(), hidden = t && t.regions ? t.regions().filter((r) => r.hidden).map((r) => r.id) : [];
+  const t = traceApi(), hidden = t && t.regions ? [...t.regions(), ...t.groups()].filter((r) => r.hidden).map((r) => r.id) : [];
   return { task: $('trace-task').value, cls: +$('trace-cls').value, stroke: $('trace-mode').value, fill: $('trace-fill').checked,
     simplify: +$('trace-simplify').value, smooth: +$('trace-smooth').value, edit_tol: +$('trace-edit-tol').value, label: picked ? { ...picked } : null,
     ontologies: $('trace-label-ont').value, hidden };
@@ -1746,7 +1755,7 @@ function openedSlab() {
 // page for good. False: the browser did not keep all of it
 const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { return null; } })());
 async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
-window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
+window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains() || (layersNow && current && current.image && layersNow.buttons()) || null, showStain: (s) => { if (!setBar.stains() && layersNow && layersNow.buttons()) layersNow.press(s); else setBar.showStain(s); }, get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
 const project = installProject({ $, images: (files, folder) => void dataPanel().then((p) => p.drop(files, folder)).catch((e) => tell(`The files cannot be opened: ${e.message}`, 'error')), codes: runCodes, imageName, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
