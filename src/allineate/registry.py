@@ -1,6 +1,6 @@
-"""Model registry (demo/models/registry.json): loader, validator and menu selection.
+"""Model registry (packages/app/site/models/registry.json): loader, validator and menu selection.
 
-The validator implements the subset of JSON Schema that registry.schema.json uses (same subset as demo/registry.js), so the
+The validator implements the subset of JSON Schema that registry.schema.json uses (same subset as packages/app/site/registry.js), so the
 package needs no jsonschema dependency. Menu rule (issue #6): stable models are listed, experimental ones only when the
 person opts in, retired ones never."""
 from __future__ import annotations
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS_DIR = ROOT / "demo" / "models"
+MODELS_DIR = ROOT / "packages" / "app" / "site" / "models"
 STATUSES = ("stable", "experimental", "retired")
 
 
@@ -80,7 +80,7 @@ def validate(schema: dict, value, root: dict | None = None, path: str = "$") -> 
 
 
 def setting_fits(s: dict, v) -> bool:
-    """Whether a value fits a setting of a run block: its type, its range, its choices (settingFits in demo/registry.js)."""
+    """Whether a value fits a setting of a run block: its type, its range, its choices (settingFits in packages/app/site/registry.js)."""
     if s["type"] == "boolean":
         return isinstance(v, bool)
     if s["type"] == "choice":
@@ -89,7 +89,7 @@ def setting_fits(s: dict, v) -> bool:
 
 
 def _check_run(m: dict) -> list[str]:
-    """The rules of a run block that the schema cannot express (mirrors checkRun in demo/registry.js)."""
+    """The rules of a run block that the schema cannot express (mirrors checkRun in packages/app/site/registry.js)."""
     errs, inputs, settings = [], m["run"]["inputs"], m["run"].get("settings", [])
 
     def twice(names):
@@ -128,7 +128,7 @@ def _check_run(m: dict) -> list[str]:
 
 
 def check_registry(reg: dict, schema: dict | None = None, check_files: bool = False) -> list[str]:
-    """Schema errors plus the rules the schema cannot express (mirrors checkRegistry in demo/registry.js). With
+    """Schema errors plus the rules the schema cannot express (mirrors checkRegistry in packages/app/site/registry.js). With
     check_files, local weight files must exist and match their sha256."""
     errs = validate(schema, reg) if schema else []
     if errs:
@@ -176,7 +176,7 @@ def load_registry(models_dir: Path | str = MODELS_DIR, check_files: bool = True)
 
 
 def menu_entries(reg: dict, experimental: bool = False) -> list[dict]:
-    """Same selection and order as menuEntries in demo/registry.js."""
+    """Same selection and order as menuEntries in packages/app/site/registry.js."""
     ok = ("stable", "experimental") if experimental else ("stable",)
     return [{"key": m["id"], "status": m["status"], "stains": m["input"]["stains"]} for m in reg["models"] if m["role"] == "menu" and m["status"] in ok]
 

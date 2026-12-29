@@ -306,7 +306,7 @@ python -m allineate.evaluate run --model onnx:unet.onnx --bank-dir ... --out doc
 python scripts/model_gates/report.py --apply   # needs a registry entry with id "unet" and gate_report / card paths
 ```
 
-| gate | harness source | passes when (thresholds from `demo/models/registry.json` `gates`) |
+| gate | harness source | passes when (thresholds from `packages/app/site/models/registry.json` `gates`) |
 |---|---|---|
 | detects_something | overview: every view of the cortex and white-matter strata (tissue interior) | each has a non-empty result |
 | empty | empty family, synthetic kinds in `gates.empty.views` | worst foreground fraction <= `max_foreground_fraction` |

@@ -1,4 +1,4 @@
-// The shared chunk cache of demo/zarr.js (security review #26, L2; issue #69): every open zarr, strips and the strips of stitched
+// The shared chunk cache of packages/app/site/zarr.js (security review #26, L2; issue #69): every open zarr, strips and the strips of stitched
 // slabs alike, keeps its decoded chunks under one memory budget, CHUNK_CACHE. The least recently used chunk goes first, whichever
 // zarr holds it, a hit makes a chunk the most recently used, and the bytes never stay over the budget.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

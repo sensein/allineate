@@ -1,7 +1,7 @@
 // Values of an image that Neuroglancer reads (issue #242): a few chunks of a coarse level, asked from Neuroglancer's own chunk sources, so
 // the page needs no Zarr reader or codec of its own. Used for the brightness an image opens with, and to find out why it cannot be read.
 // It touches Neuroglancer's internals (types below: the parts used, at the pinned commit) and is tested against the real build
-// (demo/test/open_zarr_test.mjs); the arithmetic is tested in node.
+// (tests/browser/open_zarr_test.mjs); the arithmetic is tested in node.
 import type { ValueWindow } from './gray.js';
 import type { ManagedLayerLike } from './viewer.js';
 import type { ZarrAxis } from './zarrimage.js';

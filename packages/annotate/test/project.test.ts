@@ -73,7 +73,9 @@ const LABELS_TEXT = fs.readFileSync(FIX('labels-small.json'), 'utf8');
 const NG = readJson<ViewState>('ng-state.json');
 const UI = readJson<Record<string, unknown>>('ui.json');
 const SCHEMA = JSON.parse(fs.readFileSync(new URL('../schema/project-1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
-const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../demo/assets.json', import.meta.url), 'utf8')) as { zarr: string }[];
+const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/assets.json', import.meta.url), 'utf8')) as {
+  zarr: string;
+}[];
 const CREATED = '2026-12-16T12:00:00Z';
 const EDITOR = "print('editor code: never run on load')\n";
 
@@ -1062,7 +1064,7 @@ describe('project file: the run of a network, and one of a model that is gone (#
   const runs = (f: string) =>
     JSON.parse(fs.readFileSync(new URL(`../../runtime/test/fixtures/run-params/${f}`, import.meta.url), 'utf8')) as unknown;
   const RUNS = ['retired', 'onnx'].map((n) => [n, runs(`${n}.json`) as Record<string, unknown>] as const);
-  const siteReg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as {
+  const siteReg = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8')) as {
     models: RunModelEntry[];
   };
   const registry = registryMap([...siteReg.models, ...(core('registry-onnx.json') as { models: RunModelEntry[] }).models]);

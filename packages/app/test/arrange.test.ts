@@ -124,10 +124,10 @@ describe('sections', () => {
   });
 });
 
-describe('demo/positions.json', () => {
+describe('packages/app/site/positions.json', () => {
   it('has the measured order of the slabs of MITU01', () => {
     const p = (
-      JSON.parse(readFileSync(new URL('../../../demo/positions.json', import.meta.url), 'utf8')) as {
+      JSON.parse(readFileSync(new URL('../../../packages/app/site/positions.json', import.meta.url), 'utf8')) as {
         subjects: Record<string, Record<string, [number, string]>>;
       }
     ).subjects.MITU01!;

@@ -1,6 +1,6 @@
 // "Open data" (issue #269): a person names a public dandiset, an asset or a link, or chooses a folder on the computer, picks from its
 // images, puts several in an order, and says what the files do not say: the pixel size first, then the distance between planes. Built with createElement and
-// textContent only, into demo/open-data.js. The page (demo/shell.js) shows the image.
+// textContent only, into packages/app/site/open-data.js. The page (packages/app/site/shell.js) shows the image.
 import {
   contentChange,
   filesIn,
@@ -122,7 +122,7 @@ export interface OpenDataOptions {
   get?: Get;
   /** reads the metadata of an OME-Zarr */
   fetch?: typeof fetch;
-  /** facts beside the archive (demo/open-data.json); by default read from the site */
+  /** facts beside the archive (packages/app/site/open-data.json); by default read from the site */
   known?: () => Promise<unknown>;
 }
 
@@ -347,7 +347,7 @@ export function installOpenData(o: OpenDataOptions) {
   let picked: Item[] = [];
   /** what the person said about an image, by its id; the rest comes from its name */
   let said = new Map<string, Facts>();
-  /** what the site's own list of the dandiset says (demo/collections), by the image's id */
+  /** what the site's own list of the dandiset says (datasets/collections), by the image's id */
   let listed = new Map<string, Entry>();
   let siteEntry: ReturnType<typeof entryIn> | null = null;
   /** the contrasts of the dandiset in words */

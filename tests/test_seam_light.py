@@ -51,7 +51,7 @@ def test_other_tissue_is_not_the_same(tmp_path):
 
 
 def test_the_table_of_the_page():
-    slabs = json.loads((ROOT / "demo/joins.json").read_text())["slabs"]
+    slabs = json.loads((ROOT / "packages/app/site/joins.json").read_text())["slabs"]
     rows = [r for s in slabs.values() for r in s["stains"].values()]
     assert any(r.get("unlit") for r in rows)
     for r in rows:

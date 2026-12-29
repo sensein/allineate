@@ -14,7 +14,7 @@ import pytest
 from allineate import snapshot as S
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ASSETS = json.loads((ROOT / "demo" / "assets.json").read_text())
+ASSETS = json.loads((ROOT / "packages" / "app" / "site" / "assets.json").read_text())
 
 TEST_CFG = dict(heldout_subject="NOBODY", heldout_slab=["NOBODY", "0"], levels=[0, 1, 2, 3], view_shape=[8, 32, 32],
                 label_level=1, acqs_per_main_stain=2, centers_per_tissue_main=2, sulci_radius_um=80.0, edge_um=40.0,

@@ -11,7 +11,7 @@ Related work:
 - annotation merge: #25, PR #57 (`docs/design/ANNOTATION-MERGE.md`, built on this data model)
 - security review: #26, merged in PR #44 (`docs/security/REVIEW.md` and `docs/security/findings.md`; section 6 below
   answers every requirement it sets for #24). Its findings are filed as issues #66-#78.
-- freehand tracing: #42, merged (`packages/annotate/src/trace.ts`, `demo/trace-ui.js`)
+- freehand tracing: #42, merged (`packages/annotate/src/trace.ts`, `packages/app/site/trace-ui.js`)
 
 **Summary.** Use **Trystero 0.27** as the WebRTC layer, behind a small `Transport` interface in `packages/collab`. For
 signaling, run Trystero's **self-hosted WebSocket relay** (about 200 lines, no logging). Each peer's annotations travel
@@ -258,7 +258,7 @@ Why this shape:
   sender's connection to that `userId`, so direct ops are also checked against the sending connection.
 - **Voxels do not travel.** Outlines are what links already carry (`trace outlines` layer, `outlineSkipReason` in
   `trace.ts`). Each receiver fills them into a per-author `TraceStore` and serves them as that author's painted layer.
-  This needs the outline fill (`_fill_polygon` in `demo/py/ng_prelude.py`, an even-odd scanline fill on vertices rounded
+  This needs the outline fill (`_fill_polygon` in `packages/app/site/py/ng_prelude.py`, an even-odd scanline fill on vertices rounded
   to 0.1 voxel) in TypeScript, so that receivers do not need Pyodide. Strokes made with a custom Python fill are flagged
   in the pilot. They cannot be reproduced, so they are not shared until a brush tool sends masks (a later `mask.add` op:
   RLE planes, capped like `MAX_BOX`).

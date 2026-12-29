@@ -6,7 +6,7 @@ import numpy as np
 from scipy.ndimage import uniform_filter
 from allineate.data import StreamedSlab
 
-out = sys.argv[1]; assets = json.load(open("demo/assets.json"))
+out = sys.argv[1]; assets = json.load(open("packages/app/site/assets.json"))
 picks = [("YO", "90"), ("YO", "117"), ("NN", "86"), ("NN", "161"), ("LEC", "150"), ("LEC", "56")]
 arrs, meta = {}, []
 def add(key, stain, sample, level, sp, v):

@@ -1,6 +1,6 @@
 // No code made from strings (issue #107), as ESLint enforces it (eslint.config.js): packages/ gets no-eval, no-new-func,
-// no-implied-eval and the typed @typescript-eslint/no-implied-eval; the page sources in demo/ get the same, typed from
-// tsconfig.demo.json, plus document.write and the HTML string sinks (#74, packages/app/test/html-sinks.test.ts) and no-undef
+// no-implied-eval and the typed @typescript-eslint/no-implied-eval; the page sources in packages/app/site/ get the same, typed from
+// tsconfig.site.json, plus document.write and the HTML string sinks (#74, packages/app/test/html-sinks.test.ts) and no-undef
 // (#256, packages/app/test/no-undef.test.ts), and nothing else (they keep their own style). Each rule has a positive control
 // that fails, linted as the text of a real page source and a real package module (ESLint lints the given text, not the
 // file), and the allowed forms are negative controls. scripts/check_remote_code.mjs stays as the line scan behind it
@@ -14,14 +14,14 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 60_000 }); // ESLint reads the whole project for the first text: several seconds, more on a busy machine
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const PAGE = 'demo/shell.js'; // a page source, typed from tsconfig.demo.json
+const PAGE = 'packages/app/site/shell.js'; // a page source, typed from tsconfig.site.json
 const PKG = 'packages/app/src/modes/dom.ts'; // a package module, typed from tsconfig.json
 const SECURITY_RULES = ['no-eval', 'no-new-func', 'no-implied-eval', '@typescript-eslint/no-implied-eval'];
 
 let eslint: ESLint;
 beforeAll(() => {
   // These tests lint changed text under the name of a real file. With CI=true, typescript-eslint assumes a one-off CLI
-  // run and builds the demo/ program once from the files on disk, so the types (or the whole tree) can be the file's,
+  // run and builds the packages/app/site/ program once from the files on disk, so the types (or the whole tree) can be the file's,
   // not the text's. Its watch mode, the default elsewhere, follows the text. (This test file runs in a worker of its own.)
   process.env.TSESTREE_SINGLE_RUN = 'false';
   eslint = new ESLint({ cwd: ROOT });
@@ -38,27 +38,41 @@ const ruleIds = async (code: string, filePath: string) => {
 /** rule -> [severity, ...options] in the configuration ESLint computes for a file (severity 2 = error) */
 const rulesFor = async (file: string): Promise<Record<string, [number, ...unknown[]]>> =>
   ((await eslint.calculateConfigForFile(file)) as { rules?: Record<string, [number, ...unknown[]]> } | undefined)?.rules ?? {};
-/** every .js / .mjs file under demo/, outside demo/test/ */
+/** every .js / .mjs file under packages/app/site/ */
 const demoFiles = (): string[] =>
-  (fs.readdirSync(path.join(ROOT, 'demo'), { recursive: true }) as string[])
-    .map((f) => `demo/${f.split(path.sep).join('/')}`)
-    .filter((f) => /\.m?js$/.test(f) && !f.startsWith('demo/test/'))
+  (fs.readdirSync(path.join(ROOT, 'packages/app/site'), { recursive: true }) as string[])
+    .map((f) => `packages/app/site/${f.split(path.sep).join('/')}`)
+    .filter((f) => /\.m?js$/.test(f))
     .sort();
-/** the modules scripts/build.mjs writes into demo/ (MODULES and VENDOR) */
+/** the modules scripts/build.mjs writes into packages/app/site/ (MODULES and VENDOR) */
 const generated = (): string[] =>
-  [...fs.readFileSync(path.join(ROOT, 'scripts/build.mjs'), 'utf8').matchAll(/'(demo\/[\w./-]+\.js)'/g)].map((m) => m[1]!);
+  [...fs.readFileSync(path.join(ROOT, 'scripts/build.mjs'), 'utf8').matchAll(/'(packages\/app\/site\/[\w./-]+\.js)'/g)].map((m) => m[1]!);
 
-describe('npm run lint covers the page sources in demo/', () => {
+describe('npm run lint covers the page sources in packages/app/site/', () => {
   it('lints every hand-written page source and none of the generated or vendored modules', async () => {
     const built = new Set(generated());
     expect([...built]).toEqual(
-      expect.arrayContaining(['demo/core.js', 'demo/sw.js', 'demo/modes.js', 'demo/vendor/fzstd.js', 'demo/vendor/geotiff.js']),
+      expect.arrayContaining([
+        'packages/app/site/core.js',
+        'packages/app/site/sw.js',
+        'packages/app/site/modes.js',
+        'packages/app/site/vendor/fzstd.js',
+        'packages/app/site/vendor/geotiff.js',
+      ]),
     );
     const sources = demoFiles().filter((f) => !built.has(f));
-    expect(sources).toEqual(expect.arrayContaining(['demo/shell.js', 'demo/ng-hook.js', 'demo/zarr.js', 'demo/vendor/runtime.js']));
+    expect(sources).toEqual(
+      expect.arrayContaining([
+        'packages/app/site/shell.js',
+        'packages/app/site/ng-hook.js',
+        'packages/app/site/zarr.js',
+        'packages/app/site/vendor/runtime.js',
+      ]),
+    );
     for (const f of sources) expect(await eslint.isPathIgnored(f), f).toBe(false);
     for (const f of built) expect(await eslint.isPathIgnored(f), f).toBe(true);
-    for (const f of ['demo/test/smoke_test.mjs', 'demo/ng/main.bundle.js']) expect(await eslint.isPathIgnored(f), f).toBe(true);
+    for (const f of ['tests/browser/smoke_test.mjs', 'packages/app/site/ng/main.bundle.js'])
+      expect(await eslint.isPathIgnored(f), f).toBe(true);
   });
   it('gives the page sources the security rules, no-undef and no style rules', async () => {
     const on = Object.entries(await rulesFor(PAGE))

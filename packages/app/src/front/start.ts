@@ -50,7 +50,8 @@ if (!front) {
   // the page waits for the styles of the modes, and the body (not there yet) is laid out as soon as the parser makes it
   try {
     void modesCss();
-    const from = ((window as unknown as { __hwStart: Start }).__hwStart = { ...readStart(), at: location.hash }); // before the app reads it (demo/shell.js)
+    // before the app reads it (packages/app/site/shell.js)
+    const from = ((window as unknown as { __hwStart: Start }).__hwStart = { ...readStart(), at: location.hash });
     const lay = () => {
       const first = safeLayout(from.search, from.hash, from.again?.explore);
       const draw = () => {

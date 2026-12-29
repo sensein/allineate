@@ -1,6 +1,6 @@
 /* global document, fetch, setTimeout, Worker, createImageBitmap */
 // The small pictures of the slabs of DANDI:000108 for Explore's list, so that the list reads nothing from the archive:
-// demo/collections/000108/slabs/<subject>_<sample>_<stain>.webp, and slabs.json, the list of them. They are made by the page's own worker
+// datasets/collections/000108/slabs/<subject>_<sample>_<stain>.webp, and slabs.json, the list of them. They are made by the page's own worker
 // (packages/readers/src/slab-picture.ts) from the coarsest level of each slab. Held-out samples get none. What is there is kept: delete a
 // file to make it anew. A slab without one gets its picture from the archive once an image is open.
 //   NODE_DEPS=<folder of node_modules>/ CHROME=<browser> node scripts/build_slab_pictures.mjs [how many at a time]
@@ -12,8 +12,8 @@ import path from 'node:path';
 import process from 'node:process';
 
 const { chromium } = createRequire(process.env.NODE_DEPS ?? import.meta.url)('playwright');
-const root = path.resolve(import.meta.dirname, '../demo');
-const out = path.join(root, 'collections/000108/slabs');
+const root = path.resolve(import.meta.dirname, '../packages/app/site');
+const out = path.resolve(import.meta.dirname, '../datasets/collections/000108/slabs');
 const heldOut = (s) => s.sub === 'SChmi53' || (s.sub === 'MITU01' && /^15[567]$/.test(s.sample));
 const WIDTH = 240;
 
@@ -91,5 +91,5 @@ const names = fs
   .filter((f) => f.endsWith('.webp'))
   .map((f) => f.slice(0, -5))
   .sort();
-fs.writeFileSync(path.join(root, 'collections/000108/slabs.json'), `${JSON.stringify({ v: 1, slabs: names })}\n`);
+fs.writeFileSync(`${out}.json`, `${JSON.stringify({ v: 1, slabs: names })}\n`);
 console.log(`${names.length} pictures; without one: ${failed.length ? failed.join('; ') : 'none'}`);

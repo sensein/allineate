@@ -15,7 +15,7 @@ evaluation does). For each patch, OUT_DIR gets the raw input (float32, z y x) an
   tissue = tissue_prob > 0.5, nuclei = allineate.evaluate.targets.decode_instances per core.
 
 ``index.json`` lists the files, shapes, voxel sizes, normalization, tilings and the model's files and hashes. The browser
-test is demo/test/onnx_parity_test.mjs. Runs on CPU in a few seconds per patch (needs torch, numpy, scipy, the run's
+test is tests/browser/onnx_parity_test.mjs. Runs on CPU in a few seconds per patch (needs torch, numpy, scipy, the run's
 checkpoint and the bank's shards)."""
 from __future__ import annotations
 

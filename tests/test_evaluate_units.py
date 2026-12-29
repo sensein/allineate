@@ -738,7 +738,7 @@ def test_model_card_appends_the_harness_card_section(tmp_path, monkeypatch):
     gr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gr)
     monkeypatch.setattr(gr, "EVAL", tmp_path)
-    m = json.loads((ROOT / "demo/models/registry.json").read_text())["models"][0]
+    m = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"][0]
     plain = gr.card(m, None)
     assert "python -m allineate.evaluate" not in plain
     (tmp_path / m["id"]).mkdir()

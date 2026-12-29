@@ -1,4 +1,4 @@
-"""Freehand tracing (issue #21): the fill, outline and label-schema export / import in demo/py/ng_prelude.py (`ng.trace`,
+"""Freehand tracing (issue #21): the fill, outline and label-schema export / import in packages/app/site/py/ng_prelude.py (`ng.trace`,
 `ng.util.fill_polygon`). The viewer calls these through Pyodide; here they run in CPython against a stub `js` module."""
 import base64
 import hashlib
@@ -15,7 +15,7 @@ import pytest
 
 from allineate import labels as L
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "packages" / "app" / "site" / "py"
 
 
 @pytest.fixture()

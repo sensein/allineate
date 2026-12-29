@@ -4,7 +4,7 @@ import { mriFor, sourceTransform, type Affine, type Beside, type SlabPlaces } fr
 import { defaultSets, fitTo, nextImage, readViewSet } from '../src/compare/view-set.js';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as unknown;
-const places = read('demo/slab-places.json') as SlabPlaces;
+const places = read('packages/app/site/slab-places.json') as SlabPlaces;
 const fit = read('docs/models/runs/stack/slabs.json') as {
   slabs: Record<string, { session: string; stains: Record<string, { scanner_um_from_file_um: Affine }> }>;
 };

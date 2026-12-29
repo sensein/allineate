@@ -1,4 +1,4 @@
-// A read of image data that gets nothing from the archive is given up and tried once more; a slow one goes on (demo/zarr.js READS, issue #442).
+// A read of image data that gets nothing from the archive is given up and tried once more; a slow one goes on (packages/app/site/zarr.js READS, issue #442).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freeChunks, LINE, READS, Zarr } from '@legacy/zarr.js';
 import { ANSWER_MS, LINGER_MS, VolumeHost } from '../src/host.js';

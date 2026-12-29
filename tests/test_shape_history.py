@@ -239,7 +239,7 @@ def test_what_a_training_or_a_benchmark_takes_does_not_change_with_the_history()
         assert not {"weight", "status", "truth", "accepted", "benchmark"} & set(r)
 
 
-# ---- the merge step of the browser test (demo/test/shape_history_test.mjs): CI's browser jobs have no Python with allineate, so the
+# ---- the merge step of the browser test (tests/browser/shape_history_test.mjs): CI's browser jobs have no Python with allineate, so the
 # merge is of the files that test saved once (the draft, and the file of the second person), and the browser test reads it
 HISTORY = Path(__file__).parent / "fixtures" / "history"
 

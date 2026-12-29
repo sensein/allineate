@@ -1,4 +1,4 @@
-// The first script of ng/index.html (built into demo/ng-early.js, a classic script without imports that scripts/assemble_pages.sh
+// The first script of ng/index.html (built into packages/app/site/ng-early.js, a classic script without imports that scripts/assemble_pages.sh
 // puts next to that page, before the page token's script and Neuroglancer's own): keeps the URL hash from Neuroglancer until the
 // hook has checked it (hash-gate.ts; issues #69, #120). Without this script nothing would check a link, so it lies in the directory
 // of Neuroglancer's scripts: an address that finds those finds this one too. When it fails, Neuroglancer does not start.

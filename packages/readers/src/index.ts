@@ -1,4 +1,4 @@
-// @allineate/readers, page side (built into demo/readers.js): opens images from files in a worker and gives their description, their values
+// @allineate/readers, page side (built into packages/app/site/readers.js): opens images from files in a worker and gives their description, their values
 // and the virtual volume that shows them. The page that serves a volume opens the files itself: arrays of another window are not
 // ArrayBuffers here. Nothing is uploaded.
 import {

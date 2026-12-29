@@ -1,6 +1,6 @@
 // The right panel of Annotate (docs/design/UI-MODES.md): only the annotations. The list is grouped by label, one plain row for each
 // shape, and the selected shape has a box under the list. Built with createElement and textContent only: labels, names and authors can
-// come from links and files. What a shape is stays in demo/trace-ui.js; this file shows it and passes on what the person does.
+// come from links and files. What a shape is stays in packages/app/site/trace-ui.js; this file shows it and passes on what the person does.
 import { inOrder, labelKey as key } from '../../../annotate/src/labels.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { NEW } from '../../../annotate/src/trace.js';
@@ -15,7 +15,7 @@ export interface Label {
   term?: string;
   class?: number;
 }
-/** a shape as `regions()` of demo/trace-ui.js gives it */
+/** a shape as `regions()` of packages/app/site/trace-ui.js gives it */
 export interface PanelRegion extends Region {
   label: Label;
   /** typed by a person for this one shape */
@@ -319,7 +319,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     try {
       await d.edit(id, { op: 'remove', called: nameOf(id) });
     } catch {
-      return; // the page says what went wrong (demo/trace-ui.js)
+      return; // the page says what went wrong (packages/app/site/trace-ui.js)
     } finally {
       removing = false;
       removed = Date.now();
@@ -511,7 +511,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       title: 'Color of the label, for all its shapes',
     });
     color.addEventListener('change', () => edit({ op: 'color', color: color.value }));
-    // a shape loaded from a file keeps what its file needs (demo/trace-ui.js `held`): the panel says why
+    // a shape loaded from a file keeps what its file needs (packages/app/site/trace-ui.js `held`): the panel says why
     if (r.fixed && r.keeps?.includes('class')) {
       select.disabled = true;
       select.title = r.fixed;

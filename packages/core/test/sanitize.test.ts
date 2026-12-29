@@ -511,7 +511,7 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
 
 describe('sanitizeState: shaders', () => {
   it("the tracing module's outline shader is the app's own: a link with traced outlines loads them without asking (#69, #145, #149)", () => {
-    const ui = fs.readFileSync(new URL('../../../demo/trace-ui.js', import.meta.url), 'utf8');
+    const ui = fs.readFileSync(new URL('../../../packages/app/site/trace-ui.js', import.meta.url), 'utf8');
     const written = /const LINE_SHADER = `([^`]*)`;/.exec(ui)?.[1];
     expect(written).toBe(TRACE_OUTLINE_SHADER);
     const r = sanitizeState(state(image(), ann(3, { name: 'trace outlines', shader: written })), ctx);

@@ -1,5 +1,5 @@
 // The front page (issue #289): what allineate is for, the featured datasets, and the other ways in. It is shown for the bare address
-// (start.ts) and loads its own text, a small list (demo/collections/index.json) and small pictures. Datasets are links, so the browser's
+// (start.ts) and loads its own text, a small list (datasets/collections/index.json) and small pictures. Datasets are links, so the browser's
 // own keys, new tabs and "back" work. A folder or a project file needs the app on this page: it is loaded then (enter).
 // On a computer or a tablet all of it fits on one screen: the pictures take the room that the text leaves, and front.css drops text in a
 // set order when a window is low. What is dropped is behind "Details" of each dataset.
@@ -73,7 +73,7 @@ const loadProject = async (f: File | undefined) => {
   if (f) await (await enter()).__project?.load(f);
 };
 
-/** as demo/project-ui.js does in the app: what a drop holds is read at once, before anything waits */
+/** as packages/app/site/project-ui.js does in the app: what a drop holds is read at once, before anything waits */
 async function dropped(d: DataTransfer): Promise<void> {
   type Item = DataTransferItem & { getAsFileSystemHandle?(): Promise<unknown> };
   const items = ([...d.items] as Item[]).filter((i) => i.kind === 'file');

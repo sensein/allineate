@@ -1,4 +1,4 @@
-// Facts about images of the archive that their own files do not say (issue #269): demo/open-data.json, a small file of data. Today it
+// Facts about images of the archive that their own files do not say (issue #269): packages/app/site/open-data.json, a small file of data. Today it
 // holds pixel sizes that were measured. Also the examples of the dialog. The code names no dataset. Pure; the file is checked when read.
 import type { FileRef, VolumeInfo } from '@allineate/core';
 

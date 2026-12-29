@@ -1,4 +1,4 @@
-// Types for the About panel demo/about.js (issue #444), so tests can check its grouping, its search and its address.
+// Types for the About panel packages/app/site/about.js (issue #444), so tests can check its grouping, its search and its address.
 export type Piece = string | { href: string; text: string } | { name: string };
 export interface Entry {
   src: unknown;

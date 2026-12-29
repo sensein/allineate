@@ -1,7 +1,7 @@
 // Multi-channel views (issue #18). Several stains of one acquisition share one voxel grid; each stain is its own image layer
 // (a channel) and the layers are blended additively. This module is the pure part: the channel shader and its controls,
 // reading the channels of a layer list, their colors, solo / mute, the Neuroglancer edits that show a channel state, the JSON form
-// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (demo/channels-ui.js)
+// of that state (links now, the project file later) and the offset of a channel's grid. The channel manager (packages/app/site/channels-ui.js)
 // renders it, and the viewer core applies the edits (ViewerCore.patchLayer: no reload of the image data).
 // Why one layer per channel and not one volume with num_channels > 1: see docs/user/CHANNELS.md ("Design").
 import {
@@ -186,7 +186,7 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 // ---- reading channels from layers
 
 export const isChannelShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(CHANNEL_TAG);
-/** The app's single-stain shader (demo/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
+/** The app's single-stain shader (packages/app/site/ng-state.js NG_SHADER) and look-alikes: a log window with lo / hi / gamma, gray output. */
 const isPlainShader = (shader: unknown): boolean =>
   typeof shader === 'string' &&
   /#uicontrol float lo\b/.test(shader) &&
@@ -289,7 +289,7 @@ export function channelState(
       };
     });
   const overlays = layers
-    .filter((l) => l.type === 'segmentation' && !l.name.startsWith('trace: ')) // annotations have a line of their own (demo/fill-ui.js)
+    .filter((l) => l.type === 'segmentation' && !l.name.startsWith('trace: ')) // annotations have a line of their own (packages/app/site/fill-ui.js)
     .map((l) => ({ layer: l.name, visible: l.visible !== false, opacity: clamp(Number(l.selectedAlpha ?? 0.5), CONTROL_RANGE.opacity) }));
   const first = layers.find((l) => l.type === 'image' && channelKind(l) !== 'plain');
   const blend: BlendMode = first?.blend === 'additive' ? 'additive' : 'default';
@@ -907,7 +907,7 @@ export function offsetTransform(
   };
 }
 
-/** An asset row (demo/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
+/** An asset row (packages/app/site/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
 export interface AssetRow {
   zarr: string;
   sub: string;

@@ -17,7 +17,9 @@ import {
   type TileVariant,
 } from '../src/index.js';
 
-const reg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+const reg = JSON.parse(
+  fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8'),
+) as RegistryLike;
 const P = { kind: 'onnx', model: 'unet3d_tissue', level: 1, box: [0, 300, 0, 500], zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] } };
 
 /** a backend whose prepare expects `variant`; its tiles report `ran` (a run-time fallback) or nothing */

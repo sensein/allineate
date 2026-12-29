@@ -10,12 +10,12 @@ PYTHONPATH=src python -m pytest -q tests/test_seam_light.py tests/test_strip_pla
 
 ## 3a. Strips and seams
 
-**In:** the strips, and `strip_corrections.tsv` with the true place of each strip (its scripts are not in a public repo). **Out:** `demo/joins.json`, with the place, the cut and the brightness of every joint.
+**In:** the strips, and `strip_corrections.tsv` with the true place of each strip (its scripts are not in a public repo). **Out:** `packages/app/site/joins.json`, with the place, the cut and the brightness of every joint.
 
 ```bash
-python scripts/seams/measure.py demo/assets.json out 0 1      # one share of one; use more shares on a cluster
-python scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl demo/joins.json
-python scripts/seams/light.py --work out/level5 --write demo/joins.json
+python scripts/seams/measure.py packages/app/site/assets.json out 0 1      # one share of one; use more shares on a cluster
+python scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl packages/app/site/joins.json
+python scripts/seams/light.py --work out/level5 --write packages/app/site/joins.json
 ```
 
 - **Settings:** in the code. See the map.
