@@ -21,6 +21,12 @@ After aligning by hand, or "Back to the file's place", the view could jump: x, y
 the numbers under the image had the wrong letters. Shapes were always kept where they were drawn on the image. A link or project saved after such a jump
 opens at the place that was on screen.
 
+### Click a slab in the brain to open it, and one button back
+
+In **Slabs on MRI**, the bar names the slab under the pointer, and a click on a slab opens it beside its MRI and photo, at the point that was
+clicked. The button **All slabs** at the bottom right of a slab leads back to the same point of the brain. A drag still moves the view. Sections of a
+brain in a template work the same way: **All sections**.
+
 ### Macaque sections beside their template, and a map for slabs and sections
 
 A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section, as the MRI stands

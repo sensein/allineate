@@ -1,7 +1,7 @@
 // From the stack of slabs to one slab and back (issue #267), with the real lists of the site.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, onBent, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
 import type { SlabPlaces } from '../src/compare/slab-mri.js';
 
 const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8')) as T;
@@ -114,4 +114,43 @@ it('a position counts from the edge of the first voxel, um from its middle', () 
   const v: Point = [120, 120, 120];
   expect(mriPoint([0.5, 0.5, 0.5], v, origin)).toEqual([origin.x, origin.y, origin.z]);
   near(mriPosition(mriPoint([12, 700.25, 33], v, origin), v, origin), [12, 700.25, 33], 1e-6);
+});
+
+describe('the section at a point of the template', () => {
+  const list = file<StackSlabs>('stack-sections.json');
+  const all = file<SlabPlaces>('section-places.json');
+  /** where the stack shows a place in the section, um from the middle of its tissue */
+  const at = (key: string, dx = 0, dy = 0): Point => {
+    const b = list.slabs[key]!.box_um;
+    const [x, y] = [(b[0]![0] + b[0]![1]) / 2 + dx, (b[1]![0] + b[1]![1]) / 2 + dy];
+    const { stain, sp, off } = { stain: list.slabs[key]!.stains[0]!, sp: [1, 1, 1], off: [0, 0, 0] };
+    const flat = inMri(all, { sample: key, session: '', stain, sp, off, flat: true }, [x + 0.5, y + 0.5, 0.5])!;
+    return onBent(list, key, flat);
+  };
+  it('is that section, in the series on screen, and in no other', () => {
+    for (const [key, stain, other] of [
+      ['c19s30', 'FS_DF', 'nissl_BF'],
+      ['c09s29', 'nissl_BF', 'FS_DF'],
+    ] as const) {
+      expect(slabAt(list, at(key), [stain])?.sample).toBe(key);
+      expect(slabAt(list, at(key, 3000, -2000), ['FS_DF', 'nissl_BF'])?.sample).toBe(key);
+      expect(slabAt(list, at(key), [other])?.sample).not.toBe(key);
+      expect(slabAt(list, at(key), [])).toBeNull();
+    }
+  });
+  it('is found by its bend: far from the middle the flat plane is another one', () => {
+    const { bend, box_um: b, ...flat } = list.slabs['c19s30']!;
+    expect(bend).toHaveLength(15);
+    const q = at('c19s30', (b[0]![1] - b[0]![0]) / 2.2);
+    const bent = { ...list, slabs: { c19s30: list.slabs['c19s30']! } };
+    const plane = { ...list, slabs: { c19s30: { ...flat, box_um: [b[0]!, b[1]!, [-1, 1]] as [number, number][] } } };
+    expect(slabAt(bent, q, ['FS_DF'])?.sample).toBe('c19s30');
+    expect(slabAt(plane, q, ['FS_DF'])).toBeNull();
+  });
+  it('is one that the page can open: each has a place in the list of the sections', () => {
+    for (const [key, { stains }] of Object.entries(list.slabs)) {
+      expect(all.slabs[key]?.stains[stains[0]!]?.slab_from_mri_um, key).toBeTruthy();
+      expect(list.image_stains).toContain(stains[0]);
+    }
+  });
 });

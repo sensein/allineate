@@ -1,32 +1,47 @@
-// The small bar over the stack of all slabs (issue #267): which slab is at the cross, or where the person clicked, and a button that opens
-// it at the same point. Over one of these slabs it leads back to the stack. demo/shell.js says what is on screen and opens things.
+// The small bar over the stack of all slabs of a brain (issue #267), or of all sections in a template: which one is under the pointer or at the
+// cross. A click on it opens it, at the same point and beside its reference; so does the button. Over one slab or section, a button leads back.
+// demo/shell.js says what is on screen and opens things.
 import { besideName, type ViewerCore } from '@hwseg/core';
 import { h } from '../modes/dom.js';
-import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, onBent, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
 import { goTo, pageOf, until, xyz } from './go-to.js';
 import type { SlabGrid, SlabPlaces } from './slab-mri.js';
 
+/** the stack of one brain, and what leads to its pieces and back */
+export interface Stack {
+  /** the list of its pieces (StackSlabs), on the site */
+  file: string;
+  places(): Promise<SlabPlaces | null>;
+  /** opens a piece beside its reference; false when it did not */
+  open(o: Scan & { sub: string }): Promise<boolean>;
+  /** opens the stack; `at` gives the position to show, from the um per voxel of its first image; left out: where it opens by itself */
+  show(at?: (voxel: Point) => Point): Promise<unknown>;
+}
 export interface OnScreen {
   /** an opened image: the paths of its files, and um per voxel, x, y, z; `corrected`: a slab opens with its strips at the corrected places */
   image?: { paths: string[]; voxel: Point; corrected: boolean };
-  slab?: SlabGrid & { sub: string };
+  /** one piece, and the file of the stack that it is in */
+  slab?: SlabGrid & { sub: string; stack: string };
 }
 export interface StackChipOptions {
   root: HTMLElement;
   /** null: nothing is on screen, or it still opens */
   now(): OnScreen | null;
   core(): ViewerCore | null;
-  places(): Promise<SlabPlaces | null>;
-  /** opens the scan that the stack shows; false when it did not */
-  openSlab(o: Scan & { sub: string }): Promise<boolean>;
-  /** opens the stack; `at` gives the position to show, from the um per voxel of its first image */
-  openStack(at: (voxel: Point) => Point): Promise<unknown>;
+  /** those that the site has, as far as it knows them */
+  stacks(): Stack[];
+  /** a click opens what is under it: not in every mode, and not while images are laid on each other */
+  opens(): boolean;
   /** it could not be opened; what was on screen stays */
   failed(why: string): void;
 }
 /** how often the list of the slabs is asked for, when it does not come */
 const TRIES = 3;
 const stainOf = (path: string) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? '';
+const stainIn = (l: StackSlabs, path: string) => l.image_stains?.[l.images.indexOf(path)] ?? stainOf(path);
+const pieceIn = (l: StackSlabs) => l.piece ?? 'slab';
+/** a press that moved further than this is a drag, px */
+const STILL = 4;
 
 export function installStackChip(o: StackChipOptions): { refresh(): void } {
   const text = h('span', {});
@@ -34,39 +49,75 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   const box = h('div', { id: 'hw-stackchip', role: 'group', 'aria-label': 'Slab and stack', hidden: true }, text, go);
   o.root.append(box);
   let act: (() => Promise<void>) | null = null;
-  let list: StackSlabs | null = null;
-  let asked = false;
-  let tries = 0;
+  /** by file: the list, or how often it was asked for */
+  const lists = new Map<string, { list: StackSlabs | null; tries: number; asked: boolean }>();
   let busy = false;
   let key = '';
-  /** where the person clicked, as long as the view has not gone elsewhere */
-  let clicked: { at: Point; cross: string } | null = null;
+  /** what is under the pointer; null: it is not over the stack */
+  let under: Point | null = null;
+  /** looks for it again: the viewer finds the point a moment after the pointer moved */
+  let look: (() => void) | null = null;
   let heard: EventTarget | null = null;
 
-  const read = () => {
-    if (asked || tries >= TRIES) return;
-    asked = true;
-    tries++;
-    fetch('stack-slabs.json')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j: StackSlabs) => (list = j))
-      .catch(() => (asked = false));
-  };
-  /** a click that is no drag marks the point under it */
+  function listOf(file: string): StackSlabs | null {
+    let e = lists.get(file);
+    if (!e) lists.set(file, (e = { list: null, tries: 0, asked: false }));
+    const it = e;
+    if (!it.asked && it.tries < TRIES) {
+      it.asked = true;
+      it.tries++;
+      fetch(file)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((j: StackSlabs) => (it.list = j))
+        .catch(() => (it.asked = false));
+    }
+    return it.list;
+  }
+  /** the stack on screen, with one of its stains or without */
+  function stackOf(paths: readonly string[]): { stack: Stack; list: StackSlabs } | null {
+    if (paths.length < 2) return null;
+    for (const stack of o.stacks()) {
+      const list = listOf(stack.file);
+      if (list && paths.some((p) => list.images.includes(p) && stainIn(list, p))) return { stack, list };
+    }
+    return null;
+  }
+  /** follows the pointer over the stack; a click that is no drag opens what is under it */
   function hear(c: ViewerCore) {
     const to = pageOf(c);
     if (!to || heard === to) return;
     heard = to;
     let from: [number, number] | null = null;
-    to.addEventListener('pointerdown', (e: PointerEvent) => (from = e.button === 0 ? [e.clientX, e.clientY] : null), true);
+    const over = () => {
+      const m = o.core()?.viewer.mouseState;
+      const now = o.core();
+      return m?.active && now ? xyz(now, m.position) : null;
+    };
+    to.addEventListener('pointermove', () => ((look = () => (under = over())), requestAnimationFrame(refresh)), {
+      capture: true,
+      passive: true,
+    });
+    to.documentElement.addEventListener('pointerleave', () => ((look = under = null), refresh()));
+    to.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        const plain = e.button === 0 && !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
+        // the views themselves, not the buttons and lists over them
+        from = plain && (e.target as Element | null)?.closest?.('.neuroglancer-rendered-data-panel') ? [e.clientX, e.clientY] : null;
+        if ((e.target as Element | null)?.closest?.('button, input, select, a, label')) from = null;
+      },
+      true,
+    );
     to.addEventListener(
       'pointerup',
       (e: PointerEvent) => {
-        if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
-        const m = c.viewer.mouseState;
-        const at = m?.active ? xyz(c, m.position) : null;
-        if (at) clicked = { at, cross: String(c.position()) };
-        refresh();
+        const still = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) <= STILL;
+        from = null;
+        const s = still && !busy && o.opens() ? o.now() : null;
+        const at = s?.image && over();
+        const it = s?.image && stackOf(s.image.paths);
+        const core = o.core();
+        if (at && it && core) void openAt(it.stack, it.list, s.image!, core, at);
       },
       true,
     );
@@ -89,6 +140,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       o.failed(e instanceof Error ? e.message : String(e));
     } finally {
       busy = false;
+      look = under = null;
       key = '?';
       refresh();
     }
@@ -99,68 +151,94 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     const c = o.core();
     if (!s || !c) return show('', '', '', null);
     if (s.image) {
-      if (s.image.paths.length > 1) read();
-      if (!list || !s.image.paths.some((p) => list!.images.includes(p) && stainOf(p))) return show('', '', '', null);
+      const it = stackOf(s.image.paths);
+      if (!it) return show('', '', '', null);
       box.classList.remove('one');
-      return overStack(list, s.image, c);
+      return overStack(it.stack, it.list, s.image, c);
     }
-    if (s.slab && list === null && !asked) read();
-    if (!s.slab || s.slab.sub !== list?.subject || !list.slabs[`${s.slab.sample} ${s.slab.session}`]) return show('', '', '', null);
     const { slab } = s;
-    void o.places().then((p) => {
+    const stack = slab && o.stacks().find((q) => q.file === slab.stack);
+    const list = stack && listOf(stack.file);
+    if (!slab || !list || slab.sub !== list.subject || !list.slabs[`${slab.sample} ${slab.session}`.trim()]) return show('', '', '', null);
+    const back = `\u2039 All ${pieceIn(list)}s`;
+    void stack.places().then((p) => {
       if (busy || o.core() !== c) return;
       const at = xyz(c, c.position());
-      const back = p && at && inMri(p, slab, at);
-      if (back) show('slab', '', 'Show in the stack', once(toStack));
-      else if (p && at) show('lost', 'It is not known exactly where this slab lies in the stack.', '', null);
+      const um = p && at && inMri(p, slab, at);
+      if (um)
+        show(
+          'slab',
+          '',
+          back,
+          once(() => toStack(stack, list)),
+        );
+      else if (p && at)
+        show(
+          'lost',
+          `It is not known exactly where this ${pieceIn(list)} lies in the stack.`,
+          back,
+          once(async () => void (await stack.show())),
+        );
       else show('', '', '', null);
-      box.classList.toggle('one', !!back);
+      box.classList.toggle('one', !!(um || (p && at)));
     });
   }
-  function overStack(l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
+  /** the piece at a point of the stack, in the stains on screen */
+  function pieceAt(l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore, p: SlabPlaces, at: Point) {
+    const um = mriPoint(at, image.voxel, l.origin_um ?? p.mri.origin_um);
+    const names = new Set(c.layers().flatMap((q) => (q.visible === false ? [] : [q.name])));
+    // the first image is the reference
+    const on = image.paths.flatMap((q, i) => (i && names.has(besideName(i - 1)) ? [stainIn(l, q)] : []));
+    return { um, on, scan: slabAt(l, um, on) };
+  }
+  async function openAt(stack: Stack, l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore, at: Point) {
+    const p = await stack.places();
+    const it = p && o.core() === c && pieceAt(l, image, c, p, at);
+    if (!it || !it.scan) return;
+    const { scan, um } = it;
+    await once(async () => {
+      show('opens', `Opening ${pieceIn(l)} ${scan.sample}…`, '', null);
+      if (!(await stack.open({ sub: l.subject, ...scan }))) return;
+      const its = await until(() => o.now()?.slab?.sample === scan.sample && o.now()?.slab?.session === scan.session && o.core());
+      const here = o.now()?.slab;
+      const found = its && here && inSlab(p, here, um);
+      // a section has one plane, and is bent: the point stays in it
+      const to: Point | null = found && here?.flat ? [found[0], found[1], 0.5] : found || null;
+      if (its && to) await goTo(its, o.core, to);
+    })();
+  }
+  function overStack(stack: Stack, l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
     hear(c);
-    const point = () => {
-      if (clicked && clicked.cross !== String(c.position())) clicked = null;
-      return clicked?.at ?? xyz(c, c.position());
-    };
-    const at = point();
-    void o.places().then((p) => {
+    look?.();
+    const pointed = o.opens() ? under : null;
+    const at = pointed ?? xyz(c, c.position());
+    void stack.places().then((p) => {
       if (!p || !at || busy || o.core() !== c) return;
-      const um = mriPoint(at, image.voxel, p.mri.origin_um);
-      const names = new Set(c.layers().flatMap((q) => (q.visible === false ? [] : [q.name])));
-      // the first image is the MRI
-      const on = image.paths.flatMap((q, i) => (i && names.has(besideName(i - 1)) ? [stainOf(q)] : []));
-      const slab = slabAt(l, um, on);
-      const where = clicked ? 'where you clicked' : 'at the cross';
-      if (!slab) return show('none', `No slab ${where}`, '', null);
-      const warn = p.slabs[`${slab.sample} ${slab.session}`]?.warn ?? '';
-      const lost = known(p, slab, image.corrected) ? '' : 'The same point is not known in this slab: it opens in the middle.';
-      const other = on.length && !on.includes(slab.stain) ? ` in ${slab.stain}` : '';
+      const { scan, on } = pieceAt(l, image, c, p, at);
+      const piece = pieceIn(l);
+      const Piece = piece[0]!.toUpperCase() + piece.slice(1);
+      if (!scan) return show(pointed ? 'none under' : 'none', pointed ? `No ${piece} here` : `No ${piece} at the cross`, '', null);
+      const warn = p.slabs[`${scan.sample} ${scan.session}`.trim()]?.warn ?? '';
+      const lost =
+        l.only_shown || known(p, scan, image.corrected) ? '' : `The same point is not known in this ${piece}: it opens in the middle.`;
+      const other = on.length && !on.includes(scan.stain) ? ` in ${scan.stain}` : '';
+      const first = pointed ? `${Piece} ${scan.sample}: click to open it${other}.` : `${Piece} ${scan.sample} at the cross.`;
       show(
-        [slab.sample, slab.session, slab.stain, where, lost].join('|'),
-        [`Slab ${slab.sample} ${where}.`, warn, lost].filter(Boolean).join(' '),
-        `Open slab ${slab.sample}${other}`,
-        once(async () => {
-          // the cross can have moved since the bar last looked: in the same slab, its place now is the one to open
-          const last = point();
-          const now = last && mriPoint(last, image.voxel, p.mri.origin_um);
-          const there = now && slabAt(l, now, on);
-          const goal = there && there.session === slab.session && there.sample === slab.sample ? now : um;
-          if (!(await o.openSlab({ sub: l.subject, ...slab }))) return;
-          const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
-          const here = o.now()?.slab;
-          const to = its && here && inSlab(p, here, goal);
-          if (to) await goTo(its, o.core, to);
-        }),
+        [scan.sample, scan.session, scan.stain, !!pointed, lost].join('|'),
+        [first, warn, lost].filter(Boolean).join(' '),
+        `Open ${piece} ${scan.sample}${other}`,
+        // the cross can have moved since the bar last looked: its place now is the one to open
+        pointed ? null : async () => openAt(stack, l, image, c, xyz(c, c.position()) ?? at),
       );
     });
   }
-  async function toStack() {
-    const [here, c, p] = [o.now()?.slab, o.core(), await o.places()];
+  async function toStack(stack: Stack, l: StackSlabs) {
+    const [here, c, p] = [o.now()?.slab, o.core(), await stack.places()];
     const at = c && xyz(c, c.position());
-    const um = here && p && at && inMri(p, here, at);
-    if (!p || !um) return;
-    await o.openStack((voxel) => mriPosition(um, voxel, p.mri.origin_um));
+    const flat = here && p && at && inMri(p, here, at);
+    if (!p || !flat) return;
+    const um = onBent(l, `${here.sample} ${here.session}`.trim(), flat);
+    await stack.show((voxel) => mriPosition(um, voxel, l.origin_um ?? p.mri.origin_um));
   }
   return { refresh };
 }
