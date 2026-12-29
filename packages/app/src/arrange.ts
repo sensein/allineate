@@ -3,7 +3,7 @@
 // a folder, Explore's catalog); knows nothing of a panel, so that views that step through sections (#280) use it too. Pure.
 import type { Properties } from '@allineate/core';
 import { byName } from './bids.js';
-import { inStackOrder, type Facts } from './facts.js';
+import type { Facts } from './facts.js';
 
 export interface Placed {
   id: string;
@@ -11,11 +11,8 @@ export interface Placed {
   props: Properties;
   facts: Facts;
 }
-/** `order`: position, or any property; `group`: at most two properties, the outer one first. */
-export interface Arrangement {
-  group: string[];
-  order: string;
-}
+/** Properties, the first counts most; one with "-" before it runs the other way. */
+export type Arrangement = readonly string[];
 export interface Group<T> {
   /** the property and its value; the value is undefined for the items that do not have it */
   key: string;
@@ -27,8 +24,34 @@ export interface Group<T> {
 export type Compare = (a: string, b: string) => number;
 
 const FACTS = ['section', 'contrast', 'position'] as const;
-/** a fact that a person or a name gave, else the property of that name */
+/** few values: each gives a heading. All others run on, and only sort; a date gives a heading for each month. */
+const HEADS: readonly string[] = ['dataset', 'subject', 'contrast', 'region'];
+export const keyOf = (property: string): string => property.replace(/^-/, '');
+const firstRunning = (by: Arrangement): number => {
+  const i = by.findIndex((p) => !HEADS.includes(keyOf(p)));
+  return i < 0 ? by.length : i;
+};
+/** The properties that give headings: those before the first one that runs on. */
+export const headingsOf = (by: Arrangement): string[] => {
+  const n = firstRunning(by);
+  return by.slice(0, keyOf(by[n] ?? '') === 'date' ? n + 1 : n).map(keyOf);
+};
+/** What the images follow under a heading: along the cut, when nothing else is said. */
+export const runningOf = (by: Arrangement): string => keyOf(by[firstRunning(by)] ?? 'position');
+/** a copy of a list with `count` items from `at` on taken out, and others put there */
+export const spliced = <T>(l: readonly T[], at: number, count: number, ...put: T[]): T[] => [
+  ...l.slice(0, at),
+  ...put,
+  ...l.slice(at + count),
+];
+/** With one more property: before the first one that runs on, since after it nothing would change. */
+export const withProperty = (by: Arrangement, key: string): string[] => spliced(by, firstRunning(by), 0, key);
+/** Which of these properties can arrange the items: the ones that tell them apart. The place along the cut is always one. */
+export const offeredFor = (items: readonly Placed[], keys: readonly string[]): string[] =>
+  keys.filter((k) => k === 'position' || new Set(items.map((t) => valueOf(t, k))).size > 1);
+/** a fact that a person or a name gave, else the property of that name; `path`: the name itself */
 export function valueOf(t: Placed, key: string): string | number | undefined {
+  if (key === 'path') return t.path;
   const f = (FACTS as readonly string[]).includes(key) ? t.facts[key as (typeof FACTS)[number]] : undefined;
   const v = f ?? t.props[key];
   if (key !== 'position' || typeof v !== 'string') return v;
@@ -36,16 +59,17 @@ export function valueOf(t: Placed, key: string): string | number | undefined {
 }
 /** positions count along one block of tissue, a subject of a dataset; those of two have nothing to do with each other */
 export const blockOf = (t: Placed): string => `${t.props.dataset === undefined ? '' : `${t.props.dataset}:`}${t.props.subject ?? ''}`;
+const datasetsFirst = (a: Placed, b: Placed, compare: Record<string, Compare>): number =>
+  (compare.dataset ?? byName)(String(a.props.dataset ?? ''), String(b.props.dataset ?? ''));
 const blockOrder = (a: Placed, b: Placed, compare: Record<string, Compare>): number =>
-  (compare.dataset ?? byName)(String(a.props.dataset ?? ''), String(b.props.dataset ?? '')) ||
-  (compare.subject ?? byName)(String(a.props.subject ?? ''), String(b.props.subject ?? ''));
+  datasetsFirst(a, b, compare) || (compare.subject ?? byName)(String(a.props.subject ?? ''), String(b.props.subject ?? ''));
 /** The number that a section's name stands for: 150 for "150", "150R2" and "slab 150". A name such as "112O6R2" is no number. */
 const numberOf = (section: string | number | undefined): number | undefined => {
   const m = /^(?:(?:section|slice|slab|sample|sec|s)[ _-]*)?(\d+)(?:[a-z]\d*)?$/i.exec(String(section ?? '').trim());
   return m ? Number(m[1]) : undefined;
 };
-const by = <T>(items: readonly T[], key: (t: T) => string): Map<string, T[]> => {
-  const out = new Map<string, T[]>();
+const by = <T, K>(items: readonly T[], key: (t: T) => K): Map<K, T[]> => {
+  const out = new Map<K, T[]>();
   for (const t of items) {
     const k = key(t);
     const l = out.get(k);
@@ -84,47 +108,63 @@ export function withAssumedPositions<T extends Placed>(items: readonly T[]): T[]
   });
 }
 
-/** Items in order: the blocks one after the other, each by `key`; what has no value comes last. */
-export function inOrder<T extends Placed>(items: readonly T[], key: string, compare: Record<string, Compare> = {}): T[] {
-  const blocks = [...by(items, blockOf)].sort(([, a], [, b]) => blockOrder(a[0]!, b[0]!, compare));
-  return blocks.flatMap(([, list]) => {
-    const full = list.map((t) => ({
-      t,
-      path: t.path,
-      facts: {
-        ...(Object.fromEntries(FACTS.map((k) => [k, k === 'position' ? valueOf(t, k) : valueOf(t, k)?.toString()])) as Facts),
-        order: t.facts.order,
-      },
-    }));
-    if ((FACTS as readonly string[]).includes(key)) return inStackOrder(full, key).map((x) => x.t);
+/**
+ * Items in order: by each property in turn, then along the cut. What has no value comes last, in both directions. Positions and numbers
+ * count within a block, so the blocks stay one after the other, also when the direction is turned around.
+ */
+export function inOrder<T extends Placed>(items: readonly T[], arrangement: Arrangement, compare: Record<string, Compare> = {}): T[] {
+  const terms = [...arrangement, 'position', 'contrast', 'path'].map((p) => {
+    const key = keyOf(p);
+    const way = key === p ? 1 : -1;
     const cmp = compare[key] ?? byName;
-    return inStackOrder(full, 'position') // within the same value: along the cut
-      .map((x) => x.t)
-      .sort((a, b) => {
-        const [x, y] = [valueOf(a, key), valueOf(b, key)];
-        if (x === undefined || y === undefined) return x === y ? 0 : x === undefined ? 1 : -1;
-        return typeof x === 'number' && typeof y === 'number' ? x - y : cmp(String(x), String(y));
-      });
+    const outer = key === 'position' || key === 'section' ? blockOrder : key === 'subject' ? datasetsFirst : () => 0;
+    // a stated order goes before positions, and numbers stand in for positions that are not known
+    const values = (t: T) => (key === 'position' ? [t.facts.order, valueOf(t, key), valueOf(t, 'section')] : [valueOf(t, key)]);
+    return (a: T, b: T): number => {
+      const apart = outer(a, b, compare);
+      if (apart) return apart;
+      const theirs = values(b);
+      for (const [i, x] of values(a).entries()) {
+        const y = theirs[i];
+        if (x === y) continue;
+        if (x === undefined || y === undefined) return x === undefined ? 1 : -1;
+        const d = typeof x === 'number' && typeof y === 'number' ? x - y : cmp(String(x), String(y));
+        if (d) return way * d;
+      }
+      return 0;
+    };
+  });
+  return [...items].sort((a, b) => {
+    for (const term of terms) {
+      const d = term(a, b);
+      if (d) return d;
+    }
+    return 0;
   });
 }
 
-/** Items in groups, each in the chosen order. Without grouping: one group of all, with an empty key. */
-export function arrange<T extends Placed>(items: readonly T[], a: Arrangement, compare: Record<string, Compare> = {}): Group<T>[] {
-  const split = (list: T[], keys: readonly string[]): Group<T>[] => {
-    const [key, ...rest] = keys;
+/** Items under their headings, in order. Without headings: one group of all, with an empty key. */
+export function arrange<T extends Placed>(
+  items: readonly T[],
+  arrangement: Arrangement,
+  compare: Record<string, Compare> = {},
+): Group<T>[] {
+  const split = (list: T[], [key, ...rest]: readonly string[]): Group<T>[] => {
     if (key === undefined) return [];
-    const has = list.filter((t) => valueOf(t, key) !== undefined);
-    const not = list.filter((t) => valueOf(t, key) === undefined);
+    const value = (t: Placed) => {
+      const v = valueOf(t, key)?.toString();
+      return key === 'date' ? v?.slice(0, 7) : v;
+    };
     // a subject belongs to its dataset: the same name in two datasets makes two groups
-    const value = (t: T) => String(valueOf(t, key));
-    const groups: Group<T>[] = [...by(has, key === 'subject' ? blockOf : value).values()]
-      .sort((x, y) => (key === 'subject' ? blockOrder(x[0]!, y[0]!, compare) : (compare[key] ?? byName)(value(x[0]!), value(y[0]!))))
-      .map((l) => ({ key, value: value(l[0]!), items: l, groups: split(l, rest) }));
-    if (not.length) groups.push({ key, value: undefined, items: not, groups: split(not, rest) });
-    return groups;
+    return [...by(list, key === 'subject' ? blockOf : value).values()].map((l) => ({
+      key,
+      value: value(l[0]!),
+      items: l,
+      groups: split(l, rest),
+    }));
   };
-  const all = inOrder(items, a.order, compare);
-  const keys = [...new Set(a.group)].slice(0, 2);
+  const all = inOrder(items, arrangement, compare);
+  const keys = headingsOf(arrangement);
   return keys.length ? split(all, keys) : [{ key: '', value: '', items: all, groups: [] }];
 }
 
@@ -146,7 +186,7 @@ export const sectionKey = (t: Placed): string => {
 };
 /** The sections along the cut, block after block. */
 export function sectionsOf<T extends Placed>(items: readonly T[], compare: Record<string, Compare> = {}): Section<T>[] {
-  return [...by(inOrder(items, 'position', compare), sectionKey)].map(([key, list]) => {
+  return [...by(inOrder(items, ['position'], compare), sectionKey)].map(([key, list]) => {
     const at = list.find((t) => valueOf(t, 'position') !== undefined);
     return {
       key,

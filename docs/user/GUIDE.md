@@ -65,11 +65,12 @@ API does not answer, the app uses a stored copy of the list and says so.
 ![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
 
 1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
-   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear** shows everything again, without groups.
-2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
-   stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
-   sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
-   The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
+   **Stain** and **Region**. The line below the list's order counts what is left and names what is chosen. **Clear** shows everything again.
+2. **Arranged by** says how the list is arranged. The first property counts most. **+** adds one, and only those that tell the images apart are
+   offered. Click a name to change, move, or remove it, and the arrow beside it to turn its direction around. Dataset, subject, stain, and region give
+   headings, and a date gives one for each month. **Along the brain** and **Number** only sort. A property that stands after one that only sorts gives no
+   heading. When stain gives the headings, a sample stands under each of its stains. A dashed line says where sections are missing.
+   For MITU01 the order along the brain was measured; for the others it follows the sample numbers. The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
 3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
    have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
    the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
@@ -78,7 +79,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
 the sample's metadata, what is known about the image on screen, and a button that goes on to Annotate. **‹ All samples** goes back to the
 list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
-and the page says so. The browser remembers the groups and the order.
+and the page says so. The browser remembers the arrangement.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
 **Opens in Neuroglancer**.
 
@@ -111,7 +112,8 @@ image. Only the images are used, not the colors or the position, and the page sa
 For a link or a number:
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
-   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or put it in another order.
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or change how it is
+   arranged: the line **Arranged by** works as in [Explore](#2-find-and-open-a-sample-explore), without headings.
 2. Pick one image, or [several to open them together](#images-together), and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
@@ -227,7 +229,7 @@ OME-Zarr and NIfTI on your computer do not open yet.
    from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
    shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
    sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
-3. Choose the order (section, position or contrast), pick the images, and press **One after the other, as a stack**.
+3. Under **Arranged by**, choose section, position, or contrast. Then pick the images, and press **One after the other, as a stack**.
 
 The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
 the same. Files of other formats, such as CZI, are counted but not shown.

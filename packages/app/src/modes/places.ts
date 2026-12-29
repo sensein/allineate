@@ -28,7 +28,7 @@ export function rowsOf(samples: readonly Sample[], positions: Positions): Rows {
         dataset: s.dataset,
         subject: s.sub,
         ...(s.region ? { region: s.region } : {}),
-        ...(s.date ? { date: s.date, month: s.date.slice(0, 7) } : {}),
+        ...(s.date ? { date: s.date } : {}),
       },
       facts: {
         section: e?.section ?? s.sample,
