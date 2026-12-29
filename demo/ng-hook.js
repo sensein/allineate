@@ -1039,14 +1039,14 @@ async function viewAndPlane(beside, q, whole, all = true) {
   const plane = all && pixelsInView(beside, { ...q, whole: true }); return Promise.all([whole ? plane : pixelsInView(beside, q), plane]);
 }
 /** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
-window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1, now } = {}) => {
+window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
   const [got, all] = await viewAndPlane(beside, { plane }, whole); if (!got || !all || !got.im.rgb || got.im.apart) return null;
-  return colorLook(got.data, got.n, colorMost(got.im), gray, all, now);
+  return colorLook(got.data, got.n, colorMost(got.im), gray, all);
 };
 /** what suits a gray channel, from its pixels in view; null: nothing of it is in view. `alone`: nothing is added to it. Else it does not have the grays to itself, and nearly all of its values go from black to white */
-window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true, whole = false, now } = {}) => {
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true, whole = false } = {}) => {
   const [got, all] = await viewAndPlane(beside, { plane, only: channel }, whole, alone); if (!got) return null;
-  if (alone) return all && grayAuto(got.data, all.data, now); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
+  if (alone) return all && grayAuto(got.data, all.data); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
 };
 /** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */
 window.__hwNg.openedAs = (beside = -1) => openedAs.get(beside);

@@ -45,9 +45,7 @@ const KEYS = Object.keys(COLOR_DEFAULT) as (keyof ColorDisplay)[];
 export const COLOR_GRAYS = ['Color', 'Red', 'Green', 'Blue', 'Luminance'] as const;
 /** contrasts of a stack with settings of their own; further ones share the last */
 export const COLOR_SETS = 4;
-const TAG = '// allineate color image v2';
-/** the shader of links made before December 28, 2026 (#658) */
-const OLD_TAG = '// allineate color image v1';
+const TAG = '// allineate color image v1';
 const name = (k: keyof ColorDisplay, set: number) => (set ? `${k}_${set}` : k);
 const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
@@ -75,19 +73,12 @@ export function colorShader(stack: boolean): string {
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(', ')});`,
     'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {',
     '  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));',
-    '  // all of it acts on how bright the pixel is, and red, green and blue keep their proportion: so hue and strength of the color stay.',
-    '  // What is at its default is left out, so the stored values stay as they are',
-    '  if (black != 0.0 || white != 1.0 || contrast != 1.0 || brightness != 0.0 || gamma != 1.0) {',
-    '    float l = dot(v, LUMINANCE);',
-    '    vec2 t = (vec2(l, 0.0) - black) / max(white - black, 0.002);',
-    '    t = pow(clamp((t - 0.5) * contrast + 0.5 + brightness, 0.0, 1.0), vec2(gamma));',
-    '    // t.y is what black becomes: that part is gray, else the noise of dark places would get strong colors',
-    '    v = t.y + (l > 0.0 ? v * ((t.x - t.y) / l) : vec3(0.0));',
-    '    // a color that is too bright for the screen goes toward gray, as bright as it should be',
-    '    float m = max(v.r, max(v.g, v.b));',
-    '    if (m > 1.0) v = t.x + (v - t.x) * ((1.0 - t.x) / (m - t.x));',
-    '    v = clamp(v, 0.0, 1.0);',
-    '  }',
+    '  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are',
+    '  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);',
+    '  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;',
+    '  v = clamp(v, 0.0, 1.0);',
+    '  float m = max(v.r, max(v.g, v.b));',
+    '  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;',
     '  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);',
     '  return gray > 0 && invert > 0 ? 1.0 - v : v;',
     '}',
@@ -97,8 +88,6 @@ export function colorShader(stack: boolean): string {
     '}',
   ].join('\n');
 }
-/** the shader of an older link is taken for the one of today: with the same settings the colors come out closer to the stored ones */
-export const isOldColorShader = (shader: string): boolean => shader.trimStart().startsWith(OLD_TAG);
 export const isColorShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(TAG);
 
 type Stack = Pick<VolumeInfo, 'planes' | 'size' | 'shape'>;
@@ -175,7 +164,7 @@ function isBright(values: readonly number[]): boolean {
 
 /**
  * What suits a color image (autolook.ts), from its pixels in view and those of the whole plane, coarser. On a light background the glass
- * is the empty part. Null when there is nothing to see. `now`: the range that is shown now.
+ * is the empty part. Null when there is nothing to see.
  */
 export function colorLook(
   data: ArrayLike<number>,
@@ -183,17 +172,28 @@ export function colorLook(
   most: number,
   gray = 0,
   plane: { data: ArrayLike<number>; n: number } = { data, n },
-  now?: Range,
 ): ColorLook | null {
   const seen = scanned(data, n, most);
   const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
   const w = autoLook(
     seen.map((p) => valueOf(p, gray)),
     all,
-    { bright: isBright(all), next: true, now },
+    {
+      bright: isBright(all),
+      next: true,
+      ...(gray ? {} : { gray: (i: number, r: Range) => luminanceOf(seen[i]!, r), top: seen.map((p) => Math.max(...p)) }),
+    },
   );
   return w && { ...w, white: Math.min(1, w.white) };
 }
+/** how bright the shader draws a pixel: gamma counts for its brightest color, and the others follow */
+function luminanceOf(p: Rgb, r: Range): number {
+  const at = (v: number) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black)));
+  const v = [at(p[0]), at(p[1]), at(p[2])] as const;
+  const m = Math.max(...v);
+  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
+}
+
 interface ControlsLike {
   state: ReadonlyMap<string, { trackable: { value: unknown } }>;
 }

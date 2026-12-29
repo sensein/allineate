@@ -81,27 +81,21 @@ export interface Range {
 /** how bright a value is drawn */
 export const drawn = (v: number, r: Range): number => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black))) ** r.gamma;
 
-/**
- * What Auto sets, and whether that is from the tissue alone or from everything in view, since the two can't be told apart. `same`: the range
- * that is shown now is better, and stays.
- */
-export type Auto = Range & { of: 'tissue' | 'view' | 'same' };
+/** what Auto sets, and whether that is from the tissue alone or from everything in view, since the two can't be told apart */
+export type Auto = Range & { of: 'tissue' | 'view' };
 /**
  * The range with which the tissue in view fills the grays most evenly, or null when hardly any is in view.
  * - `seen`: the values in view that black and white point count, one per pixel; without the places that hold no image.
  * - `plane`: those of the whole plane, coarser: a view may hold tissue only, so the empty part is found there. Null: `seen` is all tissue.
+ * - `gray`: how bright pixel `i` of `seen` is drawn with a range; left out for an image with one channel.
+ * - `top`: the brightest color of each pixel of `seen`. Black and white point act on each color, so it is the first that reaches white, and the
+ *   hue changes from there on: white is chosen from it.
  * - `narrow`: black and white stay at least this far apart.
- * - `now`: the range that is shown now. It stays when the tissue is more even with it than with any that Auto may set.
  */
 export function autoLook(
   seen: ArrayLike<number>,
   plane: ArrayLike<number> | null,
-  o: {
-    narrow?: number;
-    bright?: boolean;
-    next?: boolean;
-    now?: Range | undefined;
-  } = {},
+  o: { gray?: (i: number, r: Range) => number; top?: ArrayLike<number>; narrow?: number; bright?: boolean; next?: boolean } = {},
 ): Auto | null {
   const parted = plane && tissueEdge(plane, o);
   const tissue = (v: number) => !parted || (o.bright ? v < parted.edge : v > parted.edge);
@@ -113,35 +107,36 @@ export function autoLook(
   const pick = counts.filter((_, k) => k % step === 0);
   const sure = pick.map((i) => tissue(seen[i]!));
   if (sure.filter(Boolean).length < 50) return null;
-  const sorted = Float64Array.from(counts, (i) => seen[i]!).sort();
-  const at = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
-  const [low, high] = [at(PARTS[2]!), at(1 - PARTS[2]!)]; // without single pixels that are far off
+  const top = o.top ?? seen;
+  const at = (v: ArrayLike<number>) => {
+    const sorted = Float64Array.from(counts, (i) => v[i]!).sort();
+    return (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]!;
+  };
+  const [dim, bright] = [at(seen), at(top)];
+  const [low, high] = [dim(PARTS[2]!), bright(1 - PARTS[2]!)]; // without single pixels that are far off
   const room = 0.02 * (high - low);
+  const gray = o.gray ?? ((i, r) => drawn(seen[i]!, r));
   let best: (Auto & { even: number }) | null = null;
   for (const dark of PARTS)
     for (const light of PARTS) {
       if ((dark ?? 0) + (light ?? 0) > CLIPPED) continue;
-      const black = dark === null ? Math.max(Math.min(0, low), low - room) : at(dark);
-      const white = Math.max(light === null ? high + room : at(1 - light), black + (o.narrow ?? 0));
+      const black = dark === null ? Math.max(Math.min(0, low), low - room) : dim(dark);
+      const white = Math.max(light === null ? high + room : bright(1 - light), black + (o.narrow ?? 0));
       if (!(white > black)) continue;
       for (const gamma of GAMMAS) {
-        const out = pick.map((i) => drawn(seen[i]!, { black, white, gamma }));
+        const out = pick.map((i) => gray(i, { black, white, gamma }));
+        const ends = pick.map((i, k) => (top[i]! >= white ? 1 : out[k]!));
         const mine = <T>(v: T[]) => v.filter((_, k) => sure[k]);
-        if (Math.max(clipped(out), clipped(mine(out))) > CLIPPED) continue;
+        if (Math.max(clipped(ends), clipped(mine(ends))) > CLIPPED) continue;
         const even = evenness(mine(out));
         if (!best || even > best.even) best = { black, white, gamma, even, of: parted?.clear || !plane ? 'tissue' : 'view' };
       }
     }
-  const { now } = o;
-  if (best && now) {
-    const out = pick.map((i) => drawn(seen[i]!, now)).filter((_, k) => sure[k]);
-    if (evenness(out) > best.even) return { black: now.black, white: now.white, gamma: now.gamma, of: 'same' };
-  }
   return best && { black: best.black, white: best.white, gamma: best.gamma, of: best.of };
 }
 /** The same for a gray image. Zero often stands for "no data" around a sample; when it is common, all the rest is tissue. */
-export function grayAuto(seen: ArrayLike<number>, plane: ArrayLike<number>, now?: Range): Auto | null {
+export function grayAuto(seen: ArrayLike<number>, plane: ArrayLike<number>): Auto | null {
   const some = (v: ArrayLike<number>) => Float64Array.from(v).filter((x) => Number.isFinite(x) && x !== 0);
   const masked = (v: ArrayLike<number>) => v.length - some(v).length > 0.02 * v.length;
-  return masked(plane) ? autoLook(some(seen), null, { now }) : autoLook(masked(seen) ? some(seen) : seen, plane, { now });
+  return masked(plane) ? autoLook(some(seen), null) : autoLook(masked(seen) ? some(seen) : seen, plane);
 }

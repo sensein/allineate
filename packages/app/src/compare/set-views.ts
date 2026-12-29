@@ -1219,21 +1219,18 @@ export function installSetViews(o: SetViewsOptions) {
       const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
       const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
       if (!b?.layer || k < 0) return null;
-      const { black, white, gamma, brightness, contrast } = pictureLook(withLook(b.layer, set!.looks?.[role]));
-      const now = black !== undefined && !brightness && contrast === 1 ? { black, white: white!, gamma: gamma! } : undefined;
       const kind = pictureKind(b.layer);
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0, undefined, now);
+        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
       }
       if (kind === 'stain') {
-        const values = v[0]!.map((x) => Math.log(x + 1));
-        const w = autoWindow(values, values, now && { lo: now.black, hi: now.white, gamma: now.gamma });
+        const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));
         return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
       }
-      return grayAuto(v[0]!, v[0]!, now);
+      return grayAuto(v[0]!, v[0]!);
     },
     /** the stains as the chosen view shows them; null: it shows another picture */
     stains(): ViewStain[] | null {

@@ -31,7 +31,7 @@ function el(tag, attrs = {}, ...kids) {
 /** what a person reads after Auto */
 export const AUTO_SAYS = {
   tissue: 'Set from the tissue in view.', view: 'Set from all that is in view: here tissue and background are not clearly apart.', none: 'Nothing was changed: there is no tissue in view, or all of it is equally bright.',
-  same: 'Nothing was changed: Auto would not show it better.', together: 'Set for the stains together. For one stain: “Only”, then Auto.',
+  together: 'Set for the stains together. For one stain: “Only”, then Auto.',
 };
 /**
  * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
@@ -269,14 +269,13 @@ export function installChannels(o) {
     }
     return Float32Array.from((await Promise.all(parts)).flat());
   }
-  const rangeNow = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer); return ch && atRest(ch) ? ch : undefined; };
   async function autoChannel(layer) {
     status('Reading the image…');
     const c = core();
     try {
-      const w = autoWindow(...(await Promise.all([samplePlane(layer), samplePlane(layer, true)])), rangeNow(layer));
+      const w = autoWindow(...(await Promise.all([samplePlane(layer), samplePlane(layer, true)])));
       if (core() !== c) return;                                                // another slab was opened meanwhile: this window is not for it
-      if (!w || w.of === 'same') { status(w ? AUTO_SAYS.same : AUTO_SAYS.none, !w); return; }
+      if (!w) { status(AUTO_SAYS.none, true); return; }
       edit((s) => setDisplay(s, layer, { brightness: 0, contrast: 1, lo: w.lo, hi: w.hi, gamma: w.gamma })); status(AUTO_SAYS[w.of]);
     } catch (e) { if (core() === c) status(`The image could not be read: ${e.message}`, true); }
   }
@@ -285,7 +284,7 @@ export function installChannels(o) {
   /** Auto when the image opens (color-ui.js), from the whole plane: what it found; null: no tissue, or something else has set the range meanwhile */
   async function autoOpening(layer, free) {
     const n = round, plane = await samplePlane(layer, true); if (n !== round) return null; read(); if (!isOpening(layer) || !free()) return null;
-    const w = autoWindow(plane, plane, rangeNow(layer)); status(AUTO_SAYS[w ? w.of : 'none']); if (!w || w.of === 'same') return w;
+    const w = autoWindow(plane); status(AUTO_SAYS[w ? w.of : 'none']); if (!w) return w;
     const d = { lo: w.lo, hi: w.hi, gamma: w.gamma }; autos.set(state.channels.find((q) => q.layer === layer).stain, d); edit((s) => setDisplay(s, layer, d)); return w;
   }
   /** Auto for stains that are shown together: each one gets the range that was measured for it beside others. With the range that suits it alone the sum would be white (#545) */

@@ -747,18 +747,14 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
 
 /**
  * What Auto sets for a stain that is shown alone (@hwseg/core autolook.ts), from log(I+1) values: `seen` in view, `plane` of the whole plane,
- * coarser; `now`: the range that is shown. Counts under 10 are outside the data. null when there is hardly any tissue in view.
+ * coarser. Counts under 10 are outside the data. null when there is hardly any tissue in view.
  */
 export function autoWindow(
   seen: ArrayLike<number>,
   plane: ArrayLike<number> = seen,
-  now?: { lo: number; hi: number; gamma: number },
 ): { lo: number; hi: number; gamma: number; of: Auto['of'] } | null {
   const above = (v: ArrayLike<number>, floor: number) => Array.from(v).filter((x) => x > floor);
-  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), {
-    narrow: 0.5,
-    now: now && { black: now.lo, white: now.hi, gamma: now.gamma },
-  });
+  const w = autoLook(above(seen, Math.log(10.5)), above(plane, 0), { narrow: 0.5 });
   if (!w) return null;
   const r2 = (x: number, r: readonly [number, number]) => Math.round(clamp(x, r) * 100) / 100;
   return { lo: r2(w.black, CONTROL_RANGE.lo), hi: r2(w.white, CONTROL_RANGE.hi), gamma: r2(w.gamma, CONTROL_RANGE.gamma), of: w.of };
