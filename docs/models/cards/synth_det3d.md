@@ -1,6 +1,6 @@
 # Nuclei: synthetic-data 3-D detector (ONNX; experimental) (`synth_det3d`)
 
-**Status: experimental** - synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108
+**Status: retired** - nobody has looked at its results on a slab; the 2-D detector is the one model for nuclei that is offered, until a better one is ready
 
 | field | value |
 |---|---|
