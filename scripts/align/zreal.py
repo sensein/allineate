@@ -1,4 +1,4 @@
-from zflow import *; import illumination_eval as EV,hwseg.illumination as IL; from concurrent.futures import ProcessPoolExecutor
+from zflow import *; import illumination_eval as EV,allineate.illumination as IL; from concurrent.futures import ProcessPoolExecutor
 D=S.record['sections']
 def one(a):
     s,st,ses=a

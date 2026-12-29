@@ -16,7 +16,7 @@ import {
   type Place3,
   type Six,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 
 export type Lying = Pick<BesideImage, 'size' | 'voxel' | 'matrix'>;
 export type Under = Pick<VolumeInfo, 'size' | 'voxel'>;

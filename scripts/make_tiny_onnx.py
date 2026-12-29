@@ -2,13 +2,13 @@
 
     python scripts/make_tiny_onnx.py [OUT_DIR]
 
-``tiny3d.onnx`` has the input and output contract of the U-Net export (``python -m hwseg.train.export``): input ``x``
+``tiny3d.onnx`` has the input and output contract of the U-Net export: input ``x``
 (batch, 1, z, y, x) float32 with free dimensions; outputs ``tissue_prob``, ``nuclei_prob``, ``nuclei_dist`` (batch, 1,
 z, y, x) and ``cls_prob`` (batch, 1). The network is one 3 x 3 x 3 convolution with zero padding (1 -> 3 channels) and a
 sigmoid, with fixed weights, so a test can compute the expected output in a few lines of JavaScript. ``tiny3d.fp16.onnx``
 is its fp16 copy, made the way the U-Net export makes its fp16 file (fp32 inputs and outputs). ``cells3d.onnx``
 finds bright spots, and ``slow3d.onnx`` gives the same values after more work, so that a tile takes seconds on a software GPU: the
-browser tests run them (demo/test/tiny_model.mjs). All are under 2 kB
+browser tests run them (tests/browser/tiny_model.mjs). All are under 2 kB
 and committed; rerun this script only if the contract changes (the tests check the sha256 they pin)."""
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def build():
     inits = [numpy_helper.from_array(w, "W"), numpy_helper.from_array(b, "B"),
              numpy_helper.from_array(np.array([1, 1, 1], np.int64), "split")]
     g = helper.make_graph(nodes, "tiny3d", [x], outs, inits)
-    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 18)], producer_name="hwseg-tests")
+    m = helper.make_model(g, opset_imports=[helper.make_opsetid("", 18)], producer_name="allineate-tests")
     m.ir_version = 9
     onnx.checker.check_model(m)
     return m
@@ -83,7 +83,7 @@ def cells(slow=0, width=8):
     nodes += [helper.make_node("Sub", [last, const("least", 0.1)], ["over"]), helper.make_node("Mul", ["over", const("steep", 20)], ["s"]),
               helper.make_node("Sigmoid", ["s"], ["nuclei_prob"]), helper.make_node("Sigmoid", ["s"], ["nuclei_dist"])]
     m = helper.make_model(helper.make_graph(nodes, "slow3d" if slow else "cells3d", [x], outs, inits),
-                          opset_imports=[helper.make_opsetid("", 18)], producer_name="hwseg-tests")
+                          opset_imports=[helper.make_opsetid("", 18)], producer_name="allineate-tests")
     m.ir_version = 9
     onnx.checker.check_model(m)
     return m

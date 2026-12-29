@@ -1,4 +1,4 @@
-// The 'onnx' backend (issue #15): exported networks (the U-Net of issue #12: `python -m hwseg.train.export`) run with ONNX
+// The 'onnx' backend (issue #15): exported networks (the U-Net of issue #12) run with ONNX
 // Runtime on tiles of a job. Weights are fetched at run time from the registry's location (a hosted URL, a committed path, or
 // a `name` under the configurable weights location) and checked against the registry's size and sha256 before a session is
 // created. The execution provider is WebGPU with WASM as the fallback (WASM only on software adapters). A tile reads its whole
@@ -93,7 +93,7 @@ interface Loaded {
   ms: { fetch: number; create: number };
   /** why each provider tried before `ep` failed */
   failed: string[];
-  /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, demo/webgpu-compat.js) */
+  /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, packages/app/site/webgpu-compat.js) */
   compatSaid?: boolean;
   /**
    * the checked weights, kept while a WebGPU session has not yet run (its shaders compile at the first run), so a run-time

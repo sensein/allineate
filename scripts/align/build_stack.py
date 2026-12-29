@@ -1,6 +1,6 @@
 """Neuroglancer stack of slabs in the scanner frame of the MRI (issue #239): one 3D affine per strip, and a merged overview clipped between each slab's faces."""
 import sys; B=__import__('os').environ['ALIGN_DIR'].rstrip('/')+'/'; sys.path[:0]=[B+'wt-follow/src',B+'wt-follow/scripts',B]
-from zflow import *; import illumination_eval as EV,hwseg.illumination as IL
+from zflow import *; import illumination_eval as EV,allineate.illumination as IL
 SPACING=.953; FACES_FROM={('68','LEC'):'NN',('10','LEC'):'NN',('20','LEC'):'NN',('53','LEC'):'NN'}; MRI='https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:'; ZIDS={l.split('\t')[1]:l.split('\t')[0] for l in list(open(B+'data/zarr/manifest.tsv'))[1:]}
 STAIN_FIX=json.load(open(B+'rev244/stain_affine.json'))
 def slab(s,st,ses,Q,P):

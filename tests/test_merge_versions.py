@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-22"
 VOL = L.VolumeRef(shape=(3, 8, 8), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108",

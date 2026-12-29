@@ -18,7 +18,7 @@ This pipeline separates three stages, each visible and testable:
    optional geodesic active contour), initialized from the tissue mask, with a band next to the tissue edge kept out
    of class decisions, and white matter named only by a declared stain rule.
 
-Code: `src/hwseg/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
+Code: `src/allineate/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
 comparison, validation) and `pipeline_figs.py` (bank-view runs, figures, the MBP/SMI312 cross-check); phantoms
 with artifacts in `phantom.py` (`artifact_phantom`); tests in `tests/test_levelsets_pipeline.py`. NumPy and SciPy
 only; nothing here needs scikit-image.
@@ -418,9 +418,9 @@ sample, these intervals describe this sample only.
 
 ## In the browser (issue #208)
 
-The Python panel's demo "Tissue, inner region and depth from level sets" (`demo/py/demos/06_levelsets.py`) runs this
+The Python panel's demo "Tissue, inner region and depth from level sets" (`packages/app/site/py/demos/06_levelsets.py`) runs this
 pipeline on any view, with no exported model. Pyodide has NumPy and SciPy but not this package, so the site ships a
-compact port, `demo/py/levelsets_lite.py`, which `demo/ng-hook.js` writes into Pyodide's file system the first time
+compact port, `packages/app/site/py/levelsets_lite.py`, which `packages/app/site/ng-hook.js` writes into Pyodide's file system the first time
 code imports it. The port has the same math as `normalize`, `features`, `regions` and `pipeline.run_view`, except: no
 strip-seam rows (the panel does not know the stitch geometry; data-found tile steps are still removed), no geodesic
 active contour, Otsu and ranks accumulated in float64 (Pyodide's NumPy is 32-bit), and a matrix form of the long
@@ -450,7 +450,7 @@ a downsampling factor of 1, labels are per block: blocks with data in at least h
 `ng.segmentation` writes 0 again on their no-data voxels), blocks with less are left out. `FEATURES` at the top of the
 demo chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the
 stain rule fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the
-end-to-end test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
+end-to-end test (`tests/browser/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
 itself takes about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the
 scales here (300 um band, 1.5 mm initial depth) were set for views of several mm.
 
@@ -470,10 +470,10 @@ the repository ([runs/README.md](runs/README.md)). The held-out geometry phantom
 
 ```bash
 # on ORCD, in sbatch; M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
-python -m hwseg.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
-python -m hwseg.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
-python -m hwseg.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
+python -m allineate.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
+python -m allineate.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
+python -m allineate.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
+python -m allineate.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
     --views $OUT/views/pipeline_views.json --crosscheck $OUT/crosscheck/mbp_crosscheck.json
 pytest tests/test_levelsets_pipeline.py
 ```

@@ -16,7 +16,7 @@ import {
   type ManagedLayerLike,
   type ViewerCore,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { ends, evened, framePlaces, planOf, resultOf, startOf, type AutoResult, type Frame, type Plan } from './auto-align.js';
 
 export interface AutoStart {

@@ -22,7 +22,7 @@ import {
   type SlicePanelLike,
   type ViewerCore,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { scaleBar } from './arrangement.js';
 import { movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match, type Side } from './match.js';
 import { panelView } from '../structures/overlay.js';

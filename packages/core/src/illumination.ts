@@ -1,8 +1,8 @@
 /**
- * Even illumination of a stitched slab in the page (issue #236): the fields that src/hwseg/illumination.py estimated, applied
+ * Even illumination of a stitched slab in the page (issue #236): the fields that src/allineate/illumination.py estimated, applied
  * to a strip's counts when they are read. `corrected = m * raw + b * (1 - m)`, with
  *   m = exp(-(a_strip + p(row) + q(row) * (2 f - 1) + d(f) - reference))
- * and f the depth between the slab's two faces. One small JSON per acquisition (demo/illumination/, written by
+ * and f the depth between the slab's two faces. One small JSON per acquisition (datasets/000108/illumination/, written by
  * scripts/illumination_fields.py); docs/models/ILLUMINATION.md describes the model and what it can remove by mistake.
  *
  * A field belongs to a strip by its zarr id, and holds for the place it was estimated at: `mismatch` compares the page's strips
@@ -11,7 +11,10 @@
 
 type Vec3 = [number, number, number];
 
-/** What the page knows of a strip: its zarr id and its levels (demo/zarr.js); null: a level that was not read, since only where the strip lies was asked. */
+/**
+ * What the page knows of a strip: its zarr id and its levels (packages/app/site/zarr.js); null: a level that was not read, since only
+ * where the strip lies was asked.
+ */
 export interface StripGeometry {
   id: string;
   levels: readonly ({ sp: readonly number[]; tr: readonly number[]; shape: readonly number[] } | null)[];
@@ -38,7 +41,7 @@ interface PackedLayer {
   depth: number[];
   faces: { step_um: number; unit_um: number; shape: [number, number]; top: number[]; thickness: number[] };
 }
-/** A file of demo/illumination/. A slab imaged in two layers has two fields; every strip is in one of them. */
+/** A file of datasets/000108/illumination/. A slab imaged in two layers has two fields; every strip is in one of them. */
 export interface PackedFields {
   version: number;
   layers: PackedLayer[];
@@ -287,7 +290,7 @@ export class EvenField {
   }
 }
 
-/** One row of demo/assets.json. */
+/** One row of packages/app/site/assets.json. */
 interface AssetRow {
   zarr: string;
   sub: string;

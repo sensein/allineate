@@ -1,4 +1,4 @@
-// Put the third-party runtimes pinned in demo/vendor/runtime.js (Pyodide with numpy and scipy, onnxruntime-web) into an
+// Put the third-party runtimes pinned in packages/app/site/vendor/runtime.js (Pyodide with numpy and scipy, onnxruntime-web) into an
 // assembled site, under vendor/<name>/<version>/ (issue #70, docs/security/REVIEW.md M4). Each file must have exactly its
 // pinned size and SHA-256, or it is refused and the command fails: a tampered, truncated or missing file never reaches the
 // site, and nothing is written unless every file passed. scripts/assemble_pages.sh runs this.
@@ -7,7 +7,7 @@
 //   node scripts/vendor_runtime.mjs --check <site>  check an assembled site or unpacked Pages artifact: every pinned file of
 //                                                   every runtime present with its pinned size and SHA-256 (exit 1 if not)
 // Downloads are kept in $VENDOR_CACHE (default build/vendor-cache) and checked again each time they are used. Each runtime's
-// license text (committed in demo/vendor/, as the npm packages ship none) is written next to its files as LICENSE, and the
+// license text (committed in packages/app/site/vendor/, as the npm packages ship none) is written next to its files as LICENSE, and the
 // license texts of code inside them under other licenses (`notices`: CPython's next to Pyodide's python_stdlib.zip, #109)
 // under their own names.
 import { Buffer } from 'node:buffer';
@@ -17,10 +17,10 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { PYODIDE, RUNTIMES, runtimeDir } from '../demo/vendor/runtime.js';
+import { PYODIDE, RUNTIMES, runtimeDir } from '../packages/app/site/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LICENSE_DIR = path.join(ROOT, 'demo', 'vendor');
+const LICENSE_DIR = path.join(ROOT, 'packages/app/site', 'vendor');
 
 /**
  * Where each runtime's files are downloaded from (jsDelivr's copies of the release files). Only this script contacts these
@@ -99,11 +99,13 @@ async function obtain(url, name, pin, { cacheDir, fetchImpl, log, retryMs }) {
 /** The README.txt written next to a runtime's files: where they come from, their license, their digests. */
 export const readme = (rt, from) =>
   [
-    `${rt.name} ${rt.version}, served by this site (pinned in demo/vendor/runtime.js, checked by scripts/vendor_runtime.mjs).`,
+    `${rt.name} ${rt.version}, served by this site (pinned in packages/app/site/vendor/runtime.js, checked by scripts/vendor_runtime.mjs).`,
     `License: ${rt.license}`,
-    ...(rt.licenseFile ? [`License text: LICENSE in this directory (${rt.licenseFile} in the repository's demo/vendor/)`] : []),
+    ...(rt.licenseFile
+      ? [`License text: LICENSE in this directory (${rt.licenseFile} in the repository's packages/app/site/vendor/)`]
+      : []),
     ...(rt.notices || []).map(
-      (n) => `License text of code inside these files under another license: ${n} in this directory (also in demo/vendor/)`,
+      (n) => `License text of code inside these files under another license: ${n} in this directory (also in packages/app/site/vendor/)`,
     ),
     `Source: ${rt.source}`,
     `Downloaded from: ${from}`,

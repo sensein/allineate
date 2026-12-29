@@ -1,4 +1,4 @@
-// Types for demo/vendor/runtime.js: the third-party runtimes this site serves itself, with their pinned files (issue #70).
+// Types for packages/app/site/vendor/runtime.js: the third-party runtimes this site serves itself, with their pinned files (issue #70).
 /** [size in bytes, SHA-256 in hex] */
 export type Pin = [bytes: number, sha256: string];
 /** An entry of a Pyodide lock file (pyodide-lock.json). */
@@ -22,9 +22,12 @@ export interface Runtime {
   name: string;
   version: string;
   license: string;
-  /** the license text, a file committed in demo/vendor/; scripts/vendor_runtime.mjs serves it as LICENSE next to the files */
+  /** the license text, a file committed in packages/app/site/vendor/; scripts/vendor_runtime.mjs serves it as LICENSE next to the files */
   licenseFile?: string;
-  /** license texts of code inside the files under other licenses (files committed in demo/vendor/), served next to the files under the same names */
+  /**
+   * license texts of code inside the files under other licenses (files committed in packages/app/site/vendor/), served next to the
+   * files under the same names
+   */
   notices?: string[];
   source: string;
   files: Record<string, Pin>;

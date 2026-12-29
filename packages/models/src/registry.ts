@@ -1,6 +1,6 @@
-// Model registry (demo/models/registry.json): loader, validator and menu generation.
-// Pure module: no DOM, works in node and the browser. Built into demo/registry.js by scripts/build.mjs.
-// The validator implements the subset of JSON Schema that registry.schema.json uses; src/hwseg/registry.py implements
+// Model registry (packages/app/site/models/registry.json): loader, validator and menu generation.
+// Pure module: no DOM, works in node and the browser. Built into packages/app/site/registry.js by scripts/build.mjs.
+// The validator implements the subset of JSON Schema that registry.schema.json uses; src/allineate/registry.py implements
 // the same subset. Menu rule (issue #6): `stable` models are listed; `experimental` ones only when the person opts in
 // (with a warning); `retired` never.
 

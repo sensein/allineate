@@ -1,6 +1,6 @@
 // The bar for aligning two images by software (issue #654): how far it is, with Stop; then what was found, with Keep and Drop. It drives
 // auto-views.ts in the Neuroglancer page. "Align automatically" in the list of images and the tool in Run both come here.
-import type { HandAlign, VolumeInfo } from '@hwseg/core';
+import type { HandAlign, VolumeInfo } from '@allineate/core';
 import { h } from '../modes/dom.js';
 import type { AutoEnd, AutoStep, installAutoAlign } from './auto-views.js';
 

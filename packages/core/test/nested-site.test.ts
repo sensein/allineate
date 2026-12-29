@@ -191,7 +191,7 @@ describe('the pages', () => {
       history: { state: null, replaceState: () => undefined },
       stop: () => undefined,
     });
-    vm.runInNewContext(read('demo/ng-early.js'), {
+    vm.runInNewContext(read('packages/app/site/ng-early.js'), {
       window: w,
       document: {},
       URL,
@@ -206,7 +206,7 @@ describe('the pages', () => {
   });
 
   it('start.js is the first script of index.html, and does so first', () => {
-    expect(/<script[^>]*>/.exec(read('demo/index.html'))![0]).toBe('<script src="start.js">');
+    expect(/<script[^>]*>/.exec(read('packages/app/site/index.html'))![0]).toBe('<script src="start.js">');
     const code = read('packages/app/src/front/start.ts').replace(/^(?:\/\/|import ).*$/gm, '');
     // only the check for https comes before (issue #405), and it touches no storage
     expect(code.trim()).toMatch(/^needSecureAddress\(window\);.*\n+const site = keepStorageApart\(window\);/);
@@ -218,13 +218,14 @@ describe('the pages', () => {
     const others = /\bcaches\b\s*[.[]|\bdocument\.cookie\b|\bcookieStore\b|\bnavigator\.storage\b|\bSharedWorker\b/;
     const any = new RegExp(`${others.source}|\\b(?:indexedDB|BroadcastChannel|localStorage|sessionStorage)\\b`);
     const code = (f: string) => read(f).replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, '');
-    const files = (fs.readdirSync(new URL('demo/', ROOT), { recursive: true }) as string[]).filter(
+    const files = (fs.readdirSync(new URL('packages/app/site/', ROOT), { recursive: true }) as string[]).filter(
       (f) => /\.m?js$/.test(f) && !/^(?:vendor|test)\//.test(f),
     );
     expect(files).toContain('shell.js');
-    for (const f of files) expect(others.exec(code(`demo/${f}`))?.[0], f).toBeUndefined();
+    for (const f of files) expect(others.exec(code(`packages/app/site/${f}`))?.[0], f).toBeUndefined();
     // Web Locks are one for all sites at the address: only for unsaved work, whose ids are random (packages/app/src/drafts-pages.ts)
-    expect(files.filter((f) => /\bnavigator\.locks\b/.test(code(`demo/${f}`))).sort()).toEqual(['share.js', 'start.js']);
-    for (const f of ['sw.js', 'runtime-worker.js', 'reader-worker.js']) expect(any.exec(code(`demo/${f}`))?.[0], f).toBeUndefined();
+    expect(files.filter((f) => /\bnavigator\.locks\b/.test(code(`packages/app/site/${f}`))).sort()).toEqual(['share.js', 'start.js']);
+    for (const f of ['sw.js', 'runtime-worker.js', 'reader-worker.js'])
+      expect(any.exec(code(`packages/app/site/${f}`))?.[0], f).toBeUndefined();
   });
 });

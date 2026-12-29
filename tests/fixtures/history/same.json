@@ -1,5 +1,5 @@
 {
- "about": "Copies of one shape (issue #469): hwseg.labels join_same_shapes and packages/annotate/src/same.ts joinSame give `want` for `annotations`, in any order, and again for `want`.",
+ "about": "Copies of one shape (issue #469): allineate.labels join_same_shapes and packages/annotate/src/same.ts joinSame give `want` for `annotations`, in any order, and again for `want`.",
  "cases": [
   {
    "name": "two copies of a merge: each gets the comments of both and keeps its own history, and the id it had",

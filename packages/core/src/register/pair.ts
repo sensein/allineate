@@ -1,7 +1,7 @@
 // Aligning two pictures of one plane by software (issue #654): what goes in, what comes out, and the smaller copies that the fit works on.
 // The method is that of FireANTs (R. Jena, P. Chaudhari, J. C. Gee, "Adaptive Riemannian optimization for multi-scale
 // diffeomorphic matching", Nat Commun 2026;17:4774, doi 10.1038/s41467-026-72508-3; https://github.com/rohitrango/FireANTs, Apache License
-// 2.0; notice and license: LICENSE-fireants in the folder demo/vendor). The code is our own, written for 2-D pictures; no file of FireANTs
+// 2.0; notice and license: LICENSE-fireants in the folder packages/app/site/vendor). The code is our own, written for 2-D pictures; no file of FireANTs
 // or of a program made from it is part of it. From the method: several sizes, local correlation, and Adam on the numbers of the
 // transform. Ours: only valid pixels count, averages at the border, stopping, and everything that decides whether a fit is used.
 

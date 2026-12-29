@@ -148,7 +148,7 @@ export function mergedSets(
     accepted,
   };
 }
-/** in place of a person's name: the set that a merge computed (hwseg.merge CANDIDATE) */
+/** in place of a person's name: the set that a merge computed (allineate.merge CANDIDATE) */
 export const MERGED = 'candidate';
 /** in place of a person's name: the set of the shapes that were drawn in a merged file under no name that a set can have (personSet) */
 export const NEW = 'new';
@@ -181,7 +181,7 @@ export function peopleNames(
 }
 
 /**
- * The label set of a merged file that a new shape of `who` goes into (#453): `regions__<id>`, as hwseg.merge names the sets of its people.
+ * The label set of a merged file that a new shape of `who` goes into (#453): `regions__<id>`, as allineate.merge names the sets of its people.
  * Never `regions` itself: that one holds what a reviewer accepted. The id is the one that the person has in the file (by id, or by a name
  * of peopleNames), else one made from the name, else `new`. It holds letters, digits, `_` and `-`, and the set's name at most 64 characters.
  */
@@ -1164,12 +1164,12 @@ function rescaleTilted(g: Record<string, unknown>, k: Vec3): void {
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
  * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
- * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for hwseg.labels
+ * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for allineate.labels
  * to refuse with a reason, and nothing here throws on it.
  */
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
-  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as Record<string, unknown>;
+  const lab = (doc.schema === 'allineate.project' ? doc.labels : doc) as Record<string, unknown>;
   const k = [0, 1, 2].map((a) => to[a]! / from[a]!) as Vec3;
   const zyx = (p: unknown) => (Array.isArray(p) && p.length === 3 ? p.map((v: number, a) => v * k[a]!) : p);
   const vol = lab.volume as Record<string, unknown>;

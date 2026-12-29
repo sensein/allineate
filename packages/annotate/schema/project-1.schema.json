@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sensein/allineate/blob/main/packages/annotate/schema/project-1.schema.json",
-  "title": "hwseg.project 1.x: project.json, the manifest of an allineate project file",
-  "description": "The manifest of a project file (a ZIP; docs/project/SCHEMA.md). Unknown keys are allowed everywhere so that files of a newer minor version stay readable. Cross-references (each run:<n> layer source names a run that names the layer back) and the label documents' contents are checked by the readers (packages/annotate/src/project.ts, src/hwseg/project.py), not by this schema.",
+  "title": "allineate.project 1.x: project.json, the manifest of an allineate project file",
+  "description": "The manifest of a project file (a ZIP; docs/project/SCHEMA.md). Unknown keys are allowed everywhere so that files of a newer minor version stay readable. Cross-references (each run:<n> layer source names a run that names the layer back) and the label documents' contents are checked by the readers (packages/annotate/src/project.ts, src/allineate/project.py), not by this schema.",
   "type": "object",
   "required": ["schema", "schema_version", "created", "created_by", "view", "sources", "model_runs", "labels", "editor_code"],
   "properties": {
     "schema": {
-      "const": "hwseg.project"
+      "const": "allineate.project"
     },
     "schema_version": {
       "description": "Semantic version. Readers accept every 1.x version and refuse other majors (0.x JSON drafts are migrated).",
@@ -223,7 +223,7 @@
       }
     },
     "labels": {
-      "description": "Label documents (hwseg.labels 1.x, docs/labels/SCHEMA.md) stored at labels/<name>/document.json, with each chunk in labels/<name>/chunks/<set>/<array>/<key>. The viewer's tracing labels are named trace.",
+      "description": "Label documents (allineate.labels 1.x, docs/labels/SCHEMA.md) stored at labels/<name>/document.json, with each chunk in labels/<name>/chunks/<set>/<array>/<key>. The viewer's tracing labels are named trace.",
       "type": "array",
       "maxItems": 16,
       "items": {

@@ -9,8 +9,49 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 **Align automatically** in the list of images lays one image on another that is open with it, for example two neighboring sections. **Align two images**
 under **Run** does the same. It runs in your browser, on the graphics card where there is one. You see the images before and after, and keep the
-result or drop it. Nobody has checked it, and the page says so. **Open on each other** in "Open data" opens sections as layers for this.
+result or drop it. Nobody has checked it, and the page says so. **On each other, to align them** in **Open** opens sections as layers for this.
 See [the guide](user/GUIDE.md#align-them-automatically).
+
+### One name for everything (issue #646)
+
+The Python package, the npm packages, and the names inside the files are now **allineate**; before, they were `hwseg`. Label files have the format name
+`allineate.labels`, and project files have `allineate.project`. The page does not open files with the old names. No release had them.
+
+### The Workbench is gone (issue #450)
+
+Models and Python are now in **Annotate**, under **Run**. The page has three modes: Explore, Annotate, and Review. `?app=workbench`, and a link that was
+made there, open in Explore and say where the tools are. A model no longer runs again by itself when the view changes, also not from an old link.
+Python code from a link still waits until you allow it.
+
+### Open an image, with pictures (issue #654)
+
+**Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
+with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
+
+The list of files shows the section and the stain in words, and the small pictures of the site. When you pick several images, the page asks how you want
+to see them: on each other, one after the other, or side by side.
+
+For images on your computer you no longer need a folder: choose or drop one or several files. A project file opens there too.
+
+### Auto runs once when an image opens (issue #545)
+
+An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
+before. **Auto for every image** in **Display** switches this off and on. Several slabs side by side open without it.
+
+### Auto keeps the colors of photos and stained sections calm
+
+Black point, white point, gamma and **Auto** now change only how light a color image is, and its hue stays: Nissl no longer turns bright violet,
+bright field no longer turns orange, and the fibers in dark field stay yellow. See [CHANNELS.md](user/CHANNELS.md#color-mapping). In a link or
+project file with a color image that was saved before, the image keeps its old look, but the page asks before it uses the old drawing code, and
+Display does not change it. Open the image again and share a new link. The photo beside a slab can look a little different in such a link. Labels
+and what a model reads do not change.
+
+### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
+
+**Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
+image, not a list of shapes. Two other models for nuclei are no longer offered: one missed many cells, and one was not checked. A link that names
+one of them opens the image and says so. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
 
 ### The line "Visible" is gone (issue #646)
 
@@ -53,7 +94,7 @@ While code or a model runs, the tab shows the time and the step. See [the guide]
 
 **Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
 possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
-beside each other. Nothing changes until you press it. See [CHANNELS.md](user/CHANNELS.md#auto).
+beside each other. See [CHANNELS.md](user/CHANNELS.md#auto).
 
 ### Fewer edges between the strips of a slab
 
@@ -87,7 +128,7 @@ See [the guide](user/GUIDE.md#3-view-it-well-channels-and-navigation).
 
 When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and
 when. The box of such a shape says it in one line, such as "Drafted by a model, edited by two people.", then lists each
-edit, oldest first. A deleted shape leaves its record in the file. A merge with `hwseg.merge` keeps every record, and a save
+edit, oldest first. A deleted shape leaves its record in the file. A merge with `allineate.merge` keeps every record, and a save
 without names takes the names out of them, too. The history does not say how much a shape counts. Label files are now
 written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as the first edit. See
 [SCHEMA.md](labels/SCHEMA.md#compatibility).
@@ -96,7 +137,7 @@ written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as t
 
 An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made
 before this (label format older than 1.4.0), and project files that hold one, are not opened.** There was no release
-before, so they are not converted. The page and `hwseg` say why and do not change the file. The page says it on the image
+before, so they are not converted. The page and `allineate` say why and do not change the file. The page says it on the image
 at every way in: Load labels and Load project in each mode, a file dropped on the page (in Review too) and a file opened
 from the front page. Shapes you draw, links and review sets are not affected: no label file is kept in the browser. See [SCHEMA.md](labels/SCHEMA.md#compatibility).
 

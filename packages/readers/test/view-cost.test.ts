@@ -1,7 +1,7 @@
 // What a view costs when images lie turned, pressed together or many at once in it (issue #242).
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { applied, inverse, type Affine } from '@hwseg/core';
+import { applied, inverse, type Affine } from '@allineate/core';
 import { costTogether, placedCost, viewCost, VIEW_COST, type Costly } from '../src/view-cost.js';
 
 /** `halved`: the axes z, y, x that each level makes coarser */
@@ -220,12 +220,13 @@ describe('what a view of placed images costs', () => {
   });
 });
 
-// The page draws the MRI and the photo of a section beside a slab without asking what they cost (demo/slab-places.json, photo-places.json).
+// The page draws the MRI and the photo of a section beside a slab without asking what they cost (packages/app/site/slab-places.json, photo-places.json).
 describe('the pictures beside a slab', () => {
   type Rows = readonly (readonly number[])[];
   type Fits = { slab_from_mri_um?: Rows; slab_from_px_um?: Rows; photo?: string };
   type Slabs = Record<string, { stains: Record<string, Fits>; page?: Fits }>;
-  const read = <T>(name: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/${name}`, import.meta.url), 'utf8')) as T;
+  const read = <T>(name: string) =>
+    JSON.parse(fs.readFileSync(new URL(`../../../packages/app/site/${name}`, import.meta.url), 'utf8')) as T;
   const fits = (slabs: Slabs) => Object.values(slabs).flatMap((s) => [...Object.values(s.stains), ...(s.page ? [s.page] : [])]);
   const [mri, photos] = [
     read<{ slabs: Slabs }>('slab-places.json'),

@@ -1,5 +1,5 @@
 // Aligning two pictures by software (issue #654), on made-up pictures whose answer is known. The WebGPU version is compared with this one in
-// a browser: demo/test/align_auto.mjs.
+// a browser: tests/browser/align_auto.mjs.
 import { describe, expect, it } from 'vitest';
 import { fitOnCpu, scores } from '../src/register/cpu.js';
 import { smaller, STILL, type Pair, type Six } from '../src/register/pair.js';

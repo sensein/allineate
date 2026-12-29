@@ -1,7 +1,7 @@
 // Grouping, order and neighbors in a collection of images (issue #272): which images show the same section, where along the cut a
 // section lies, what is missing between two of them, and which one is next. Works on any list with properties and facts (a dandiset,
 // a folder, Explore's catalog); knows nothing of a panel, so that views that step through sections (#280) use it too. Pure.
-import type { Properties } from '@hwseg/core';
+import type { Properties } from '@allineate/core';
 import { byName } from './bids.js';
 import { inStackOrder, type Facts } from './facts.js';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NG_SHADER, ngStateVirtual, type ImageLayerSpec, type LayerSpec } from '@hwseg/core';
+import { NG_SHADER, ngStateVirtual, type ImageLayerSpec, type LayerSpec } from '@allineate/core';
 import {
   CHANNEL_SHADER,
   CHANNEL_TAG,
@@ -61,7 +61,7 @@ const STAIN: Record<string, string> = Object.fromEntries([...YO.map((z) => [z, '
 const stainOf = (l: LayerSpec) => STAIN[zarrIdsOf(l)[0] ?? ''];
 const sp = [3.625, 2.56, 2.56];
 
-/** the single-stain view the shell opens (demo/ng-state.js), then an NN channel next to it */
+/** the single-stain view the shell opens (packages/app/site/ng-state.js), then an NN channel next to it */
 const single = () => ngStateVirtual(YO, { sp }, { cx: 5000, cy: 4000, z: 30, p: 12 }, false, 'http://h/').layers[0]!;
 const nnLayer = (): ImageLayerSpec => ({
   type: 'image',
@@ -74,7 +74,7 @@ const nnLayer = (): ImageLayerSpec => ({
 });
 const seg: LayerSpec = {
   type: 'segmentation',
-  name: 'hwseg cell segmentation',
+  name: 'allineate cell segmentation',
   source: 'precomputed://http://h/virtual/seg/abc',
   selectedAlpha: 0.55,
 };
@@ -157,7 +157,7 @@ describe('reading channels from layers', () => {
       ['YO', 'channel', paletteColor(0)],
       ['NN', 'channel', '#ff00ff'],
     ]);
-    expect(s.overlays).toEqual([{ layer: 'hwseg cell segmentation', visible: true, opacity: 0.55 }]);
+    expect(s.overlays).toEqual([{ layer: 'allineate cell segmentation', visible: true, opacity: 0.55 }]);
     expect(s.blend).toBe('additive');
     expect(s.solo).toBeNull();
   });
@@ -207,8 +207,8 @@ describe('edits', () => {
   });
   it('blend and overlays', () => {
     expect(setBlend(s0(), 'default').blend).toBe('default');
-    const s = setOverlay(s0(), 'hwseg cell segmentation', { visible: false, opacity: 1.4 });
-    expect(s.overlays[0]).toEqual({ layer: 'hwseg cell segmentation', visible: false, opacity: 1 });
+    const s = setOverlay(s0(), 'allineate cell segmentation', { visible: false, opacity: 1.4 });
+    expect(s.overlays[0]).toEqual({ layer: 'allineate cell segmentation', visible: false, opacity: 1 });
   });
 });
 
@@ -275,6 +275,11 @@ describe('colors never show or hide a stain (#549)', () => {
     expect(originalColors(open, both).channels.map((c) => c.gray)).toEqual([undefined, undefined]);
   });
   it('a preset in an old link says nothing any more', () => {
+    const auto = scene();
+    auto.channels[0]!.auto = true;
+    expect(parseChannelState(JSON.parse(JSON.stringify(serializeChannelState(auto))))!.channels.map((c) => c.auto)).toEqual(
+      auto.channels.map((_, i) => (i ? undefined : true)),
+    );
     const old = { ...serializeChannelState(scene()), preset: 'fire' };
     expect(parseChannelState(old)).toEqual(serializeChannelState(scene()));
   });
@@ -594,8 +599,8 @@ describe('viewer edits', () => {
     expect(layerPatches(s, setSolo(s, 'YO slab (2 strips, stitched)'))).toEqual([
       { layer: 'NN slab (2 strips, stitched)', patch: { visible: false } },
     ]);
-    expect(layerPatches(s, setOverlay(s, 'hwseg cell segmentation', { opacity: 0.2 }))).toEqual([
-      { layer: 'hwseg cell segmentation', patch: { selectedAlpha: 0.2 } },
+    expect(layerPatches(s, setOverlay(s, 'allineate cell segmentation', { opacity: 0.2 }))).toEqual([
+      { layer: 'allineate cell segmentation', patch: { selectedAlpha: 0.2 } },
     ]);
     expect(layerPatches(s, s)).toEqual([]);
   });
@@ -613,7 +618,7 @@ describe('viewer edits', () => {
       (x) => setDisplay(x, 'YO slab (2 strips, stitched)', { lo: 5.2, hi: 10, gamma: 0.8, opacity: 0.7 }),
       (x) => setMuted(x, 'YO slab (2 strips, stitched)', true),
       (x) => setSolo(x, 'NN slab (2 strips, stitched)'),
-      (x) => setOverlay(x, 'hwseg cell segmentation', { visible: false, opacity: 0.3 }),
+      (x) => setOverlay(x, 'allineate cell segmentation', { visible: false, opacity: 0.3 }),
       (x) => setDisplay(x, NN_SLAB, { lut: 'fire' }),
       (x) => setSolo(x, null),
       (x) => setDisplay(x, YO_SLAB, { color: '#ffffff', lut: 'color' }),
@@ -866,7 +871,7 @@ describe('edge cases', () => {
     }
   });
   it('layers that are not channels or overlays are left as they are', () => {
-    const notes: LayerSpec = { type: 'annotation', name: 'hwseg notes', source: 'local://annotations' };
+    const notes: LayerSpec = { type: 'annotation', name: 'allineate notes', source: 'local://annotations' };
     const layers = [...two(), notes];
     const s = setBlend(channelState(layers, { stainOf }), 'default');
     const out = applyChannelState(layers, s);
@@ -876,12 +881,12 @@ describe('edge cases', () => {
     expect(setBlend(s, 'screen' as never).blend).toBe('default');
   });
   it('overlays: Neuroglancer opacity when the layer has none; an edit touches only its overlay and ignores bad numbers', () => {
-    const segB: LayerSpec = { type: 'segmentation', name: 'hwseg b', source: 'precomputed://http://h/virtual/seg/b', visible: false };
+    const segB: LayerSpec = { type: 'segmentation', name: 'allineate b', source: 'precomputed://http://h/virtual/seg/b', visible: false };
     const s = channelState([...two(), segB], { stainOf });
-    expect(s.overlays[1]).toEqual({ layer: 'hwseg b', visible: false, opacity: 0.5 });
-    const e = setOverlay(s, 'hwseg b', { visible: true });
-    expect(e.overlays).toEqual([s.overlays[0], { layer: 'hwseg b', visible: true, opacity: 0.5 }]);
-    expect(setOverlay(s, 'hwseg b', { opacity: Number.NaN }).overlays[1]!.opacity).toBe(0.5);
+    expect(s.overlays[1]).toEqual({ layer: 'allineate b', visible: false, opacity: 0.5 });
+    const e = setOverlay(s, 'allineate b', { visible: true });
+    expect(e.overlays).toEqual([s.overlays[0], { layer: 'allineate b', visible: true, opacity: 0.5 }]);
+    expect(setOverlay(s, 'allineate b', { opacity: Number.NaN }).overlays[1]!.opacity).toBe(0.5);
     expect(setOverlay(s, 'no such overlay', { visible: true })).toEqual(s);
   });
   it('memory: none for no state; a channel the memory does not know comes back shown', () => {

@@ -2,7 +2,9 @@
 // opened image of its kind (core gray.ts, color.ts) or as a stain (channels.ts). The set of views keeps what a person changed (ViewSet.looks), so
 // it goes along to the next slab, and into links and project files. Display only. Pure.
 import {
+  AS_IT_IS,
   COLOR_RANGE,
+  colorLook,
   colorDisplay,
   GRAY_RANGE,
   grayDisplay,
@@ -12,9 +14,10 @@ import {
   withColorDisplay,
   withGrayDisplay,
   type ColorDisplay,
+  type ColorLook,
   type GrayDisplay,
   type LayerSpec,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { CHANNEL_SHADER, channelControls, channelFromLayer, channelKind, CONTROL_RANGE, MOST_LOG, normColor } from '../channels.js';
 
 /** `gray`: an MRI; `color`: a photo; `stain`: a stain of another slab, whose black and white point count the logarithm */
@@ -26,6 +29,13 @@ export type Looks = Partial<Record<string, Look>>;
 const LOOK_ROLE = /^(mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
 /** in a link or a file: the slabs that a person has set */
 const MAX_LOOKS = 64;
+
+/**
+ * What Auto gives a color picture beside the stains: that is the photo of the slab, so it stays as stored, whatever its white balance. From the
+ * colors alone, white matter without a warm cast looks like glass. Shown as gray, it has the rule of every gray image.
+ */
+export const photoAuto = (data: ArrayLike<number>, n: number, gray: number): ColorLook | null =>
+  gray ? colorLook(data, n, 255, gray) : AS_IT_IS;
 
 const ONE = { channel: 0, channels: 1 };
 /** the numbers of an MRI are not whole ones */
@@ -80,7 +90,13 @@ export function changedLook(l: LayerSpec, look: Look | undefined, change: Look |
   return change && Object.keys(out).length ? out : undefined;
 }
 
-const TONES = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
+const TONES = {
+  ...GRAY_RANGE,
+  saturation: COLOR_RANGE.saturation,
+  gray: COLOR_RANGE.gray,
+  invert: COLOR_RANGE.invert,
+  ground: COLOR_RANGE.ground,
+};
 /** the settings in a link or a project file; what is not one is left out */
 export function readLooks(x: unknown): Looks | undefined {
   const out: Looks = {};
@@ -97,7 +113,7 @@ export function readLooks(x: unknown): Looks | undefined {
     if (black !== null && white !== null && black < white) Object.assign(look, { black, white });
     for (const [k, [a, b]] of Object.entries(TONES)) {
       const v = num(o[k], a, b);
-      if (v !== null) look[k] = k === 'gray' || k === 'invert' ? Math.round(v) : v;
+      if (v !== null) look[k] = k === 'gray' || k === 'invert' || k === 'ground' ? Math.round(v) : v;
     }
     const color = normColor(o.color);
     if (color) look.color = color;

@@ -1,5 +1,5 @@
 // Where in the brain a slab lies and which way its picture looks (issue #288), from the joint fit of the slabs to the MRI of the same brain
-// (docs/models/STACK.md): demo/slab-frames.json, made by scripts/build_positions.py. Says nothing about a structure. Pure.
+// (docs/models/STACK.md): packages/app/site/slab-frames.json, made by scripts/build_positions.py. Says nothing about a structure. Pure.
 import { AXES, type Axis } from './set.js';
 import type { PanelView } from './overlay.js';
 

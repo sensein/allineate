@@ -1,4 +1,4 @@
-// Types for the parts of demo/zarr.js (not yet migrated) that packages/* import as '@legacy/zarr.js'.
+// Types for the parts of packages/app/site/zarr.js (not yet migrated) that packages/* import as '@legacy/zarr.js'.
 
 /** A pyramid that crops are read from (Zarr or Slab): log(I + 1), z y x. */
 interface VolumeLike {

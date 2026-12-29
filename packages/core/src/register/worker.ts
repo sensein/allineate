@@ -1,5 +1,5 @@
 // The worker that aligns two pictures (issue #654): with WebGPU, and on the CPU when the browser has none, the GPU is lost, or its run fails.
-// One request per worker; the page ends the worker to stop it. Built into demo/register-worker.js.
+// One request per worker; the page ends the worker to stop it. Built into packages/app/site/register-worker.js.
 import { fitOnCpu, scores } from './cpu.js';
 import { askDevice, fitOnGpu } from './gpu.js';
 import { STILL, type FitOptions, type Pair, type Six } from './pair.js';

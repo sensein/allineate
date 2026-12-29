@@ -17,7 +17,7 @@ sandbox for Python, and one validator for incoming state. The table below lists 
 
 - Read the code that handles links, Python, tracing, the service worker, the site assembly and the workflows.
 - Requested the live site with `curl` on 2026-12-16 and checked the response headers and markup. The live `index.html` is
-  identical to `demo/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
+  identical to `packages/app/site/index.html`, and the live `ng/index.html` carries the hook tag that `scripts/assemble_pages.sh` adds.
 - Compared the CDN files with the npm registry tarballs (they match), and fetched the pinned Neuroglancer tree
   (`547848ac653071f5b0d4600d18d6117bb1eb0967`, 2026-11-23) to see which data sources and login providers it compiles in.
 - Searched the tree at `c9dcdfb` for cluster and home paths, user names, node and login host names, Slurm accounts and
@@ -29,12 +29,12 @@ sandbox for Python, and one validator for incoming state. The table below lists 
 
 In scope: the features that run code or exchange code or data.
 
-- Python (Pyodide) on the page, and Python carried in layer links and shared URLs (`demo/shell.js`, `demo/ng-hook.js`,
-  `demo/py/ng_prelude.py`).
+- Python (Pyodide) on the page, and Python carried in layer links and shared URLs (`packages/app/site/shell.js`, `packages/app/site/ng-hook.js`,
+  `packages/app/site/py/ng_prelude.py`).
 - Shared links: the `#s=` view, `virtual/seg/<b64>` layer sources and `virtual/slab/<ids>` sources.
-- The service worker and how it routes virtual-volume requests (`demo/sw.js`, `demo/ng-hook.js`).
-- Freehand tracing (#42): traced labels rebuilt from a shared link, and label files exported and loaded (`demo/trace-ui.js`,
-  `demo/trace.js`, the `trace` part of `demo/py/ng_prelude.py`, and `src/hwseg/labels.py`, copied to `demo/py/hwseg/`).
+- The service worker and how it routes virtual-volume requests (`packages/app/site/sw.js`, `packages/app/site/ng-hook.js`).
+- Freehand tracing (#42): traced labels rebuilt from a shared link, and label files exported and loaded (`packages/app/site/trace-ui.js`,
+  `packages/app/site/trace.js`, the `trace` part of `packages/app/site/py/ng_prelude.py`, and `src/allineate/labels.py`, copied to `packages/app/site/py/allineate/`).
 - Content Security Policy and other browser protections, for the page and for the planned annotator frame (MicroDraw,
   #20). Also the assembly and deployment of the site (`scripts/assemble_pages.sh`, `scripts/deploy_pages.sh`).
 - Third-party code: CDN scripts (fzstd, Pyodide, onnxruntime-web, clipper-lib), model weights, the pinned Neuroglancer
@@ -76,15 +76,15 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 
 | # | Entry point | Code |
 |---|---|---|
-| E1 | Page URL: `#s=` (sidebar plus full Neuroglancer state), `?stain=&sub=&sample=`, `#id=` | `demo/shell.js:208-235` |
-| E2 | Layer sources `virtual/seg/<b64>` (model, trace or Python parameters) and `virtual/slab/<ids>` | `demo/ng-hook.js:22-81`, `demo/trace-ui.js:159-204` |
-| E3 | "Paste a dashboard / Neuroglancer link" field | `demo/shell.js:128-134` |
-| E4 | Python editor: own code, demos, code from links | `demo/shell.js:151-206`, `demo/ng-hook.js:226-315` |
-| E5 | Service worker fetch handler, and the page's handler for its messages | `demo/sw.js:17-25`, `demo/ng-hook.js:90-100` |
-| E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
+| E1 | Page URL: `#s=` (sidebar plus full Neuroglancer state), `?stain=&sub=&sample=`, `#id=` | `packages/app/site/shell.js:208-235` |
+| E2 | Layer sources `virtual/seg/<b64>` (model, trace or Python parameters) and `virtual/slab/<ids>` | `packages/app/site/ng-hook.js:22-81`, `packages/app/site/trace-ui.js:159-204` |
+| E3 | "Paste a dashboard / Neuroglancer link" field | `packages/app/site/shell.js:128-134` |
+| E4 | Python editor: own code, demos, code from links | `packages/app/site/shell.js:151-206`, `packages/app/site/ng-hook.js:226-315` |
+| E5 | Service worker fetch handler, and the page's handler for its messages | `packages/app/site/sw.js:17-25`, `packages/app/site/ng-hook.js:90-100` |
+| E6 | Third-party code and weights fetched at run time | `packages/app/site/zarr.js:2`, `packages/app/site/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
 | E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signaling (#24, #25) | none yet (empty packages) |
 | E8 | Build and deploy: npm, Neuroglancer build, workflows | `scripts/*.sh`, `.github/workflows/*.yml` |
-| E9 | "Load labels": label JSON files from others (#42) | `demo/shell.js:193`, `demo/trace-ui.js:220-238`, `src/hwseg/labels.py` |
+| E9 | "Load labels": label JSON files from others (#42) | `packages/app/site/shell.js:193`, `packages/app/site/trace-ui.js:220-238`, `src/allineate/labels.py` |
 
 ## Findings at a glance
 
@@ -113,21 +113,21 @@ Requirements for the planned features (#20, #22, #24, #25) follow the findings. 
 
 ### H1. Approved Python from a link runs with the full authority of the site
 
-**Evidence.** Pyodide runs in the main thread of the Neuroglancer page (`demo/ng-hook.js:226-240`), which has the same
-origin as the shell. Code runs through `runPythonAsync` (`demo/ng-hook.js:292-300`), and the prelude imports `js`
-(`demo/py/ng_prelude.py:8`). Python can therefore reach `window`, `parent`, storage, `fetch` and every global the app
-exposes (`window.__hwNg`, `window.__hwPy`, `window.__shell`; `demo/ng-hook.js:266,307,312-315`, `demo/shell.js:234`). It can
+**Evidence.** Pyodide runs in the main thread of the Neuroglancer page (`packages/app/site/ng-hook.js:226-240`), which has the same
+origin as the shell. Code runs through `runPythonAsync` (`packages/app/site/ng-hook.js:292-300`), and the prelude imports `js`
+(`packages/app/site/py/ng_prelude.py:8`). Python can therefore reach `window`, `parent`, storage, `fetch` and every global the app
+exposes (`window.__hwNg`, `window.__hwPy`, `window.__shell`; `packages/app/site/ng-hook.js:266,307,312-315`, `packages/app/site/shell.js:234`). It can
 also install arbitrary wheels with micropip. The prompt understates this: "it can read the page and fetch from the
-network" (`demo/shell.js:205`).
+network" (`packages/app/site/shell.js:205`).
 
 **What works today.** A link cannot run code silently. `serveSeg` refuses to compute a `kind: 'py'` layer unless its id is
-in `pyApproved` (`demo/ng-hook.js:69-72`). The id is the base64 of the whole parameter object, code included, so approval
+in `pyApproved` (`packages/app/site/ng-hook.js:69-72`). The id is the base64 of the whole parameter object, code included, so approval
 binds the exact code. I checked the other paths, and none skips the gate:
 
-- "Regenerate segmentations" (`demo/ng-hook.js:499-505`) only refetches, so the gate applies again.
-- `approvePy` is called only by the shell after `confirm` (`demo/shell.js:205`).
-- A link's `ui.auto` only ticks a checkbox and never runs Python (`demo/shell.js:233`).
-- The person's own runs mark only their own code as approved (`demo/ng-hook.js:273-274`).
+- "Regenerate segmentations" (`packages/app/site/ng-hook.js:499-505`) only refetches, so the gate applies again.
+- `approvePy` is called only by the shell after `confirm` (`packages/app/site/shell.js:205`).
+- A link's `ui.auto` only ticks a checkbox and never runs Python (`packages/app/site/shell.js:233`).
+- The person's own runs mark only their own code as approved (`packages/app/site/ng-hook.js:273-274`).
 - A Neuroglancer page opened directly (`/ng/#!...`) has no shell to ask, so its pending code never runs (fails closed).
 
 **Impact.** One click on OK hands the link author arbitrary script on `https://sensein.group` (see M2 for what else lives
@@ -146,10 +146,10 @@ The person's own code can keep the current fast path, or move to the sandbox too
 
 ### M1. The approval prompt can be gamed, and declined code stays one click from running
 
-**Evidence** (`demo/shell.js:200-206`, `demo/ng-hook.js:59,69-70`). The native `confirm()` that guards link code:
+**Evidence** (`packages/app/site/shell.js:200-206`, `packages/app/site/ng-hook.js:59,69-70`). The native `confirm()` that guards link code:
 
 - shows only part of long code, and does not flag invisible characters;
-- leaves the link's code in the editor after Cancel, one click from running (`demo/shell.js:162`);
+- leaves the link's code in the editor after Cancel, one click from running (`packages/app/site/shell.js:162`);
 - opens unasked at load, and can repeat for the same code;
 - can appear in a tab other than the one that opened the link (L1), or inside a hostile page's frame;
 - lets declined layers be re-shared by "Copy link".
@@ -168,11 +168,11 @@ peers.
 2026-12-16), and the repository has no `CNAME` file, so the site has no domain of its own. The origin
 `https://sensein.group` also serves the org website, which loads Google Tag Manager, and every other sensein project site.
 The live responses carry no CSP or framing protection (M5). The app keeps state in origin-wide storage: `hw-py-code` in `localStorage`
-(`demo/shell.js:151-152,168`), `hw-sw-reload` in `sessionStorage` (`demo/ng-hook.js:98`), and, since #42, `hw-annotator`
-in `localStorage` (`demo/shell.js:176,183`). That is the name typed into the tracing panel, and it is written into the
-provenance of exported label files (`demo/trace-ui.js:218`, `demo/py/ng_prelude.py:336-337`). The service worker hands
+(`packages/app/site/shell.js:151-152,168`), `hw-sw-reload` in `sessionStorage` (`packages/app/site/ng-hook.js:98`), and, since #42, `hw-annotator`
+in `localStorage` (`packages/app/site/shell.js:176,183`). That is the name typed into the tracing panel, and it is written into the
+provenance of exported label files (`packages/app/site/trace-ui.js:218`, `packages/app/site/py/ng_prelude.py:336-337`). The service worker hands
 work to any same-origin window whose URL contains `/ng/`, including pages outside `/allineate/`
-(`includeUncontrolled: true`, `demo/sw.js:8-9`).
+(`includeUncontrolled: true`, `packages/app/site/sw.js:8-9`).
 
 **Impact.** A script on any sensein.group page is same-origin with allineate. That includes a GTM tag configured outside
 this repo, and any XSS in another sensein site. Such a script can:
@@ -196,7 +196,7 @@ sensitive in browser storage, and treat stored values as untrusted.
 ### M3. Shared links load any Neuroglancer state
 
 **Evidence.** The shell takes the link's Neuroglancer state as is (`Object.assign(state, ngOverride)`,
-`demo/shell.js:60`). Only `precomputed://.../virtual/` URLs are rewritten (`demo/shell.js:211-214`). The pinned build
+`packages/app/site/shell.js:60`). Only `precomputed://.../virtual/` URLs are rewritten (`packages/app/site/shell.js:211-214`). The pinned build
 compiles in every upstream data source, plus the `middleauth` and `ngauth` login providers and credential providers for
 boss, brainmaps and dvid (`src/datasource/enabled_frontend_modules.ts` and
 `src/kvstore/enabled_frontend_modules.ts` at `547848ac`).
@@ -219,9 +219,9 @@ same kind of state.
 
 **Evidence.**
 
-- `demo/zarr.js:2` statically imports `https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs`. Both the shell and the
+- `packages/app/site/zarr.js:2` statically imports `https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs`. Both the shell and the
   Neuroglancer page import `zarr.js`, so this code runs on every visit.
-- Pyodide is added as a `<script>` with no `integrity` (`demo/ng-hook.js:227,233-234`). It then loads its WebAssembly,
+- Pyodide is added as a `<script>` with no `integrity` (`packages/app/site/ng-hook.js:227,233-234`). It then loads its WebAssembly,
   standard library, lock file and wheels from the same CDN.
 - onnxruntime-web is loaded by dynamic `import()`, and its WebAssembly from jsDelivr (`demo/nd/nd-seg.js:13-14,58-59`).
 - clipper-lib was fetched as text and run with `new Function` without a hash check (`demo/nd/nd-seg.js:15,62`), although the
@@ -255,7 +255,7 @@ The Pyodide and onnxruntime-web hashes were taken from the CDN only. Check them 
 
 ### M5. No Content Security Policy, framing protection or referrer policy
 
-**Evidence.** `demo/index.html` has no CSP `<meta>`. `scripts/assemble_pages.sh:9-15` injects only the hook into
+**Evidence.** `packages/app/site/index.html` has no CSP `<meta>`. `scripts/assemble_pages.sh:9-15` injects only the hook into
 `ng/index.html`. The live responses carry no `Content-Security-Policy`, `X-Frame-Options`, `Referrer-Policy` or
 `Cross-Origin-Opener-Policy`, and they do carry `access-control-allow-origin: *` (curl, 2026-12-16). GitHub Pages cannot set
 headers.
@@ -265,7 +265,7 @@ page can send data anywhere.
 
 **Required fix (F6, #71).** Three layers, because each covers a gap in the others:
 
-1. A `<meta http-equiv="Content-Security-Policy">` as the first element of `<head>` in `demo/index.html`, and in
+1. A `<meta http-equiv="Content-Security-Policy">` as the first element of `<head>` in `packages/app/site/index.html`, and in
    `ng/index.html` (injected by `assemble_pages.sh`), plus `<meta name="referrer" content="strict-origin-when-cross-origin">`.
    Meta CSP has limits: it cannot carry `frame-ancestors`, reporting or `sandbox`; it has no report-only mode; and it does
    not apply to workers loaded by URL. Neuroglancer's chunk worker takes its policy from its own response headers, and Pages
@@ -331,15 +331,15 @@ a person.
 **Evidence.**
 
 - `host()` takes the first same-origin window whose URL matches `/ng/`, with `includeUncontrolled: true`
-  (`demo/sw.js:6-11`).
-- The fetch handler matches `/virtual/(slab|seg)/` in the path of any request, whatever its origin (`demo/sw.js:18`).
+  (`packages/app/site/sw.js:6-11`).
+- The fetch handler matches `/virtual/(slab|seg)/` in the path of any request, whatever its origin (`packages/app/site/sw.js:18`).
 - The page accepts `{kind: 'virtual'}` messages from any service worker of the origin without checking `ev.source`
-  (`demo/ng-hook.js:91-92`).
+  (`packages/app/site/ng-hook.js:91-92`).
 - Every `virtual/seg` request first waits for the page's hook module, for up to 240 s after the page loaded (`HOOK_WAIT`,
-  `demo/ng-hook.js:39-49,60`), and the service worker waits up to 30 minutes for any answer (`demo/sw.js:14`). A request
+  `packages/app/site/ng-hook.js:39-49,60`), and the service worker waits up to 30 minutes for any answer (`packages/app/site/sw.js:14`). A request
   routed to a page that is slow, broken or not ours stalls its layer for minutes before it fails.
 
-Synthetic responses are binary, JSON or plain text with `no-store` (`demo/sw.js:20-23`), so the service worker never serves
+Synthetic responses are binary, JSON or plain text with `no-store` (`packages/app/site/sw.js:20-23`), so the service worker never serves
 HTML and caches nothing. That part is good.
 
 **Impact.** The wrong tab, or a page of another sensein site (M2), can answer volume requests. Image or label bytes can
@@ -360,27 +360,27 @@ integrity side.
 **Evidence.**
 
 - For any kind other than `py`, the first chunk request runs `computeSeg(P)` on parameters decoded from the URL
-  (`demo/ng-hook.js:58-74`).
+  (`packages/app/site/ng-hook.js:58-74`).
 - Reference kinds load onnxruntime-web from jsDelivr and about 26 MB of weights from Hugging Face
-  (`demo/ng-hook.js:321`, `demo/nd/nd-seg.js:73-80`).
-- Traced labels (#42): for `kind: 'trace'`, the first chunk request calls `startRebuild` (`demo/trace-ui.js:199-200`). It
-  fills the outlines stored in the link's "trace outlines" annotation layer (`demo/trace-ui.js:165-198`). Each fill runs
-  Python (`pyCall`, `demo/trace-ui.js:49-53`), so the first one loads Pyodide and numpy from jsDelivr
-  (`demo/ng-hook.js:230-240,308`), and all of it runs on the page's main thread. The rebuild is bounded: at most 500
+  (`packages/app/site/ng-hook.js:321`, `demo/nd/nd-seg.js:73-80`).
+- Traced labels (#42): for `kind: 'trace'`, the first chunk request calls `startRebuild` (`packages/app/site/trace-ui.js:199-200`). It
+  fills the outlines stored in the link's "trace outlines" annotation layer (`packages/app/site/trace-ui.js:165-198`). Each fill runs
+  Python (`pyCall`, `packages/app/site/trace-ui.js:49-53`), so the first one loads Pyodide and numpy from jsDelivr
+  (`packages/app/site/ng-hook.js:230-240,308`), and all of it runs on the page's main thread. The rebuild is bounded: at most 500
   outlines of at most 10,000 points, 64M bounding-box voxels in total, and only known label sets, classes and modes
-  (`demo/trace-ui.js:18-20,175-178`, `demo/trace.js:55-61`). A rebuild that fails starts again on a later chunk request,
-  5 s after the failure, with no limit on attempts (`demo/trace-ui.js:197,200`).
-- The image source in the parameters is not checked. `P.src` reaches `openSource` for every kind (`demo/ng-hook.js:56,62`;
+  (`packages/app/site/trace-ui.js:18-20,175-178`, `packages/app/site/trace.js:55-61`). A rebuild that fails starts again on a later chunk request,
+  5 s after the failure, with no limit on attempts (`packages/app/site/trace-ui.js:197,200`).
+- The image source in the parameters is not checked. `P.src` reaches `openSource` for every kind (`packages/app/site/ng-hook.js:56,62`;
   for Python layers `P.view.src`, before the approval check), and for traced labels also `makeGrid`
-  (`demo/trace-ui.js:37,179`). `P.level` is used as given.
-- Zarr ids from the URL are not checked. `virtual/slab/<ids>` is split without validation (`demo/ng-hook.js:22-23`), and ids
-  go straight into `S3 + id` (`demo/zarr.js:12`). The host stays fixed to the DANDI bucket, but `../` paths pass.
-- Each strip's chunk cache may grow to 700 MB (`demo/zarr.js:42`).
+  (`packages/app/site/trace-ui.js:37,179`). `P.level` is used as given.
+- Zarr ids from the URL are not checked. `virtual/slab/<ids>` is split without validation (`packages/app/site/ng-hook.js:22-23`), and ids
+  go straight into `S3 + id` (`packages/app/site/zarr.js:12`). The host stays fixed to the DANDI bucket, but `../` paths pass.
+- Each strip's chunk cache may grow to 700 MB (`packages/app/site/zarr.js:42`).
 
 **Impact.** A link with many layers can use the GPU, network, memory and main thread until the tab freezes or crashes.
 Without a click, it reveals the person's IP to Hugging Face and makes the page download Pyodide (jsDelivr already sees
 every visit, M4). A link can start only built-in work: models from the registry and, for traced labels, the page's own
-fill (`ng.trace.fill`, never code from the link; `demo/trace-ui.js:159-163`). No code from the link runs on this path.
+fill (`ng.trace.fill`, never code from the link; `packages/app/site/trace-ui.js:159-163`). No code from the link runs on this path.
 
 **Required fix (in F4, #69).** Validate the schema of every parameter object: kind in the registry or a built-in kind (`py`,
 `hregions`, `trace`), levels, boxes and z ranges inside the volume, `src.ids` among the UUIDs in `assets.json`, and code
@@ -390,9 +390,9 @@ Use one memory budget across caches.
 
 ### L3. HTML string sinks
 
-**Evidence.** `demo/banner.js:32` builds the task list with `innerHTML` from task labels and details. A detail is the
-hook's latest status line (`demo/shell.js:89`), and status lines include Python stdout and layer names
-(`demo/ng-hook.js:235,276`). `demo/shell.js:79` builds the info panel with `innerHTML`. Today the strings that reach these
+**Evidence.** `packages/app/site/banner.js:32` builds the task list with `innerHTML` from task labels and details. A detail is the
+hook's latest status line (`packages/app/site/shell.js:89`), and status lines include Python stdout and layer names
+(`packages/app/site/ng-hook.js:235,276`). `packages/app/site/shell.js:79` builds the info panel with `innerHTML`. Today the strings that reach these
 sinks come from our own code, or from Python that already has full page access. Once Python is sandboxed (H1), or peer
 names reach the banner (#24), these sinks become an escape route and an XSS.
 
@@ -407,7 +407,7 @@ Chromium only).
 `uv.lock` exists (`ci.yml:26-27`).
 
 `live-check.yml` posts the smoke test's output into a public issue. The test prints page errors, failing URLs and the
-Python panel's text (`demo/test/smoke_test.mjs:18-19,30,33`). The workflow keeps that log (`live-check.yml:23`) and, on
+Python panel's text (`tests/browser/smoke_test.mjs:18-19,30,33`). The workflow keeps that log (`live-check.yml:23`) and, on
 failure, puts its last 30 lines inside a triple-backtick fence in a new issue or a comment (`live-check.yml:28-35`), with
 an `issues: write` token (`live-check.yml:13`). Text that the deployed page, or anything it loads, can influence can close
 the fence and add markdown, links or @-mentions, posted as github-actions. The shell handling itself is safe: the text
@@ -428,10 +428,10 @@ untrusted state from links (M3), so upstream fixes matter.
 
 ### L6. Copied links carry the person's Python code without saying so
 
-**Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:273`) and are base64-encoded into the layer
-URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about loaded labels
-and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only
-`hwseg` annotation layers are dropped (`demo/shell.js:114`).
+**Evidence.** A Python layer's parameters include the code (`packages/app/site/ng-hook.js:273`) and are base64-encoded into the layer
+URL (`packages/app/site/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about loaded labels
+and long links (`packages/app/site/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only
+`allineate` annotation layers are dropped (`packages/app/site/shell.js:114`).
 
 **Required fix (F11, #76).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
 re-share layers whose code was not approved.
@@ -440,19 +440,19 @@ re-share layers whose code was not approved.
 
 **Evidence.**
 
-- "Load labels" (#42) reads the chosen file whole with `f.text()`, with no size check (`demo/shell.js:193`). The text is
-  parsed in JavaScript (`demo/trace-ui.js:221`), kept whole for re-export (`demo/trace-ui.js:230`), and parsed again in
-  Python (`demo/trace-ui.js:228`, `demo/py/ng_prelude.py:391-430`).
+- "Load labels" (#42) reads the chosen file whole with `f.text()`, with no size check (`packages/app/site/shell.js:193`). The text is
+  parsed in JavaScript (`packages/app/site/trace-ui.js:221`), kept whole for re-export (`packages/app/site/trace-ui.js:230`), and parsed again in
+  Python (`packages/app/site/trace-ui.js:228`, `packages/app/site/py/ng_prelude.py:391-430`).
 - `SparseLabelArray.from_dict` decompresses each chunk with `zlib.decompress` and no output limit. The chunk shape comes
-  from the file, and the size check runs only after decompression (`src/hwseg/labels.py:340,345,350`).
+  from the file, and the size check runs only after decompression (`src/allineate/labels.py:340,345,350`).
 - Nothing caps the number of chunks, label sets, annotations or outline points. Loaded outlines need only 3 points
-  (`demo/trace-ui.js:234`); the 10,000-point limit applies to drawn and linked outlines only.
+  (`packages/app/site/trace-ui.js:234`); the 10,000-point limit applies to drawn and linked outlines only.
 - What works: the file must name this volume and match the label grid's shape before Python sees it
-  (`demo/trace-ui.js:223,227`), and loading parses JSON, zlib data and numpy arrays only, so no code runs.
+  (`packages/app/site/trace-ui.js:223,227`), and loading parses JSON, zlib data and numpy arrays only, so no code runs.
 
 **Impact.** A crafted label file, sent as "my labels", can exhaust memory and freeze or crash the tab: zlib expands up to
 about 1000 to 1, and Pyodide's WebAssembly memory is limited to a few GB. Names and dates in a loaded file are
-self-asserted, and re-export passes them through (`demo/trace-ui.js:212-214`). Label files are what annotators will
+self-asserted, and re-export passes them through (`packages/app/site/trace-ui.js:212-214`). Label files are what annotators will
 exchange (#22, #25) and what feeds the gold set (#10), so the #22 requirements below apply to this loader now.
 
 **Required fix (F12, #77).** Cap the file size before reading it. Before decompressing, check the declared shape and chunk shape
@@ -470,23 +470,23 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
   - in `scripts/`: `compare_regions.py`, `debug_tissue.py`, `eval_tissue_layers.py`, `fable_eval.py`, `fit_exposure.py`,
     `hier_look.py`, `hier_sb.sh`, `make_golden.py`, `tune_cells_real.py`;
   - in `weights/fable/`: `NOTES.md`, `NOTES_tissue_layers.md`, `fable_check.py`, `tl_look.py`, `sb.sh` and nine `run_*.sh`.
-- A compute node's host name is in `demo/models/registry.json:40`, `docs/models/STATUS.md:51`,
+- A compute node's host name is in `packages/app/site/models/registry.json:40`, `docs/models/STATUS.md:51`,
   `docs/models/gates/coverage.json:3` and `docs/models/gates/gpu_time.json:950`. `gpu_time.mjs` records it
   (`scripts/model_gates/gpu_time.mjs:67`, `SLURMD_NODENAME`), and the site serves `registry.json`, because
-  `scripts/assemble_pages.sh:6` copies `demo/`.
+  `scripts/assemble_pages.sh:6` copies `packages/app/site/`.
 - `bank-manifests/v1/manifest.csv.gz` (3,234 views) has `subject`, `donor` and `sample` columns. The subject and sample
   codes are the ones DANDI 000108 publishes, and the donor codes group those subjects (`bank-manifests/v1/README.md:46-47`).
   Nothing new is disclosed; this is noted so nobody has to check again.
-- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (`train/README.md:10`); generic paths in
+- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (the training guide, line 10); generic paths in
   `bank-manifests/v1/README.md`, `docs/dev/ARCHITECTURE.md` and `scripts/snapshot_bank.sh`; the noreply address in
-  `ci.yml:122`; public partition names in `train/slurm/*.sbatch`. No home directories, login host names, Slurm accounts,
+  `ci.yml:122`; public partition names in the Slurm templates of the training. No home directories, login host names, Slurm accounts,
   tokens or keys were found, and the user name appears nowhere outside those paths.
 
 **Impact.** Low. The paths give a cluster user name and directory layout, and the node name an internal host name. That
 helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
 everyone else. Git history keeps all of this after the files change.
 
-**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
+**Required fix (F13, #78).** Read work directories from an environment variable (`ALLINEATE_WORK`, as the training guide did) and
 write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
 and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
 so a rewrite mostly limits future copies.
@@ -499,7 +499,7 @@ These are design requirements, not bugs. They are posted on the issues (links in
 
 - Treat a project file as untrusted input. Validate it against a versioned schema, and cap its size: total uncompressed
   size, number of entries and compression ratio, which stops zip bombs. Check label arrays for dtype and shape. The
-  label-file import from #42 already reads `hwseg.project` files, so this applies now (L7).
+  label-file import from #42 already reads `allineate.project` files, so this applies now (L7).
 - Pass the Neuroglancer state inside it through `sanitizeState()` (M3).
 - Python is optional, stored as its own entry with a SHA-256, and never runs on load or on drop. It is reviewed in the same
   panel as link code (M1) and runs only in the sandbox (H1). Approval holds for one load and one content hash, never for a
@@ -569,26 +569,26 @@ These are design requirements, not bugs. They are posted on the issues (links in
 | Whoever gets an exported label file | When shared | The labels, the annotator name from the tracing panel, the export time (F11) |
 | Planned: signaling, STUN, TURN, peers | Rooms | IP, room id, timing. Peers also get view, cursor, annotations and presence. |
 
-- allineate's pages contain no analytics or telemetry (searched `demo/`, `packages/`, `scripts/`). The org website on the
+- allineate's pages contain no analytics or telemetry (searched `packages/app/site/`, `packages/`, `scripts/`). The org website on the
   same origin loads Google Tag Manager, but allineate's pages do not (M2).
 - Browsers never send fragments. Under the default referrer policy, cross-origin requests carry only the origin. F6 makes
   that policy explicit.
 - What a shared link reveals: the sidebar choices, the exact position and zoom, every layer with its run parameters
   (model, level, box, exposure window, image ids), the code and view of Python layers, the points of Python annotation
-  layers (L6), and traced outlines with their label set, class and mode (`demo/trace-ui.js:64-69`). It does not carry an
+  layers (L6), and traced outlines with their label set, class and mode (`packages/app/site/trace-ui.js:64-69`). It does not carry an
   identity or a time. Chat logs, browser history and link shorteners keep the whole link.
-- What an exported label file reveals, besides the labels: the annotator name and the export time (`demo/trace-ui.js:218`,
-  `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The tracing panel says that the name is stored
-  (`demo/index.html:82`); it does not mention the time.
+- What an exported label file reveals, besides the labels: the annotator name and the export time (`packages/app/site/trace-ui.js:218`,
+  `packages/app/site/py/ng_prelude.py:336-337`, `src/allineate/labels.py:475-477`). The tracing panel says that the name is stored
+  (`packages/app/site/index.html:82`); it does not mention the time.
 
 ## What is already in good shape
 
 - No silent path from a link to Python (H1).
-- The page's own data access is pinned to the DANDI bucket host (`demo/zarr.js:4,12`). The image URLs it builds come only
-  from `assets.json` or from validated hex ids (`demo/ng-hook.js:154-159`, `demo/shell.js:130`).
+- The page's own data access is pinned to the DANDI bucket host (`packages/app/site/zarr.js:4,12`). The image URLs it builds come only
+  from `assets.json` or from validated hex ids (`packages/app/site/ng-hook.js:154-159`, `packages/app/site/shell.js:130`).
 - Reference weights are pinned by revision and checked by size and SHA-256 (`demo/nd/nd-seg.js:22-24,77-79`). Links can name
   only registered models (`isRef`, `demo/nd/nd-seg.js:54`).
-- Strings from links reach the DOM as text: banner log and line (`demo/banner.js:27,34`), and options built with
+- Strings from links reach the DOM as text: banner log and line (`packages/app/site/banner.js:27,34`), and options built with
   `new Option`.
 - npm: every package resolves from `registry.npmjs.org` with integrity hashes. CI and the dev loop use `npm ci --ignore-scripts`
   (`ci.yml:40,82`, `docs/dev/ARCHITECTURE.md`).
@@ -598,7 +598,7 @@ These are design requirements, not bugs. They are posted on the issues (links in
 - The service worker never serves HTML and caches nothing (L1).
 - Traced labels from a link (#42): the fill is the page's own code, outlines are limited to known label sets, classes and
   modes and bounded in number and size, and labels that came from a file are never filled from a link
-  (`demo/trace-ui.js:159-178`, L2). A loaded label file must name this volume and match its grid (L7).
+  (`packages/app/site/trace-ui.js:159-178`, L2). A loaded label file must name this volume and match its grid (L7).
 - Dependabot (`.github/dependabot.yml`, since #33) proposes npm and GitHub Actions updates weekly, with a 7-day cooldown.
 
 ## Changes made in this PR

@@ -1,10 +1,10 @@
-"""hwseg.merge.accept is atomic (issue #127): a refused acceptance leaves the merged document as it was (same content
+"""allineate.merge.accept is atomic (issue #127): a refused acceptance leaves the merged document as it was (same content
 hash, no accepted set, no new provenance records or annotations), and a corrected retry succeeds. Both paths: semantic
 tasks and object tasks. Each refusal here left a partly accepted set behind before the fix."""
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-19"
 VOL = L.VolumeRef(shape=(1, 1, 2), voxel_size_um=(1.0, 1.0, 1.0), dandiset="000108", asset="sub-X/x.ome.zarr")

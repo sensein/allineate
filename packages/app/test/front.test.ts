@@ -5,8 +5,9 @@ import { unpackedHash } from '../../core/src/shared-view.js';
 import { readFeatured, size } from '../src/front/featured.js';
 import { cover, scaleBar } from '../src/front/scale.js';
 
-const DEMO = new URL('../../../demo/', import.meta.url);
-const file = JSON.parse(fs.readFileSync(new URL('collections/index.json', DEMO), 'utf8')) as {
+const DEMO = new URL('../../../packages/app/site/', import.meta.url);
+const LISTS = new URL('../../../datasets/collections/', import.meta.url);
+const file = JSON.parse(fs.readFileSync(new URL('index.json', LISTS), 'utf8')) as {
   front: unknown;
   datasets: { id: string; entries?: string; front: Record<string, unknown> }[];
 };
@@ -78,7 +79,7 @@ describe('the list of featured datasets', async () => {
   });
   it('the entries of a dataset are complete, and their pictures exist', () => {
     for (const d of file.datasets.filter((q) => q.entries)) {
-      const e = JSON.parse(fs.readFileSync(new URL(`collections/${d.entries}`, DEMO), 'utf8')) as {
+      const e = JSON.parse(fs.readFileSync(new URL(`${d.entries}`, LISTS), 'utf8')) as {
         dataset: string;
         entries: {
           id: string;
@@ -91,7 +92,7 @@ describe('the list of featured datasets', async () => {
       expect(new Set(e.entries.map((q) => q.id)).size).toBe(e.entries.length);
       for (const q of e.entries) {
         expect(q.props.subject && q.props.sample).toBeTruthy();
-        if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`collections/${q.thumb}`, DEMO)).size).toBeLessThan(20_000);
+        if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`${q.thumb}`, LISTS)).size).toBeLessThan(20_000);
         expect(q.open.assets.length === 1 || q.open.asCard).toBe(true);
       }
     }
@@ -110,7 +111,7 @@ describe('the list of featured datasets', async () => {
       }
       const [page, word] = d.href.split('#s=');
       expect(page).toBe('index.html');
-      expect(word!.length).toBeLessThan(3000); // packed, as Share copies it (#466)
+      expect(word!.length).toBeLessThan(3500); // packed, as Share copies it (#466); a color image has the longest shader
       const { hash } = await unpackedHash(`#s=${word}`);
       const view = JSON.parse(decodeURIComponent(hash.slice(3))) as { ui: { app: string; explore: { filter: unknown } } };
       expect(view.ui.app).toBe('explore');

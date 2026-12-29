@@ -1,5 +1,5 @@
 // Aligning two open images by software (issue #654): what goes into the fit, and what the fit says about the place of the image.
-import { applied, fitByHand, layByHand, readHand, type Affine, type BesideImage, type FitAnswer, type VolumeInfo } from '@hwseg/core';
+import { applied, fitByHand, layByHand, readHand, type Affine, type BesideImage, type FitAnswer, type VolumeInfo } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
   framePlaces,

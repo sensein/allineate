@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
 import type { SlabPlaces } from '../src/compare/slab-mri.js';
 
-const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8')) as T;
+const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../packages/app/site/${f}`, import.meta.url), 'utf8')) as T;
 const stack = file<StackSlabs>('stack-slabs.json');
 const places = file<SlabPlaces>('slab-places.json');
 const origin = places.mri.origin_um;

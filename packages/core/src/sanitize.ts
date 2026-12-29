@@ -79,7 +79,7 @@ const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
 /** Kinds the page computes itself. */
 export const BUILTIN_KINDS = ['onnx', 'py', 'trace'] as const;
 /**
- * A label set's name (hwseg.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
+ * A label set's name (allineate.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
  * draws of its own labels.
  */
 const LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
@@ -166,7 +166,7 @@ const SOURCES_OF: Record<string, readonly string[]> = {
 export const LINE_SHADER =
   'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 /**
- * The shader of the tracing module's outline layer (demo/trace-ui.js, "trace outlines"): an outline only on its own plane (#145,
+ * The shader of the tracing module's outline layer (packages/app/site/trace-ui.js, "trace outlines"): an outline only on its own plane (#145,
  * #146), in its color and unless hidden (the regions list, #149). A copy: packages/core/test/sanitize.test.ts checks that it is
  * the one trace-ui.js writes.
  */
@@ -189,7 +189,7 @@ const TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace('dot(uSubspaceM
  * table, with the single-stain shader's window. Its controls hold a color (`#rrggbb`) and a checkbox besides numbers. A copy:
  * packages/core/test/sanitize.test.ts checks that it is the one channels.ts writes.
  */
-export const CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+export const CHANNEL_SHADER = `// allineate channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
 #uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -238,7 +238,7 @@ export interface RunContext {
   /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
   stains?: ReadonlySet<string>;
   /**
-   * the model registry by id (registryMap of demo/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
+   * the model registry by id (registryMap of packages/app/site/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
    * against its entry (backend, precision, tiling, input spacing) and refused without one
    */
   registry?: ReadonlyMap<string, RunModelEntry>;

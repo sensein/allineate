@@ -1,4 +1,4 @@
-// The runtime worker (built into demo/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
+// The runtime worker (built into packages/app/site/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
 // the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device and volume readers (fetch +
 // decompression of the zarr chunks). One request at a time is computing on the GPU; the page decides
 // the order (runner.ts) and cancels (a cancelled request stops at its next check, at the latest before its GPU work; the

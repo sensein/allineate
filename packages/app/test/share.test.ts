@@ -1,5 +1,5 @@
-import { ANONYMIZED_MESSAGE } from '@hwseg/annotate';
-import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
+import { ANONYMIZED_MESSAGE } from '@allineate/annotate';
+import { encodeParams, type LayerSpec, type ViewState } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
   commentsLine,
@@ -181,7 +181,7 @@ describe('describeLabelExport', () => {
 });
 
 describe('namesInLabels / describeKeptNames ("Omit my current name", review of #90)', () => {
-  // the review's case: a label file credited to Alice, with a merged record (hwseg.merge, #63: a pseudonymous author id as
+  // the review's case: a label file credited to Alice, with a merged record (allineate.merge, #63: a pseudonymous author id as
   // annotator, params.identity with the display name and the original annotator; a draft's params.exported_annotator; a
   // display name written into notes), loaded in a tab where Bob traces and then omits his name. This is the file that
   // button writes.

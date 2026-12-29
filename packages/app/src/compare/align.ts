@@ -1,6 +1,6 @@
 // Where the images of a stack lie on each other (issue #280): from the pixels of each image to a common plane in um, and back. An image is
 // mirrored about its middle, turned, and moved; it is stretched only when a person asks for it. Pure.
-import type { PlaneAlign, PlaneInfo, VolumeInfo } from '@hwseg/core';
+import type { PlaneAlign, PlaneInfo, VolumeInfo } from '@allineate/core';
 
 export type XY = readonly [number, number];
 /** x' = a x + c y + x0, y' = b x + d y + y0 */

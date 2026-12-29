@@ -1,7 +1,7 @@
 """One shape in several files (issue #469): when two people have the same shape in their files, a merge keeps both outlines,
 and both copies hold the same comments, so the shape has one thread; each copy keeps its own history. Two copies are one
 shape when they had the same id, author (none for a model's) and time it was drawn (``properties.shape``, ``author``,
-``created``). hwseg.labels join_same_shapes and packages/annotate/src/same.ts joinSame do this;
+``created``). allineate.labels join_same_shapes and packages/annotate/src/same.ts joinSame do this;
 tests/fixtures/history/same.json holds the cases for both."""
 import copy
 import json
@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 SAME = json.loads((Path(__file__).parent / "fixtures" / "history" / "same.json").read_text())
 VOL = L.VolumeRef(shape=(3, 8, 8), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108",

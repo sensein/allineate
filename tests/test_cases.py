@@ -1,5 +1,5 @@
 """Use cases by data geometry (issue #155): case manifests (deterministic, splits preserved), the case recipes, the
-``data.case`` loader option, the evaluation-rule helpers (``hwseg.evaluate.protocol``) and the benchmark loader.
+``data.case`` loader option, the evaluation-rule helpers (``allineate.evaluate.protocol``) and the benchmark loader.
 CPU only, no network: a small synthetic bank reuses real manifest rows, so the real splits.json decides the split."""
 import hashlib
 import json
@@ -9,11 +9,10 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from hwseg import cases as CS
-from hwseg import snapshot as S
-from hwseg.evaluate import protocol as P
-from hwseg.train import config as C
-from hwseg.train import datasets as D
+from allineate import cases as CS
+from allineate import snapshot as S
+from allineate.evaluate import bank as D
+from allineate.evaluate import protocol as P
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BANK = ROOT / "bank-manifests" / "v1"
@@ -138,78 +137,54 @@ def bank(tmp_path_factory):
     return d
 
 
-def cfg_for(bank, tmp_path, **over):
-    base = {"data": {"bank_dir": str(bank), "manifest": str(bank / "manifest.csv.gz"), "case_dir": str(bank / "cases"),
-                     "sha256sums": str(bank / "SHA256SUMS"), "patch": [16, 32, 32]},
-            "train": {"steps": 4, "batch_size": 2, "num_workers": 0, "amp": "none", "log_every": 2, "ckpt_every": 2},
-            "model": {"width": 4, "depth": 2},
-            "run": {"root": str(tmp_path / "runs"), "name": "t"}}
-    return C.load_config(None, [base] + [C.parse_override(f"{k}={v}") for k, v in over.items()])
-
-
-def test_case_keys_leave_default_hashes_alone(tmp_path, monkeypatch):
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
-    smoke = ROOT / "train" / "configs" / "smoke.yaml"
-    h = C.config_hash(C.load_config(smoke))
-    assert C.config_hash(C.load_config(smoke, ["data.case_dir=/elsewhere"])) == h
-    for o in ("data.case=plane2d", "data.case_layout=compact", "data.case_variants=[s4]"):
-        assert C.config_hash(C.load_config(smoke, [o])) != h
-    assert set(C.CASES) == set(CS.CASES)
-    with pytest.raises(C.ConfigError):
-        C.load_config(None, ["data.case=nope"])
-    with pytest.raises(C.ConfigError):
-        C.load_config(None, ["data.case=vol3d_gaps", "data.case_layout=compact"])
+def settings(bank, *over):
+    return D.settings(None, [f"data.bank_dir={bank}", f"data.manifest={bank / 'manifest.csv.gz'}", f"data.case_dir={bank / 'cases'}",
+                             f"data.sha256sums={bank / 'SHA256SUMS'}", *over])
 
 
 @pytest.mark.parametrize("case,layout,variants,zs", [
     ("vol3d", "masked", [], {16}), ("vol3d_gaps", "masked", [], {16}), ("stack2d_gaps", "masked", ["s4"], {16}),
     ("stack2d_gaps", "compact", ["s4"], {4}), ("plane2d", "compact", [], {1}), ("plane2d", "masked", [], {16})])
-def test_bank_views_with_case(bank, tmp_path, case, layout, variants, zs):
-    cfg = cfg_for(bank, tmp_path, **{"data.case": case, "data.case_layout": layout,
-                                     "data.case_variants": json.dumps(variants)})
+def test_bank_views_with_case(bank, case, layout, variants, zs):
+    cfg = settings(bank, f"data.case={case}", f"data.case_layout={layout}", f"data.case_variants={json.dumps(variants)}")
     tr = D.build(cfg, "train")
     S.assert_train_only(tr.rows)
     assert all(r["case"]["case"] == case for r in tr.rows)
     if variants:
         assert {r["case"]["variant"] for r in tr.rows} == set(variants)
-    assert tr[0]["x"].shape == (1, 16, 32, 32)
     for which in CS.BENCH_SPLITS:
         ev = D.build(cfg, which)
         assert {r["case"]["split"] for r in ev.rows} == {which}
         shapes = set()
-        for j in range(len(ev.rows)):
-            x, _, _, sp = ev.full_view(j)
-            shapes.add(x.shape[0])
-            c = ev.rows[j]["case"]
+        for j, r in enumerate(ev.rows):
+            raw = ev.view(j)
+            v, _, sp, obs = ev.apply_case(j, raw)
+            shapes.add(ev.normalize(v, r).shape[0])
             if layout == "compact" and case == "stack2d_gaps":
-                assert sp[0] == pytest.approx(float(c["plane_spacing_um"]))
+                assert sp[0] == pytest.approx(float(r["case"]["plane_spacing_um"]))
             if layout == "masked" and case != "vol3d":
-                raw = ev.view(j)
-                v, _, _, obs = ev.apply_case(j, raw)
                 assert np.all(v[~obs] == 0) and np.all(v[obs] == raw[obs])
         assert shapes == zs
 
 
-def test_dense_targets_observed_vs_all(bank, tmp_path):
-    over = {"data.case": "stack2d_gaps", "data.case_variants": "[s8]", "data.dense": "[tissue]",
-            "model.name": "unet3d", "model.heads": "[tissue]", "model.width": 4, "model.depth": 2}
-    obs = D.build(cfg_for(bank, tmp_path, **over), "heldout_slab")
-    allv = D.build(cfg_for(bank, tmp_path, **over, **{"data.case_targets": "all"}), "heldout_slab")
-    _, a_obs, _, _ = obs.full_view(0)
-    _, a_all, _, _ = allv.full_view(0)
-    kept = [int(k) for k in obs.rows[0]["case"]["kept_planes"].split(";")]
+def test_compact_layout_needs_whole_planes(bank):
+    with pytest.raises(ValueError, match="compact"):
+        D.build(settings(bank, "data.case=vol3d_gaps", "data.case_layout=compact"), "heldout_slab")
+
+
+def test_dense_targets_observed_vs_all(bank):
+    over = ["data.case=stack2d_gaps", "data.case_variants=[s8]", "data.dense=[tissue]"]
+
+    def present(*more):
+        ds = D.build(settings(bank, *over, *more), "heldout_slab")
+        v = ds.view(0)
+        return ds, ds.apply_case(0, v, ds.view_targets(0, v)[0])[1]["present"]
+    ds, a_obs = present()
+    _, a_all = present("data.case_targets=all")
+    kept = [int(k) for k in ds.rows[0]["case"]["kept_planes"].split(";")]
     miss = [i for i in range(16) if i not in kept]
-    assert a_obs["present"][miss].sum() == 0 and a_all["present"][miss].sum() > 0
-    assert np.array_equal(a_obs["present"][kept], a_all["present"][kept])
-
-
-def test_train_runs_on_a_case_and_records_its_manifest(bank, tmp_path):
-    pytest.importorskip("torch")
-    from hwseg.train.loop import train
-    cfg = cfg_for(bank, tmp_path, **{"data.case": "vol3d_gaps"})
-    assert train(cfg, log=lambda *a: None) == 0
-    prov = json.loads((C.run_dir(cfg) / "run.json").read_text())
-    assert prov["data"]["case_manifest"]["sha256"] == D.sha256_file(bank / "cases" / "vol3d_gaps.csv.gz")
+    assert a_obs[miss].sum() == 0 and a_all[miss].sum() > 0
+    assert np.array_equal(a_obs[kept], a_all[kept])
 
 
 # ------------------------------------------------------------------------------------------- evaluation rules
@@ -244,7 +219,7 @@ def test_groups_for_falls_back_to_acquisition():
 
 
 def test_resampled_cv_and_nested_select_pick_the_right_threshold():
-    from hwseg.train.dense_eval import mcc
+    from allineate.evaluate.voxels import mcc
     rng = np.random.default_rng(0)
     g = np.repeat(np.arange(8), 40)
     y = rng.random(len(g)) < 0.2
@@ -326,8 +301,8 @@ def test_nested_select_inner_folds_never_see_outer_test_groups():
 
 
 def test_cases_bench_loads_each_case(bank, tmp_path, monkeypatch):
-    from hwseg.evaluate import cases_bench as B
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
+    from allineate.evaluate import cases_bench as B
+    monkeypatch.setenv("ALLINEATE_WORK", str(tmp_path))
     ov = [f"data.bank_dir={bank}", f"data.manifest={bank / 'manifest.csv.gz'}", f"data.case_dir={bank / 'cases'}",
           f"data.sha256sums={bank / 'SHA256SUMS'}"]
     rep = B.run(tmp_path / "out", overrides=ov)
@@ -339,15 +314,21 @@ def test_cases_bench_loads_each_case(bank, tmp_path, monkeypatch):
 
 
 def test_cases_bench_evaluates_a_dense_run(bank, tmp_path, monkeypatch):
-    pytest.importorskip("torch")
-    from hwseg.evaluate import cases_bench as B
-    from hwseg.train.loop import train
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
-    cfg = cfg_for(bank, tmp_path, **{"data.dense": "[tissue]", "data.norm": "acquisition", "model.name": "unet3d",
-                                     "model.heads": "[tissue]", "model.width": 2, "model.depth": 2,
-                                     "train.steps": 2})
-    assert train(cfg, log=lambda *a: None) == 0
-    rep = B.run(tmp_path / "bench", cases=["vol3d_gaps", "stack2d_gaps", "plane2d"], run_dir=str(C.run_dir(cfg)))
+    torch = pytest.importorskip("torch")
+    import yaml
+
+    from allineate.evaluate import cases_bench as B
+    from allineate.evaluate import unet as U
+    monkeypatch.setenv("ALLINEATE_WORK", str(tmp_path))
+    cfg = {"data": {"bank_dir": str(bank), "manifest": str(bank / "manifest.csv.gz"), "case_dir": str(bank / "cases"),
+                    "sha256sums": str(bank / "SHA256SUMS"), "patch": [16, 32, 32], "dense": ["tissue"], "norm": "acquisition"},
+           "model": {"name": "unet3d", "width": 2, "depth": 2, "heads": ["tissue"]}, "loss": {"source_weights": {}}}
+    run = tmp_path / "run"
+    (run / "checkpoints").mkdir(parents=True)
+    (run / "config.yaml").write_text(yaml.safe_dump(cfg))
+    torch.manual_seed(0)
+    torch.save(dict(step=2, model=U.build(cfg, 7).state_dict()), run / "checkpoints" / "ckpt-0000002.pt")
+    rep = B.run(tmp_path / "bench", cases=["vol3d_gaps", "stack2d_gaps", "plane2d"], run_dir=str(run))
     assert rep["model"]["step"] == 2
     s4 = rep["cases"]["stack2d_gaps"]["splits"]["heldout_slab"]["variants"]["s4"]["tissue"]
     assert set(s4) == {"vs_rule", "vs_full", "infill_vs_rule", "infill_vs_full"}

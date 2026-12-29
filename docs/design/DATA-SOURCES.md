@@ -6,7 +6,7 @@ links and project files.
 
 ## One description of a volume
 
-Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwseg/core`):
+Everything that needs to know an image reads one record, `VolumeInfo` (in `@allineate/core`):
 
 | Field | Meaning |
 |---|---|
@@ -24,19 +24,19 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
 | Place | Assumption |
 |---|---|
-| `demo/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
+| `packages/app/site/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
 | `volumes.ts` `slabInfo`, `parseSlabId`, `countsFromLog`; `host.ts` `slabProvider` | strip ids joined by `+`, `uint16`, one channel |
 | `volumes.ts`, `host.ts`, `sanitize.ts`, `project.ts` | `slab` or `seg` written into each URL pattern |
 | `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
 | `ng-state.ts`, `channels.ts` | shaders for 16-bit counts; channels are stains of one acquisition |
 | `trace.ts`, `trace-ui.js`, `plan.ts`, `geometry.ts`, `ng-hook.js` | level `l` is `2 ** l` times coarser on **all** axes |
-| `trace-ui.js` `volumeDict`; `hwseg.labels` | sizes in µm always known; `dandiset: '000108'` |
+| `trace-ui.js` `volumeDict`; `allineate.labels` | sizes in µm always known; `dandiset: '000108'` |
 | `shell.js` (`assets`, pickers, `named`), `project.ts` `sources`, `explore.ts`, review | subject, stain, sample, session name the image |
 | `csp.ts` | the pages may read image data from one host |
 
 ## Readers
 
-Bundled into `demo/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
+Bundled into `packages/app/site/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
 minified, measured on 22 December 2026. None uses `eval`, so the policy of the pages stays as it is.
 
 | Input | Library | Size (gzip) | License | Notes |
@@ -71,7 +71,7 @@ names and side files where they exist. Explore (#272) sorts and groups by them a
 **Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
 labels name the axes that count pixels in `volume.pixel_axes` ([SCHEMA.md](../labels/SCHEMA.md#volume-reference)); a merge
 refuses a mix of pixels and micrometers. A size comes from the file, else from its side files (its own and those it inherits from, as BIDS says), else from
-`demo/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+`packages/app/site/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
 physical units are worked out again with the new size.
 
 **Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.
@@ -113,13 +113,13 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
   projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
 - **Aligning by software** (issue #654; `packages/core/src/register`, `packages/app/src/compare/auto-align.ts`, `auto-views.ts`, `auto-bar.ts`). The page
-  reads one plane of both images, at most 1024 pixels wide or high. A worker (`demo/register-worker.js`) finds the affine transform that makes them agree
+  reads one plane of both images, at most 1024 pixels wide or high. A worker (`packages/app/site/register-worker.js`) finds the affine transform that makes them agree
   best, from where they lie now: windowed correlation (squared, 9 pixels), its slope, and Adam, at 1/16, 1/8, and 1/4 of the size. The squared
   correlation does not mind which stain is bright. Only real gaps in the data are left out, never the outside of the tissue, whose border helps the fit.
   The result is `BesideImage.hand` with `by: 'software'`: the corners of the image and where each lies, so links, projects, and "Back to the
   file's place" work as they do for an alignment by hand. `judge.ts` holds the limits for a fit that is not shown at all.
   WebGPU does the fit (`gpu.ts`). The CPU (`cpu.ts`) does it when there is none, when the device is lost, or when the run fails. Both give the same place
-  within half a pixel at the corners when the images belong together; when they do not, no place is clearly the best, and the two can differ. The method is that of FireANTs; the code is our own (`demo/vendor/LICENSE-fireants`).
+  within half a pixel at the corners when the images belong together; when they do not, no place is clearly the best, and the two can differ. The method is that of FireANTs; the code is our own (`packages/app/site/vendor/LICENSE-fireants`).
 
   | Seconds for the fit, longer side | 512 px | 1024 px | 2048 px |
   |---|---|---|---|

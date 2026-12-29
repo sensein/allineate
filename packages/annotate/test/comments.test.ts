@@ -478,7 +478,7 @@ describe('the comments that a tab keeps for a reload (#506)', () => {
       ['t', []],
     ]);
     expect(JSON.parse(withRecordsIn(JSON.stringify(lab), of))).toEqual(want);
-    const project = { schema: 'hwseg.project', labels: lab };
+    const project = { schema: 'allineate.project', labels: lab };
     expect(JSON.parse(withRecordsIn(JSON.stringify(project), of))).toEqual({ ...project, labels: want });
     expect(withRecordsIn('{"annotations":[null,{}]}', of)).toBe('{"annotations":[null,{}]}');
   });
