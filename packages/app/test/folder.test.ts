@@ -212,7 +212,13 @@ describe('a folder', () => {
   it('files chosen one by one may have the same name: each keeps its own place and content', async () => {
     const f = (n: string, t: string) => new File([t], n);
     const c = new FolderCollection(
-      folderOfFiles([f('image.tif', 'one'), f('image.tif', 'other'), f('image.json', '{"PixelSize":[1,1]}'), f('b.tif', 'b'), f('my.zip', 'z')]),
+      folderOfFiles([
+        f('image.tif', 'one'),
+        f('image.tif', 'other'),
+        f('image.json', '{"PixelSize":[1,1]}'),
+        f('b.tif', 'b'),
+        f('my.zip', 'z'),
+      ]),
       tools,
     );
     const l = await all(c);
