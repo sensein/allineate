@@ -140,6 +140,23 @@ A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: 
 | `server-error-retry.patch` | not proposed yet; the branch `fix/retry-server-errors` of our fork is ready (#458). The rule that leaves out the page's own site stays with us |
 | `dropped-requests.patch` | ours: it tells this site's own service worker which requests are not needed any more (#279) |
 
+Our fork is [sensein/neuroglancer](https://github.com/sensein/neuroglancer), with one branch for each fix. Nothing is sent to Neuroglancer before the
+project lead has said yes to it ([#458](https://github.com/sensein/allineate/issues/458)). The build does not use the fork yet: it takes the pinned commit and the patches above.
+
+### What an unchanged Neuroglancer does not do
+
+Tried or read in the code in December 2026. Look again when the pin moves.
+
+| Limit | What we do |
+| --- | --- |
+| It does not read the `scene` of OME-Zarr 0.6 | Neuroglancer scenes, with the place of each image as a matrix ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It takes no names or colors from OME-Zarr label images | Colors go into the scene. Names go into a `segment_properties` source ([#419](https://github.com/sensein/allineate/issues/419#issuecomment-8124039371)) |
+| It does not show JPEG photos | A small Zarr copy ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It does not read JPEG XL in Zarr v3, which the sections of DANDI:001762 use | `zarr3-jpegxl.patch` |
+| It cannot apply a light correction. As a layer on top it is fine for NN, but YO gets dark patches | The page applies it ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It drops fields that it does not know when it saves a scene | The file in the dataset stays the original ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It asks for each chunk by itself, and for the index of each shard | Shards lower the number of objects, not of requests. Deeper chunks lower the requests |
+
 ### Building without install scripts
 
 `npm ci --ignore-scripts` gives the same Neuroglancer. Tried on the pinned commit for issue #75: built twice at the same

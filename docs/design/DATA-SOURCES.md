@@ -24,7 +24,7 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
 | Place | Assumption |
 |---|---|
-| `demo/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
+| `packages/app/site/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
 | `volumes.ts` `slabInfo`, `parseSlabId`, `countsFromLog`; `host.ts` `slabProvider` | strip ids joined by `+`, `uint16`, one channel |
 | `volumes.ts`, `host.ts`, `sanitize.ts`, `project.ts` | `slab` or `seg` written into each URL pattern |
 | `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
@@ -36,7 +36,7 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
 ## Readers
 
-Bundled into `demo/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
+Bundled into `packages/app/site/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
 minified, measured on 22 December 2026. None uses `eval`, so the policy of the pages stays as it is.
 
 | Input | Library | Size (gzip) | License | Notes |
@@ -71,7 +71,7 @@ names and side files where they exist. Explore (#272) sorts and groups by them a
 **Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
 labels name the axes that count pixels in `volume.pixel_axes` ([SCHEMA.md](../labels/SCHEMA.md#volume-reference)); a merge
 refuses a mix of pixels and micrometers. A size comes from the file, else from its side files (its own and those it inherits from, as BIDS says), else from
-`demo/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+`packages/app/site/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
 physical units are worked out again with the new size.
 
 **Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.

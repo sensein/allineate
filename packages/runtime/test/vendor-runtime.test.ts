@@ -1,5 +1,5 @@
 // The third-party runtimes the site serves itself (issue #70): Pyodide with numpy and scipy, and onnxruntime-web, pinned in
-// demo/vendor/runtime.js and put into the assembled site by scripts/vendor_runtime.mjs. These tests check the pins, the
+// packages/app/site/vendor/runtime.js and put into the assembled site by scripts/vendor_runtime.mjs. These tests check the pins, the
 // lock file the page hands to Pyodide, and that the vendoring step refuses a tampered, truncated or missing file (and writes
 // nothing then). They use small made-up runtimes and a fake fetch: no network.
 import { createHash } from 'node:crypto';
@@ -15,13 +15,13 @@ const hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const bytes = (s: string) => new Uint8Array(Buffer.from(s));
 const read = (p: string) => fs.readFileSync(new URL('../../../' + p, import.meta.url), 'utf8');
 
-describe('the pins in demo/vendor/runtime.js', () => {
+describe('the pins in packages/app/site/vendor/runtime.js', () => {
   it('give a size and a SHA-256 for every file, under a versioned directory', () => {
     expect(RUNTIMES).toEqual([PYODIDE, ORT_ONNX]);
     for (const rt of RUNTIMES) {
       expect(rt.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(runtimeDir(rt)).toBe(`vendor/${rt.name}/${rt.version}/`);
-      expect(runtimeUrl(rt).endsWith('/demo/' + runtimeDir(rt))).toBe(true); // resolved next to runtime.js, which the site serves at vendor/
+      expect(runtimeUrl(rt).endsWith('/packages/app/site/' + runtimeDir(rt))).toBe(true); // resolved next to runtime.js, which the site serves at vendor/
       expect(SOURCES[rt.name]?.(rt.version)).toMatch(new RegExp(`^https://cdn\\.jsdelivr\\.net/.*${rt.version.replace(/\./g, '\\.')}.*/$`));
       for (const [name, [size, digest]] of Object.entries(rt.files)) {
         expect(Number.isInteger(size) && size > 0, name).toBe(true);
@@ -61,13 +61,13 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(() => checkLock(JSON.stringify(upstream))).not.toThrow(); // the release lock has more packages; ours is a part of it
   });
 
-  it('name a license text for each runtime, committed in demo/vendor/ (the npm packages ship none)', () => {
+  it('name a license text for each runtime, committed in packages/app/site/vendor/ (the npm packages ship none)', () => {
     expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web-1.31.1']);
-    const pyodide = read('demo/vendor/LICENSE-pyodide');
+    const pyodide = read('packages/app/site/vendor/LICENSE-pyodide');
     expect(pyodide).toContain('Pyodide 314.0.8');
     expect(pyodide).toContain('Mozilla Public License Version 2.0');
     expect(pyodide).toContain('Exhibit A - Source Code Form License Notice');
-    const ortOnnx = read('demo/vendor/LICENSE-onnxruntime-web-1.31.1');
+    const ortOnnx = read('packages/app/site/vendor/LICENSE-onnxruntime-web-1.31.1');
     expect(ortOnnx).toContain('onnxruntime-web 1.31.1');
     expect(ortOnnx).toContain('https://github.com/microsoft/onnxruntime/blob/v1.31.1/LICENSE');
     expect(ortOnnx).toMatch(/MIT License\n\nCopyright \(c\) Microsoft Corporation\n\nPermission is hereby granted, free of charge/);
@@ -78,7 +78,7 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(PYODIDE.files['python_stdlib.zip']).toBeDefined();
     const py = PYODIDE.lock.info.python!;
     expect(py).toBe('3.14.2');
-    const cpython = read('demo/vendor/LICENSE-cpython');
+    const cpython = read('packages/app/site/vendor/LICENSE-cpython');
     expect(cpython).toContain(`CPython ${py}, inside Pyodide ${PYODIDE.version}`);
     expect(cpython).toContain(`https://github.com/python/cpython/blob/v${py}/LICENSE`);
     expect(cpython).toContain('PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2');
@@ -91,7 +91,7 @@ describe('the pins in demo/vendor/runtime.js', () => {
   });
 
   it('are what the pages use: the Pyodide loader checks pyodide.js and hands over the lock; onnxruntime-web comes from the site', () => {
-    const hook = read('demo/ng-hook.js');
+    const hook = read('packages/app/site/ng-hook.js');
     expect(hook).toMatch(/^const PYO = runtimeUrl\(PYODIDE\);/m);
     expect(hook).toContain("sc.integrity = sri(PYODIDE.files['pyodide.js'][1]);");
     expect(hook).toContain('lockFileContents: JSON.stringify(PYODIDE.lock), packageBaseUrl: PYO');

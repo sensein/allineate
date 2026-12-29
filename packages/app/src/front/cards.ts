@@ -1,5 +1,5 @@
 // The cards of the featured datasets and the ways to open something else, for the front page (index.ts) and for the app while nothing is
-// open in it (modes/start-panel.ts). Styles: demo/front.css.
+// open in it (modes/start-panel.ts). Styles: packages/app/site/front.css.
 import { h } from '../modes/dom.js';
 import { handedOn } from '../pasted-link.js';
 import type { Dataset, Picture } from './featured.js';

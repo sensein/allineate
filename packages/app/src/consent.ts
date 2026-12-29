@@ -3,7 +3,7 @@
 // (packages/core/src/sanitize.ts) says what needs consent, and the view opens without it. The review panel (review-panel.ts) shows
 // each layer that waits, and the person allows it or leaves it out; what is allowed is then added to the view on screen
 // (addAllowed), so nothing the person did in the meantime is lost. Consent is for one layer with one text: the validator checks
-// the state again with exactly the parts allowed (ConsentRecord.items). Pure: no DOM; demo/state-guard.js is the glue.
+// the state again with exactly the parts allowed (ConsentRecord.items). Pure: no DOM; packages/app/site/state-guard.js is the glue.
 import type { ConsentItem, LayerSpec } from '@allineate/core';
 import { sha256Hex, type Decision } from './review.js';
 

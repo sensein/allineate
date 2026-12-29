@@ -2,9 +2,9 @@
 
     python scripts/onnx_csp_golden.py GOLDEN_DIR WEIGHTS OUT_DIR [--patch NAME] [--crop z0:z1,y0:y1,x0:x1]
 
-demo/test/onnx_csp_test.mjs runs the registry's ``unet3d_tissue`` with its real weights in the Neuroglancer page's runtime
+tests/browser/onnx_csp_test.mjs runs the registry's ``unet3d_tissue`` with its real weights in the Neuroglancer page's runtime
 worker and compares the output with a reference. The PyTorch references of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom are 44 MB and need
-the run's checkpoint, which is not hosted; this script makes a small one that is committed (demo/test/onnx_csp/, about
+the run's checkpoint, which is not hosted; this script makes a small one that is committed (tests/browser/onnx_csp/, about
 150 KB): one crop of one parity patch, small enough for one tile and for software WebGPU in CI.
 
 - GOLDEN_DIR is an output of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom: its index.json gives the patch's input file (float32
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "unet3d_tissue"
 
 
-def registry_file(model=MODEL, precision="fp32", registry=ROOT / "demo/models/registry.json"):
+def registry_file(model=MODEL, precision="fp32", registry=ROOT / "packages/app/site/models/registry.json"):
     """The registry's file entry (url, bytes, sha256) of `model` at `precision`."""
     m = next(m for m in json.loads(Path(registry).read_text())["models"] if m["id"] == model)
     return next(f for f in m["files"] if f.get("precision", "fp32") == precision), m

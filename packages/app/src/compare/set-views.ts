@@ -119,7 +119,7 @@ const ANSWER = 2500;
 const NARROW = 330;
 /** what decides the layers of a view */
 type Drawn = Pick<SetView, 'show' | 'color'>;
-/** outlines on a picture beside the stains, as links keep them (demo/trace-ui.js) */
+/** outlines on a picture beside the stains, as links keep them (packages/app/site/trace-ui.js) */
 const BESIDE = 'trace outlines: ';
 const alone = (stain: string) => `view: ${stain}`;
 const inColor = (stain: string) => `view: ${stain} in color`;
@@ -327,7 +327,7 @@ export function installSetViews(o: SetViewsOptions) {
     const v = set!.views[i]!;
     if (l.name.startsWith(BESIDE)) return false; // made anew over its picture (shapes)
     if (v.show.some(isNear)) return false;
-    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (demo/trace-ui.js, #461)
+    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (packages/app/site/trace-ui.js, #461)
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
     if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
     return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));

@@ -254,7 +254,7 @@ for all four files, max abs difference 3.5e-4 (fp32) and 1.3e-2 (fp16).
 
 Published on Hugging Face, `sensein/allineate`, folder `synth-detect-v2/` (licence CC-BY-4.0; model card in the
 repository README; run records in `runs/synth-detect-v2/`), and registered in the browser as the experimental
-entries `synth_det3d` and `synth_det2d` (`demo/models/registry.json`, pinned to the upload commit; input
+entries `synth_det3d` and `synth_det2d` (`packages/app/site/models/registry.json`, pinned to the upload commit; input
 normalization `view`: each tile's own p01 / p99 of the voxels with data). The round-1 files remain in `synth-detect/` for provenance.
 
 | file | parameters | bytes | sha256 |
@@ -583,7 +583,7 @@ LEC (lectin) labels vessels, so its views get vessel tools, built on published w
 vessel labels from **synthspline** (Balbastre; MIT), the generator **VesSynth** was trained on (Mauri et al. 2026,
 bioRxiv doi:10.64898/2026.04.01.715909; code MIT); **cornucopia** (Balbastre; MIT) for VesSynth's input scaling; and
 the synthesis-based training design of **oct_vesselseg** (Chollet et al. 2024, arXiv:2407.01419; MIT). All four are
-credited in `demo/credits.json`.
+credited in `packages/app/site/credits.json`.
 
 **Synthetic LEC volumes**: synthspline trees (2-3 levels, 50-500 trees per mm^3, coarsest radius 4-15 um, 1-4
 children, tortuosity 1-2) rasterized on a cube of at most 96 voxels, cropped and resampled to a bank LEC grid (in-plane

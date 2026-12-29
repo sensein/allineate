@@ -5,7 +5,7 @@
 # Environment (sbatch passes yours on): ALLINEATE_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
 #   NG_DIST, a Neuroglancer build to reuse; E2E_LOG_DIR as in e2e.sbatch. Results go to $E2E_LOG_DIR/gpu-bench-<job>/ and a
 #   summary to $E2E_LOG_DIR/gpu-bench-<job>.log, never inside the checkout.
-# What is measured (docs/dev/E2E.md): e2e/smoke.json, demo/test/smoke_test.mjs with WEBGPU=hw on the assembled site: wall seconds of the
+# What is measured (docs/dev/E2E.md): e2e/smoke.json, tests/browser/smoke_test.mjs with WEBGPU=hw on the assembled site: wall seconds of the
 #   blob demo (Pyodide) and of the tiny network on a small view (streaming from DANDI included), and the adapter the page got (a check
 #   fails if it is not a hardware adapter).
 #SBATCH -J allineate-gpu-bench

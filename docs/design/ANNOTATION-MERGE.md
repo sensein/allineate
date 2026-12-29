@@ -7,7 +7,7 @@ It builds on:
 
 - label schema and QA protocol (#10): `docs/labels/SCHEMA.md`, `docs/labels/QA.md`,
   `docs/labels/DECISION-pseudo-labels.md`, `src/allineate/labels.py`
-- freehand tracing (#42): `packages/annotate/src/trace.ts`, `demo/trace-ui.js`, `trace` in `demo/py/ng_prelude.py`
+- freehand tracing (#42): `packages/annotate/src/trace.ts`, `packages/app/site/trace-ui.js`, `trace` in `packages/app/site/py/ng_prelude.py`
 - project file (#22): PR #59. It is a ZIP with `project.json` and one or more label documents under `labels/<name>/`.
 - peer-to-peer data model (#24): `docs/design/P2P-COLLAB.md`, PR #56; its first phase (signed author logs and sync in
   `packages/collab`) is PR #62

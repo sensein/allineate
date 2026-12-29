@@ -32,7 +32,7 @@ import { mayGo } from '../src/structures/store.js';
 import { readTerms, searchTerms, typos } from '../src/structures/terms.js';
 import { direction, isMirrored, readFrames, sidesOf, whereText } from '../src/structures/where.js';
 
-const EXAMPLE = readFileSync(new URL('../../../demo/reviews/example.json', import.meta.url), 'utf8');
+const EXAMPLE = readFileSync(new URL('../../../packages/app/site/reviews/example.json', import.meta.url), 'utf8');
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const changed = (f: (j: Json) => void) => {
   const j = JSON.parse(EXAMPLE) as Json;
@@ -147,7 +147,7 @@ describe('the places of the strips', () => {
   const im = readReviewSet(EXAMPLE).set!.images.slab105 as SlabImage;
   const made = (at: string) => ({ ...im, strip_places: at });
   it('of the example are those of the page', () => {
-    const table = JSON.parse(readFileSync(new URL('../../../demo/joins.json', import.meta.url), 'utf8')) as { places: string };
+    const table = JSON.parse(readFileSync(new URL('../../../packages/app/site/joins.json', import.meta.url), 'utf8')) as { places: string };
     expect(im.strip_places).toBe(`corrected ${table.places}`);
   });
   it('are the stated ones when the set does not say, and only text of that form', () => {
@@ -165,7 +165,7 @@ describe('the places of the strips', () => {
 });
 
 describe('where a slab lies', () => {
-  const all = readFrames(JSON.parse(readFileSync(new URL('../../../demo/slab-frames.json', import.meta.url), 'utf8'))).MITU01!;
+  const all = readFrames(JSON.parse(readFileSync(new URL('../../../packages/app/site/slab-frames.json', import.meta.url), 'utf8'))).MITU01!;
   const f = all.slabs['105']!;
   it('gives directions in words, two when they are nearly as strong', () => {
     expect(direction([0.1, 0.99, 0])).toBe('anterior');

@@ -6,7 +6,7 @@ import ast, asyncio, importlib.util, json, pathlib, sys, types
 import numpy as np
 import pytest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "packages" / "app" / "site" / "py"
 
 
 def load_ng():
@@ -15,9 +15,9 @@ def load_ng():
     pyodide = types.ModuleType("pyodide"); pyodide.ffi = ffi
     saved = {k: sys.modules.get(k) for k in ("js", "pyodide", "pyodide.ffi", "ng")}
     sys.modules.update({"js": js, "pyodide": pyodide, "pyodide.ffi": ffi})
-    if "levelsets_lite" not in sys.modules:                                        # a module the site ships next to the prelude (demo/ng-hook.js
+    if "levelsets_lite" not in sys.modules:                                        # a module the site ships next to the prelude (packages/app/site/ng-hook.js
         spec = importlib.util.spec_from_file_location("levelsets_lite", ROOT / "levelsets_lite.py")   # writes it into Pyodide's
-        sys.modules["levelsets_lite"] = importlib.util.module_from_spec(spec)      # file system); not via sys.path, where demo/py/allineate
+        sys.modules["levelsets_lite"] = importlib.util.module_from_spec(spec)      # file system); not via sys.path, where packages/app/site/py/allineate
         spec.loader.exec_module(sys.modules["levelsets_lite"])                     # would shadow the package
     ns = {}
     exec(compile((ROOT / "ng_prelude.py").read_text(), "ng_prelude.py", "exec"), ns)

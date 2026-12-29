@@ -1,6 +1,6 @@
 // Explore mode (issue #150): the DANDI 000108 catalog, pure (no DOM, no network). The page lists the dandiset live from the
 // DANDI API (listing pages checked here: parseListingPage, nextListingUrl; joined by liveCatalog) and falls back to
-// demo/catalog.json, a snapshot built by scripts/build_catalog.py from the same listing and each slab's BIDS sidecar, when
+// packages/app/site/catalog.json, a snapshot built by scripts/build_catalog.py from the same listing and each slab's BIDS sidecar, when
 // the API does not answer. It groups the rows into samples (one slab, all its stains), filters them, and fetches each
 // sidecar itself (S3) for the details. Everything read from the API, the catalog or a sidecar is checked here, so the DOM
 // code only ever sees plain strings and numbers.
@@ -43,7 +43,7 @@ export interface Catalog {
   version: string;
   built: string;
   slabs: CatalogSlab[];
-  /** listed live from the DANDI API (else the snapshot, demo/catalog.json) */
+  /** listed live from the DANDI API (else the snapshot, packages/app/site/catalog.json) */
   live?: boolean;
 }
 /** A sample: one slab of tissue from one subject, with every stain imaged on it. */
@@ -102,7 +102,7 @@ export const stainOrder = (a: string, b: string): number => {
 const str = (v: unknown, re = ID): string | null => (typeof v === 'string' && re.test(v) ? v : null);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** Validate demo/catalog.json; rows that do not check out are dropped (counted in `dropped`). */
+/** Validate packages/app/site/catalog.json; rows that do not check out are dropped (counted in `dropped`). */
 export function parseCatalog(json: unknown): Catalog & { dropped: number } {
   const o = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
   const rows = Array.isArray(o.slabs) ? o.slabs : [];
@@ -181,7 +181,7 @@ export const subjectOrder = (a: string, b: string): number => {
   const rank = (s: string) => (s === 'MITU01' ? '' : s);
   return rank(a).localeCompare(rank(b));
 };
-/** um along the cut and how it is known, by subject and sample (demo/positions.json, scripts/build_positions.py) */
+/** um along the cut and how it is known, by subject and sample (packages/app/site/positions.json, scripts/build_positions.py) */
 export type Positions = Record<string, Record<string, [number, 'measured' | 'assumed']>>;
 export function parsePositions(json: unknown): Positions {
   const out: Positions = {};
@@ -406,7 +406,7 @@ export function parseStripPath(path: string): { sub: string; session: string; sa
   return m ? { sub: m[1]!, session: m[2]!, sample: m[3]!, stain: m[4]!, chunk: Number(m[5]) } : null;
 }
 
-/** A strip of the page's asset table (demo/assets.json): its zarr id and the labels the page opens it by. */
+/** A strip of the page's asset table (packages/app/site/assets.json): its zarr id and the labels the page opens it by. */
 export interface TableStrip {
   zarr: string;
   sub: string;

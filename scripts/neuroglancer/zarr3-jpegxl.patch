@@ -11,7 +11,7 @@ pins and stops if it does not apply. The pinned source reads JPEG XL in precompu
   * src/datasource/zarr/codec/crc32c/decode.ts: the checksum is compared (the pinned source only removes it), so damage is
     found where the WebAssembly decoder does not notice it, and in the index of a shard.
 Upstream work on the same codec: github.com/google/neuroglancer, pull request 1082. When the pin has it, keep what is not
-in it. demo/test/jpegxl_test.mjs checks the values each decoder gives and what is refused, under the site's policy.
+in it. tests/browser/jpegxl_test.mjs checks the values each decoder gives and what is refused, under the site's policy.
 
 diff --git a/src/async_computation/decode_jxl.ts b/src/async_computation/decode_jxl.ts
 index 916e956..a2b9fb5 100644

@@ -1,4 +1,4 @@
-// Even illumination in the page (packages/core/src/illumination.ts, Slab.even in demo/zarr.js) against Python: the reference
+// Even illumination in the page (packages/core/src/illumination.ts, Slab.even in packages/app/site/zarr.js) against Python: the reference
 // values of scripts/illumination_parity_golden.py, for one slab per stain at levels 5, 3 and 1 (both faces, a strip's edge, an
 // overlap of two strips). Also: when a field does not fit the page's strips, and why a slab has none.
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ interface Case {
   boxes: { level: number; name: string; strip: number | null; box: number[]; even: number[] }[];
 }
 const golden = read('fixtures/illumination.json') as Case[];
-const doc = (file: string) => read(`../../../demo/illumination/${file}`) as PackedFields;
+const doc = (file: string) => read(`../../../datasets/000108/illumination/${file}`) as PackedFields;
 
 /** the made-up counts of the Python script */
 function count(strip: number, z: number, y: number, x: number): number {
@@ -234,12 +234,12 @@ describe('a strip without image data', () => {
 
 describe('the site files', () => {
   it('held-out tissue has no field; every listed file is there and reads', () => {
-    const dir = new URL('../../../demo/illumination/', import.meta.url);
-    const { acquisitions } = read('../../../demo/illumination/index.json') as { acquisitions: Record<string, 1 | string> };
+    const dir = new URL('../../../datasets/000108/illumination/', import.meta.url);
+    const { acquisitions } = read('../../../datasets/000108/illumination/index.json') as { acquisitions: Record<string, 1 | string> };
     const files = Object.entries(acquisitions).filter(([, v]) => v === 1);
     for (const [k] of files) {
       expect(k).not.toMatch(/^SChmi53\/|^MITU01\/[^/]+\/15[567]/);
-      new EvenField(read(`../../../demo/illumination/${k.replaceAll('/', '_')}.json`) as PackedFields);
+      new EvenField(read(`../../../datasets/000108/illumination/${k.replaceAll('/', '_')}.json`) as PackedFields);
     }
     expect(fs.readdirSync(dir).length).toBe(files.length + 1);
   });
@@ -258,8 +258,16 @@ describe('one opening plane for the stains of an acquisition', () => {
     expect(commonPlane([])).toBeNull();
   });
   it('is the same whichever stain is opened (MITU01 128), and each has its own where the stated places are far apart (MITU01 8)', async () => {
-    const assets = read('../../../demo/assets.json') as { zarr: string; sub: string; session: string; sample: string; stain: string }[];
-    vi.stubGlobal('fetch', async (u: URL) => Response.json(read('../../../demo/illumination/' + String(u).split('/illumination/')[1])));
+    const assets = read('../../../packages/app/site/assets.json') as {
+      zarr: string;
+      sub: string;
+      session: string;
+      sample: string;
+      stain: string;
+    }[];
+    vi.stubGlobal('fetch', async (u: URL) =>
+      Response.json(read('../../../datasets/000108/illumination/' + String(u).split('/illumination/')[1])),
+    );
     const fields = new EvenFields('http://h/', async () => assets);
     const depth = async (name: string, stains: string[]) => {
       const docs = stains.map((s) => doc(`${name}_${s}.json`));
@@ -284,8 +292,16 @@ describe('one opening plane for the stains of an acquisition', () => {
     vi.unstubAllGlobals();
   });
   it('is found also where only the finest and the coarsest level of the strips were read, as for a slab in a view beside another', async () => {
-    const assets = read('../../../demo/assets.json') as { zarr: string; sub: string; session: string; sample: string; stain: string }[];
-    vi.stubGlobal('fetch', async (u: URL) => Response.json(read('../../../demo/illumination/' + String(u).split('/illumination/')[1])));
+    const assets = read('../../../packages/app/site/assets.json') as {
+      zarr: string;
+      sub: string;
+      session: string;
+      sample: string;
+      stain: string;
+    }[];
+    vi.stubGlobal('fetch', async (u: URL) =>
+      Response.json(read('../../../datasets/000108/illumination/' + String(u).split('/illumination/')[1])),
+    );
     const { strips } = doc('MITU01_20210721h22m29s00_128_YO.json').layers[0]!;
     const level = (q: (typeof strips)[number], l: number) => ({ sp: q.voxel_um.map((v) => v * 2 ** l), tr: q.origin_um, shape: [1, 1, 1] });
     const depth = (levels: readonly (number | null)[]) =>

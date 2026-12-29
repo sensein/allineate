@@ -1,6 +1,6 @@
 # 3-D U-Net baseline with domain randomization (`unet3d_baseline`)
 
-**Status: draft (issue #12), revised after the review of PR #47.** The viewer registry (`demo/models/registry.json`)
+**Status: draft (issue #12), revised after the review of PR #47.** The viewer registry (`packages/app/site/models/registry.json`)
 lists this network's two heads as experimental entries, `unet3d_tissue` and `unet3d_nuclei` (browser path, #15), whose
 cards `scripts/model_gates/report.py` generates. No registry gate has been run. They are drafts that agree with
 rule-made labels, for annotators to correct, not results. This hand-written card holds the network's full record.
@@ -325,7 +325,7 @@ model on WebGPU.
 
 The ONNX files are on Hugging Face, [`sensein/allineate`](https://huggingface.co/sensein/allineate), under CC-BY-4.0.
 Link them by commit, never by branch. The viewer's `unet3d_tissue` and `unet3d_nuclei` entries
-(`demo/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
+(`packages/app/site/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
 and check each file's size and SHA-256 before running it (#15).
 
 **Provenance.** Both runs were regenerated on 2026-12-20 from commit `1aff8fd` on one H100, seed 12, 3000 steps, with

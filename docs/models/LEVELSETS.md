@@ -259,7 +259,7 @@ Neuroglancer links for the production site (stitched-slab mode, centred on the b
 - b: [cortex, level 6](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A12%7D%7D)
 - c: [cortex, level 5 zoom](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A6%7D%7D)
 
-They were built from the app's link format (`demo/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
+They were built from the app's link format (`packages/app/site/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
 `crossSectionScale` in `ng`, merged over the state the app builds) and were not opened in a browser. In slab mode
 the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip translation: z 312000 um, y 0, x 0).
 If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel

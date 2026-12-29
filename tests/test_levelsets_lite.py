@@ -1,4 +1,4 @@
-"""Issue #208: the browser's port of the #188 level-set pipeline (demo/py/levelsets_lite.py, run in Pyodide by the Python
+"""Issue #208: the browser's port of the #188 level-set pipeline (packages/app/site/py/levelsets_lite.py, run in Pyodide by the Python
 panel's demo 06_levelsets.py) must agree with src/allineate/levelsets on artifact phantoms (known truth), and must not depend on
 64-bit integers (Pyodide's NumPy is 32-bit)."""
 import importlib.util
@@ -15,7 +15,7 @@ from allineate.levelsets import phantom as PH
 from allineate.levelsets import pipeline as PL
 from allineate.levelsets import regions as R
 
-LITE = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py" / "levelsets_lite.py"
+LITE = pathlib.Path(__file__).resolve().parents[1] / "packages" / "app" / "site" / "py" / "levelsets_lite.py"
 CAPS = dict(iters_tissue=40, iters_wm=150)                # the demo's caps; both pipelines get the same
 
 

@@ -1,5 +1,5 @@
 // A link that is not what a link should be (packages/core/src/shared-view.ts, issue #356): what of it can be read, what the person is
-// told, and that a long one is read in a short time. The browser side: demo/test/link_restore_test.mjs and
+// told, and that a long one is read in a short time. The browser side: tests/browser/link_restore_test.mjs and
 // link_contents_test.mjs.
 import { describe, expect, it, vi } from 'vitest';
 import { packText } from '../src/pack.js';

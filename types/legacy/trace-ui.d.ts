@@ -1,4 +1,4 @@
-// Types for the tracing module demo/trace-ui.js, as far as the tests drive it (packages/app/test/saved-shapes.test.ts, #539).
+// Types for the tracing module packages/app/site/trace-ui.js, as far as the tests drive it (packages/app/test/saved-shapes.test.ts, #539).
 import type { SavedTrace } from '../../packages/app/src/saved-shapes.js';
 import type { KeptTalk, Rec } from '../../packages/annotate/src/comments.js';
 

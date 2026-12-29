@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The brightness of the lower strip against the upper one at every joint, in the same tissue: the last two numbers of each seam of
-demo/joins.json (docs/models/STRIPS.md, issue #295). The page brings both strips to one brightness with them, so a wrong number makes an
+packages/app/site/joins.json (docs/models/STRIPS.md, issue #295). The page brings both strips to one brightness with them, so a wrong number makes an
 edge that the images do not have.
 
-    python scripts/seams/light.py --work DIR [--write demo/joins.json] [--report left.json] [sub/session/sample/stain ...]
+    python scripts/seams/light.py --work DIR [--write packages/app/site/joins.json] [--report left.json] [sub/session/sample/stain ...]
 
 It reads level 5 of the strips (kept in DIR as npy) and lays the two strips of a joint on each other by their places. It takes voxels
 that are tissue in both strips (a strip that is nearly empty does not count) and lie between the two faces of the slab, near the cut. The first and the last row of an overlap at this
@@ -143,11 +143,11 @@ def main():
     a.add_argument("images", nargs="*")
     a = a.parse_args()
     os.makedirs(a.work, exist_ok=True)
-    demo = os.path.join(ROOT, "demo")
-    with open(os.path.join(demo, "joins.json")) as h:
+    site = os.path.join(ROOT, "packages", "app", "site")
+    with open(os.path.join(site, "joins.json")) as h:
         table = json.load(h)
     ids = {}
-    with open(os.path.join(demo, "assets.json")) as h:
+    with open(os.path.join(site, "assets.json")) as h:
         for r in json.load(h):
             ids.setdefault(f"{r['sub']}/{r['session']}/{r['sample']}/{r['stain']}", {})[r["chunk"]] = r["zarr"]
     jobs = []
@@ -157,7 +157,7 @@ def main():
             name = f"{slab}/{stain}"
             if (sub, sample) in HELD or sub == "SChmi53" or not row["seams"] or (a.images and name not in a.images):
                 continue
-            f = os.path.join(demo, "illumination", name.replace("/", "_") + ".json")
+            f = os.path.join(ROOT, "datasets", "000108", "illumination", name.replace("/", "_") + ".json")
             doc = None
             if os.path.exists(f):
                 with open(f) as h:

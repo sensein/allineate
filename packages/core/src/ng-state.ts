@@ -1,6 +1,6 @@
 // Neuroglancer states for a DANDI 000108 slab / strip: our display pipeline as a shader (log window lo/hi, contrast, brightness, gamma
 // as uicontrol sliders), explicit dimensions and displayDimensions.
-// Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
+// Built into packages/app/site/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
 import { colorShader, isColorStack } from './color.js';
 import { FILE_CHANNELS_MAX, grayShader, windowControl, type ValueWindow } from './gray.js';
@@ -37,7 +37,7 @@ export interface InitialView {
 }
 
 type NgState = ViewState & { layers: ImageLayerSpec[] };
-/** around the image; the hook makes it the default of the viewer (demo/ng-hook.js), here it is there from the first frame */
+/** around the image; the hook makes it the default of the viewer (packages/app/site/ng-hook.js), here it is there from the first frame */
 const BACKGROUND = { crossSectionBackgroundColor: '#000000' };
 const um = (v: number) => v * 1e-6;
 const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;

@@ -14,8 +14,8 @@ DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, v
 the sample with the other stains of its acquisition as channels and shows a viewing layout. The list is the
 dandiset's asset listing, read live from the DANDI API (the shell's CSP allows `https://api.dandiarchive.org`, read only;
 paged and bounded, no credentials or referrer, checked before use, kept for the browser session). If the API does not
-answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
-demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
+answer, the page lists the snapshot `packages/app/site/catalog.json` instead and says so (`python3 scripts/build_catalog.py
+packages/app/site/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
 once per browser session. **The Workbench is gone (#450):** `?app=workbench`, and a link that names it, open in
 Explore with a line that says where models and Python are. Python code of a link waits for a yes in the bar at the top, in every mode. **Compare is no longer a mode (#306)**: its
@@ -137,7 +137,7 @@ has the trash only while the row is not on the screen. Settings for new shapes a
 - **Blind mode:** a switch that hides every model and pseudo-label layer and every other annotator's labels, for gold
   annotation as QA.md requires. A blind session records that it was blind in the label provenance (`params.blind: true`).
 - **Pointer:** in Annotate the left button draws with the selected tool; the middle button, or Space with the left button,
-  pans; the wheel zooms. This removes today's "untick Trace mode to pan". It needs a change in `demo/trace-ui.js`, which
+  pans; the wheel zooms. This removes today's "untick Trace mode to pan". It needs a change in `packages/app/site/trace-ui.js`, which
   belongs to #21, so this document only asks for it.
 - **2-D annotator:** a tab at the top of the viewer switches between Neuroglancer and the MicroDraw pane proposed in #20.
   The mode itself does not depend on MicroDraw.
@@ -267,7 +267,7 @@ Rules:
   so the core must validate before restoring.
 - `setUiVisibility({showTopBar, showLayerPanel})`: the `uiControlVisibility` state key.
 - `getFov(panel?)` and `slicePanels()`: with two layer groups there are two cross-section panels. Today the hook reads
-  the field of view from the first panel (`probeFov` in `demo/ng-hook.js`) and a model run covers that panel only; in
+  the field of view from the first panel (`probeFov` in `packages/app/site/ng-hook.js`) and a model run covers that panel only; in
   Compare the groups are linked, so the first panel's field of view is the field of both, but the core should say which
   panel it measured.
 - Nothing else: layer groups and links are plain Neuroglancer state.
@@ -280,12 +280,12 @@ the per-mode state types. The DOM side is the shell.
 
 | Panel | Today | In the modes |
 | --- | --- | --- |
-| Data pickers, link box (`demo/shell.js`) | top of the sidebar | Explore sidebar; the top-bar data line elsewhere |
-| Channels (`demo/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
-| Model menu and run (`demo/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
-| Trace regions (`demo/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
-| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
-| Banner (`demo/banner.js`) | top row | merged into the top bar's status |
+| Data pickers, link box (`packages/app/site/shell.js`) | top of the sidebar | Explore sidebar; the top-bar data line elsewhere |
+| Channels (`packages/app/site/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
+| Model menu and run (`packages/app/site/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
+| Trace regions (`packages/app/site/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
+| Python (`packages/app/site/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
+| Banner (`packages/app/site/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 
 The trace panel and its viewer glue belong to #21 (in progress: #145, #147, #148, #149). This design changes where the controls are
@@ -307,14 +307,14 @@ state back (the `FACT` and `CHECK` lines below are from the log of Slurm job 333
 | Not available | Swipe / curtain between layers; a difference of two layers; per-pane sizes other than `flex` weights. |
 
 The right group's NN window was set by hand for this check (lo 2.5, hi 6.8, gamma 0.6) and is too bright; the point is
-the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
+the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`packages/app/site/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
 first panel; a run forces `layout: 'xy'` when it has to reset the view). Compare must go through the viewer core's
 `getFov(panel)` and must not reset the layout; this is part of the Compare work, not of the core PR.
 
 ## 9. The mode in links
 
 Today a link is `index.html#s=<JSON>` with `{"v": 1, "ui": {...sidebar choices...}, "ng": {...Neuroglancer state...}}`,
-plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
+plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`packages/app/site/shell.js`). The proposal adds optional keys and
 keeps `v: 1` (an older page ignores unknown `ui` keys and opens the view in today's layout):
 
 ```json

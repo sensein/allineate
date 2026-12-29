@@ -1,4 +1,4 @@
-// Runs first in the Neuroglancer page (built into demo/ng-token.js, a classic script that assemble_pages.sh puts in
+// Runs first in the Neuroglancer page (built into packages/app/site/ng-token.js, a classic script that assemble_pages.sh puts in
 // ng/index.html before Neuroglancer's own scripts; issue #73). Picks this page's token and points the virtual volume URLs
 // of the state in the URL hash at this site and this token, before Neuroglancer reads the hash: a shared link, made in
 // another tab or before tokens existed, then asks for its volumes from this page only, from the first request on.

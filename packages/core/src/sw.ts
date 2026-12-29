@@ -1,4 +1,4 @@
-// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
+// Service worker (built into packages/app/site/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
 // requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
 // compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events
 // (a page's hw-register message binds its token to that window, `event.source.id`).

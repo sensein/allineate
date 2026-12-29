@@ -140,7 +140,7 @@ def to_logI(a: np.ndarray, eps: float = 1.0) -> np.ndarray:
 
 
 class StreamedSlab:
-    """Several strips (chunks) of one slab acquisition stitched by their OME translations, like Neuroglancer / demo/zarr.js:
+    """Several strips (chunks) of one slab acquisition stitched by their OME translations, like Neuroglancer / packages/app/site/zarr.js:
     re-acquired strips (covering most of an earlier strip's y-range) are dropped, each strip's log-intensity is shifted so
     neighbours agree in their overlap (chained, mean-zero), and overlaps are cross-faded. crop() returns log(I+1) float32."""
 
