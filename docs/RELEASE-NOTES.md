@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Choose several images under their pictures (issue #654)
+
+In **Open**, each picture of a dataset has a box for each of its images. Tick two or more, and a bar asks how you want to see them: on each other,
+one after the other, or side by side. Before, this was only in a second list, behind a link below all pictures. That list is still there as
+**Files by name**, for files without a picture. A slab still opens alone.
+
 ### One name for everything (issue #646)
 
 The Python package, the npm packages, and the names inside the files are now **allineate**; before, they were `hwseg`. Label files have the format name

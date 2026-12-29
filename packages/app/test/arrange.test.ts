@@ -1,7 +1,20 @@
 // Grouping, order, sections, gaps and neighbors (issue #272).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { arrange, gapsOf, inContrast, inOrder, stepIn, sectionsOf, withAssumedPositions, type Placed } from '../src/arrange.js';
+import {
+  arrange,
+  gapsOf,
+  headingsOf,
+  inContrast,
+  inOrder,
+  offeredFor,
+  runningOf,
+  stepIn,
+  sectionsOf,
+  withAssumedPositions,
+  withProperty,
+  type Placed,
+} from '../src/arrange.js';
 
 const item = (section: string | undefined, contrast: string, position?: number, props: Record<string, string> = {}): Placed => ({
   id: `${props.subject ?? ''}${section}${contrast}`,
@@ -14,8 +27,8 @@ const ids = (l: readonly Placed[]) => l.map((t) => `${t.facts.section}${t.facts.
 describe('order', () => {
   it('goes along the cut by position, not by number, and by number where no position is known', () => {
     const measured = [item('57', 'NN', 50), item('53', 'NN', 60), item('10', 'NN', 10)];
-    expect(ids(inOrder(measured, 'position'))).toBe('10NN 57NN 53NN');
-    expect(ids(inOrder([item('10', 'NN'), item('9', 'NN')], 'position'))).toBe('9NN 10NN');
+    expect(ids(inOrder(measured, ['position']))).toBe('10NN 57NN 53NN');
+    expect(ids(inOrder([item('10', 'NN'), item('9', 'NN')], ['position']))).toBe('9NN 10NN');
   });
   it('follows an order that the data state, whatever the positions, and then says nothing of missing sections', () => {
     const at = (s: string, position: number | undefined, order?: number): Placed => {
@@ -23,13 +36,13 @@ describe('order', () => {
       return { ...t, facts: { ...t.facts, order } };
     };
     const l = [at('c09s42', 6, 3), at('loose', undefined), at('c09s41', 7, 2), at('c19s41', 1, 1), at('c09s43', 30, 4)];
-    expect(inOrder(l, 'position').map((t) => t.facts.section)).toEqual(['c19s41', 'c09s41', 'c09s42', 'c09s43', 'loose']);
+    expect(inOrder(l, ['position']).map((t) => t.facts.section)).toEqual(['c19s41', 'c09s41', 'c09s42', 'c09s43', 'loose']);
     expect(gapsOf(sectionsOf(l)).size).toBe(0);
   });
   it('never mixes the positions of two subjects', () => {
     const l = [item('1', 'a', 50, { subject: 'B' }), item('2', 'a', 10, { subject: 'A' }), item('3', 'a', 90, { subject: 'A' })];
-    expect(ids(inOrder(l, 'position'))).toBe('2a 3a 1a');
-    expect(ids(inOrder(l, 'position', { subject: (a, b) => (a < b ? 1 : -1) }))).toBe('1a 2a 3a');
+    expect(ids(inOrder(l, ['position']))).toBe('2a 3a 1a');
+    expect(ids(inOrder(l, ['position'], { subject: (a, b) => b.localeCompare(a) }))).toBe('1a 2a 3a');
   });
   it('keeps a subject of the same name in two datasets apart: order, groups and gaps', () => {
     const l = [
@@ -37,8 +50,8 @@ describe('order', () => {
       item('9', 'a', 5, { dataset: 'A', subject: 'M1' }),
       item('2', 'a', 1000, { dataset: 'B', subject: 'M1' }),
     ];
-    expect(ids(inOrder(l, 'position'))).toBe('9a 1a 2a');
-    expect(arrange(l, { group: ['subject'], order: 'position' }).map((g) => [g.value, ids(g.items)])).toEqual([
+    expect(ids(inOrder(l, ['position']))).toBe('9a 1a 2a');
+    expect(arrange(l, ['subject', 'position']).map((g) => [g.value, ids(g.items)])).toEqual([
       ['M1', '9a'],
       ['M1', '1a 2a'],
     ]);
@@ -51,7 +64,7 @@ describe('order', () => {
       item('4', 'a', 4, { date: '2021-01' }),
       item('1', 'a', 1, { date: '2021-02' }),
     ];
-    expect(ids(inOrder(l, 'date'))).toBe('4a 1a 3a 2a');
+    expect(ids(inOrder(l, ['date']))).toBe('4a 1a 3a 2a');
   });
   it('gives a section without a position a place between its numbered neighbors, as assumed', () => {
     const [, , c] = withAssumedPositions([item('10', 'a', 100), item('14', 'a', 500), item('11', 'a')]);
@@ -63,19 +76,46 @@ describe('order', () => {
 
 describe('groups', () => {
   const l = [item('1', 'NN', 1), item('1', 'YO', 1), item('2', 'NN', 2), item(undefined, 'NN')];
-  it('one group without grouping; two levels; what has no value stands last', () => {
-    expect(arrange(l, { group: [], order: 'position' })).toHaveLength(1);
-    const g = arrange(l, { group: ['contrast', 'section', 'date'], order: 'position' });
-    expect(g.map((x) => [x.value, x.items.length, x.groups.map((y) => y.value)])).toEqual([
-      ['NN', 3, ['1', '2', undefined]],
-      ['YO', 1, ['1']],
+  it('the properties with few values give headings, up to the first one that runs on; what has no value stands last', () => {
+    expect(arrange(l, ['position'])).toHaveLength(1);
+    const g = arrange(l, ['contrast', 'region', 'section', 'subject']);
+    expect(g.map((x) => [x.value, x.items.length, x.groups.map((y) => [y.value, y.groups.length])])).toEqual([
+      ['NN', 3, [[undefined, 0]]],
+      ['YO', 1, [[undefined, 0]]],
     ]);
+    expect(headingsOf(['position', 'contrast'])).toEqual([]);
+    expect([runningOf(['contrast']), runningOf(['-contrast', '-section', 'position'])]).toEqual(['position', 'section']);
   });
-  it('puts groups in the order it is given', () => {
-    expect(arrange(l, { group: ['contrast'], order: 'position' }, { contrast: (a) => (a === 'YO' ? -1 : 1) }).map((x) => x.value)).toEqual([
-      'YO',
-      'NN',
+  it('a date gives a heading for each month, and sorts within it', () => {
+    const at = (s: string, date?: string) => item(s, 'a', undefined, date ? { date } : {});
+    const days = [at('1', '2021-03-02'), at('2'), at('3', '2021-02-20'), at('4', '2021-02-03')];
+    const read = (by: string[]) => arrange(days, by).map((g) => [g.value, ids(g.items)]);
+    expect(read(['date', 'contrast'])).toEqual([
+      ['2021-02', '4a 3a'],
+      ['2021-03', '1a'],
+      [undefined, '2a'],
     ]);
+    expect(read(['-date']).map(([m]) => m)).toEqual(['2021-03', '2021-02', undefined]);
+  });
+  it('turns each property around by itself; places turn within their block, and what has no value stays last', () => {
+    expect(arrange(l, ['-contrast', '-position']).map((g) => [g.value, ids(g.items)])).toEqual([
+      ['YO', '1YO'],
+      ['NN', '2NN 1NN undefinedNN'],
+    ]);
+    const two = [item('1', 'a', 1, { subject: 'A' }), item('2', 'a', 2, { subject: 'A' }), item('3', 'a', 3, { subject: 'B' })];
+    expect(ids(inOrder(two, ['-position']))).toBe('2a 1a 3a');
+    expect(ids(inOrder(two, ['-subject', 'position']))).toBe('3a 1a 2a');
+    expect(ids(inOrder([item('9', 'a'), item('10', 'a')], ['-position']))).toBe('10a 9a'); // by number where no place is known
+  });
+  it('puts headings in the order it is given', () => {
+    expect(arrange(l, ['contrast'], { contrast: (a) => (a === 'YO' ? -1 : 1) }).map((x) => x.value)).toEqual(['YO', 'NN']);
+  });
+  it('offers what tells the images apart, and puts a new property where it changes the list', () => {
+    expect(offeredFor(l, ['subject', 'contrast', 'date', 'position', 'section'])).toEqual(['contrast', 'position', 'section']);
+    expect(offeredFor([], ['contrast', 'position'])).toEqual(['position']);
+    expect(withProperty(['position'], 'contrast')).toEqual(['contrast', 'position']);
+    expect(withProperty(['-subject', 'date'], 'section')).toEqual(['-subject', 'section', 'date']);
+    expect(withProperty(['subject'], 'region')).toEqual(['subject', 'region']);
   });
 });
 

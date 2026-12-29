@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { packedHash, viewIn } from './link.mjs';
-import { lookOf, zoomThenFit } from './controls.mjs';
+import { arrangeBy, arranged, lookOf, turnAround, zoomThenFit } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
@@ -140,8 +140,8 @@ check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
 // one short row per sample; the choices are behind one button (#306)
 const rowH = await page.$$eval('#hw-ex-list > li:not(:has(.hw-ex-gap))', (l) => Math.max(...l.slice(0, 30).map((e) => e.getBoundingClientRect().height)));
-check('one short row per sample, and the choices behind one button', rowH > 40 && rowH <= 60 && !(await visible('#hw-ex-stain')) && !(await visible('#hw-ex-clear')) && await visible('#hw-ex-text'), `${rowH} px`);
-await page.click('#hw-ex-filter'); check('Filter opens them', await visible('#hw-ex-stain') && await visible('#hw-ex-order') && (await page.getAttribute('#hw-ex-filter', 'aria-expanded')) === 'true');
+check('one short row per sample, and the choices behind one button', rowH > 40 && rowH <= 60 && !(await visible('#hw-ex-stain')) && !(await visible('#hw-ex-clear')) && await visible('#hw-ex-text') && await visible('#hw-ex-by'), `${rowH} px`);
+await page.click('#hw-ex-filter'); check('Filter opens them', await visible('#hw-ex-stain') && (await page.getAttribute('#hw-ex-filter', 'aria-expanded')) === 'true');
 
 // 2. sidecars (stubbed) and thumbnails (from the synthetic zarrs): fetched for the cards in view, once per session
 check('a sidecar is read when one asks for the details, not before', blobHits.size === 0, `${blobHits.size}`); await page.click('#hw-ex-list li .hw-ex-details'); check('the details show the metadata of the sidecar (fetched from DANDI S3; stubbed), as text', await until(() => { const l = document.querySelector('#hw-ex-list li[data-sidecar="yes"]'); return !!l && /Fixation: PFA \(stubbed sidecar\)/.test(l.textContent) && /Pathology: <b>none<\/b>/.test(l.textContent) && !l.querySelector('b b'); }, null, 30000));
@@ -155,7 +155,7 @@ check('the stain filter narrows the list to samples with that stain', cs.length 
 await pick('#hw-ex-sub', 'mEhm');
 cs = await cards();
 check('the subject filter narrows it further', cs.length === expect((s) => s.stains.includes('ABETA') && s.sub === 'mEhm') && cs.length > 0 && cs.every((c) => c.sub === 'mEhm'), `${cs.length}`);
-check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA · along the brain', await page.textContent('#hw-ex-active'));
+check('the count line follows the filters, and names them', (await page.textContent('#hw-ex-count')) === `${cs.length} of ${samples.size} samples` && (await page.textContent('#hw-ex-active')) === 'mEhm · ABETA', await page.textContent('#hw-ex-active'));
 await page.click('#hw-ex-clear');
 await pick('#hw-ex-region', '(not stated)');
 cs = await cards();
@@ -179,13 +179,22 @@ await pick('#hw-ex-sub', 'MITU01'); let ls_ = await list_(); const at_ = (s) => 
 check('along the brain: the measured order, not that of the numbers', at_('57') < at_('53') && at_('50') < at_('57') && at_('153') < at_('155') && at_('155') < at_('159') && at_('159') < at_('158'), `${ls_.slice(at_('50'), at_('50') + 4)}`);
 check('a gap in the tissue is said where it is', /^Gap: about \d+ sections missing$/.test(await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap')) && !(await page.$('#hw-ex-list li[data-sample="11"] .hw-ex-gap')), await page.textContent('#hw-ex-list li[data-sample="147"] .hw-ex-gap'));
 check('it says what is measured', (await page.textContent('#hw-ex-order-note')) === 'Measured for MITU01. Six samples of MITU01 are placed by the samples beside them. Other subjects, and five samples of MITU01, stand by their number.', await page.textContent('#hw-ex-order-note'));
-await pick('#hw-ex-order', 'section'); ls_ = await list_(); check('by number, without gaps', at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')));
-await pick('#hw-ex-order', 'position'); await page.click('#hw-ex-clear'); check('the second group waits for the first', await page.isDisabled('#hw-ex-group2'));
-await pick('#hw-ex-group', 'contrast'); await pick('#hw-ex-group2', 'subject'); ls_ = await list_(); const heads = ls_.filter((x) => x[0] === '#');
-const nYO = expect((s) => s.stains.includes('YO')), nLEC = expect((s) => s.stains.includes('LEC'));
-check('grouped by stain, then subject: a sample stands under each of its stains', heads[0] === `# YO (nuclei) ${nYO} samples` && heads[1].startsWith('# MITU01 ') && heads.includes(`# LEC (vessels) ${nLEC} samples`) && ['YO', 'NN', 'LEC'].every((s) => ls_.includes(`MITU01/90/${s}`)), heads.slice(0, 5).join(' | ')); await shot('groups');
-check('the arrangement is part of the link', JSON.stringify(await page.evaluate(() => window.__modes.linkState().explore)) === '{"group":["contrast","subject"],"order":"position"}');
-await pick('#hw-ex-group', '');
+await arrangeBy(page, '', 'Number'); ls_ = await list_(); check('a property is added where it changes the list: by number, without gaps', (await arranged(page)) === 'Number, Along the brain' && at_('53') < at_('57') && !(await page.$('#hw-ex-list .hw-ex-gap')) && !(await visible('#hw-ex-order-note')), await arranged(page));
+const gaps_ = () => page.$$eval('#hw-ex-list > li', (l) => l.flatMap((e, i) => (e.querySelector('.hw-ex-gap') ? [`${[l[i - 1].dataset.sample, e.dataset.sample].sort().join('-')}: ${e.querySelector('.hw-ex-gap').textContent}`] : [])).sort());
+await arrangeBy(page, 'section', 'Remove'); const forward = await list_(), gaps = await gaps_(); await turnAround(page, 'position'); const backward = await list_(), turned = await gaps_(), odd = backward.findIndex((x, i) => x !== forward.at(-1 - i));
+check('the direction is turned around', (await arranged(page)) === '-Along the brain' && odd < 0, `${odd}: ${backward.slice(odd, odd + 4)} for ${[...forward].reverse().slice(odd, odd + 4)}`); check('... and each gap stands between the same two', gaps.length > 5 && gaps.join() === turned.join(), `${gaps.length} and ${turned.length}: ${gaps.filter((x) => !turned.includes(x))} / ${turned.filter((x) => !gaps.includes(x))}`);
+await turnAround(page, 'position'); await page.click('#hw-ex-clear'); check('Clear leaves the arrangement alone', (await arranged(page)) === 'Along the brain');
+await arrangeBy(page, '', 'Stain'); const nYO = expect((s) => s.stains.includes('YO')), nLEC = expect((s) => s.stains.includes('LEC')), heads = async () => (await list_()).filter((x) => x[0] === '#');
+check('by stain, then along the brain: a sample stands under each of its stains', (await arranged(page)) === 'Stain, Along the brain' && (await heads())[0] === `# YO (nuclei) ${nYO} samples` && (await heads()).includes(`# LEC (vessels) ${nLEC} samples`) && await list_().then((l) => ['YO', 'NN', 'LEC'].every((s) => l.includes(`MITU01/90/${s}`)) && l.indexOf('MITU01/57/NN') < l.indexOf('MITU01/53/NN')), (await heads()).join(' | '));
+// the same with the keyboard alone: add the subject, take it to the front and back, turn it around
+await page.focus('#hw-ex-by .arr-add'); await page.keyboard.press('Enter'); const keys = async (...l) => { for (const k of l) await page.keyboard.press(k); }, focused = () => page.evaluate(() => `${document.activeElement.closest('[data-key]')?.dataset.key} ${document.activeElement.className}`);
+await page.waitForFunction(() => document.activeElement.closest('.arr-menu')); while ((await page.evaluate(() => document.activeElement.textContent)) !== 'Subject') await keys('ArrowDown'); await keys('Enter');
+check('the keyboard adds a property, and stays with it', (await arranged(page)) === 'Stain, Subject, Along the brain' && (await focused()) === 'subject arr-name', `${await arranged(page)}; ${await focused()}`); await shot('groups');
+check('two levels of headings', (await heads())[1].startsWith('# MITU01 '), (await heads()).slice(0, 5).join(' | ')); check('the arrangement is part of the link', JSON.stringify(await page.evaluate(() => window.__modes.linkState().explore)) === '{"by":["contrast","subject","position"]}');
+const oneLine = await page.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), l = r('#hw-ex-by'); return { high: l.height, over: r('#hw-ex-by .arr-add').right - l.right, name: Math.min(...[...document.querySelectorAll('.arr-name')].map((e) => e.clientWidth)) }; }); check('three properties stay on one line', oneLine.high < 40 && oneLine.over <= 0 && oneLine.name > 30, JSON.stringify(oneLine));
+await keys('Enter', 'End', 'ArrowUp', 'ArrowUp', 'Enter'); check('... moves it', (await arranged(page)) === 'Subject, Stain, Along the brain' && (await focused()) === 'subject arr-name' && (await heads())[0].startsWith('# MITU01 '), await arranged(page)); await keys('Tab', 'Enter'); check('... turns it around', (await arranged(page)) === '-Subject, Stain, Along the brain' && (await focused()) === 'subject arr-way' && !(await heads())[0].startsWith('# MITU01 '), await arranged(page));
+await keys('Shift+Tab', 'Enter', 'Escape'); check('Escape closes the menu', !(await visible('#hw-ex-by .arr-menu')) && (await focused()) === 'subject arr-name'); await keys('Enter', 'End', 'Enter'); check('... and removes it', (await arranged(page)) === 'Stain, Along the brain', await arranged(page));
+await arrangeBy(page, 'contrast', 'Change to: Date'); check('a date gives a heading for each month', (await heads()).filter((x) => /^# [A-Z][a-z]+ 20\d\d \d+ samples?$/.test(x)).length > 2, (await heads()).join(' | ')); await arrangeBy(page, 'date', 'Remove');
 
 // 4. open MITU01 sample 90 with YO: the viewer loads it with NN and LEC as channels, and Explore shows the viewing layout
 await pick('#hw-ex-sub', 'MITU01');
@@ -216,6 +225,10 @@ await shot('opened');
 const now_ = () => page.evaluate(() => { const c = window.__shell.current; return c && `${c.at.sample} ${c.at.stain}`; }), stepTo = async (f, want) => { await f(); return until((w) => { const c = window.__shell.current, h = window.__shell.hook(); return !!c && `${c.at.sample} ${c.at.stain}` === w && !!(h && h.ready && h.core); }, want, 60000); };
 check('Next opens the next sample of the list, with the same stain', await stepTo(() => page.click('#hw-ex-next'), '91 YO'), await now_()); await page.evaluate(() => document.activeElement.blur());
 check('... and the key K goes back', await stepTo(() => page.keyboard.press('k'), '90 YO'), await now_());
+// along the list as it is arranged: under a stain, turned around
+{ await page.click('#hw-ex-back'); await arrangeBy(page, '', 'Stain'); await turnAround(page, 'position'); const l = await list_(), to = l[l.indexOf('MITU01/90/YO') + 1].split('/'); await page.evaluate(() => document.activeElement.blur());
+  check('Next follows the arrangement', to[1] !== '91' && await stepTo(() => page.keyboard.press('j'), `${to[1]} YO`), `${to} ${await now_()}`); await page.click('#hw-ex-back').catch(() => {}); await page.click('#hw-ex-by .arr-add'); const b = await page.locator('#ng').boundingBox(); await page.mouse.click(b.x + 250, b.y + 300); await page.waitForTimeout(300); check('a click into the viewer closes the menu', !(await visible('#hw-ex-by .arr-menu')));
+  await arrangeBy(page, 'contrast', 'Remove'); await turnAround(page, 'position'); await page.evaluate(() => document.activeElement.blur()); await stepTo(() => page.keyboard.press('j'), '90 YO'); }
 // quick presses move on at once and open where they end
 const opens_ = () => page.evaluate(() => window.__steps); await page.evaluate(() => { const s = window.__shell, f = s.openSample; window.__steps = 0; s.openSample = (o) => { window.__steps++; return f(o); }; });
 check('four quick presses of J move four samples, and open one', await stepTo(async () => { for (let i = 0; i < 4; i++) await page.keyboard.press('j'); }, '97 YO') && (await opens_()) === 1, `${await now_()}, ${await opens_()} opened`);
@@ -304,11 +317,11 @@ check('"All samples" returns to the list', await until(() => document.body.datas
 
 // 6. the listing is kept for the session: a reload asks the API nothing
 const hits0 = api.hits;
-await page.evaluate(() => { window.__modes.setMode('explore'); localStorage.setItem('hw-explore-arrange', '{"group":[],"order":"date"}'); });   // a reload stays in its mode (#483)
+await page.evaluate(() => { window.__modes.setMode('explore'); }); await arrangeBy(page, '', 'Number'); await turnAround(page, 'section');   // a reload stays in its mode (#483)
 await page.reload();
 await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
 it0 = await intro();
-check('the order is as the person left it', (await page.evaluate(() => document.getElementById('hw-ex-order').value)) === 'date');
+check('the order is as the person left it', (await arranged(page)) === '-Number, Along the brain', await arranged(page));
 check('a reload lists from the session copy (no API request)', it0.source === 'live' && api.hits === hits0, `${api.hits - hits0} requests`);
 
 // 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so

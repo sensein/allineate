@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseEntries } from '../src/entries.js';
 import { samplesOf, slabsOfEntries, parseCatalog } from '../src/modes/catalog.js';
-import { alongTheCut, findSamples, meaningsIn, wordsOf } from '../src/open-cards.js';
+import { alongTheCut, canJoin, findSamples, meaningsIn, wordsOf } from '../src/open-cards.js';
 
 const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../datasets/${f}`, import.meta.url), 'utf8'));
 const row = (sub: string, sample: string, stain: string) => ({ sub, sample, stain, sessions: ['s1'], strips: 2, bytes: 1 });
@@ -11,6 +11,13 @@ const slabs = samplesOf(parseCatalog({ slabs: ['133', '33', '3'].flatMap((n) => 
 describe('the cards of "Open an image"', () => {
   it('a slab is one card with its stains', () => {
     expect(slabs.map(wordsOf)).toEqual(['3', '33', '133'].map((n) => ({ name: `Slab ${n}`, has: 'YO · NN' })));
+  });
+  it('sections and photos can be chosen together, a slab and a volume with others cannot', () => {
+    const rows = (f: string, id: string) => slabsOfEntries(parseEntries(read(`collections/${f}.json`), id).entries);
+    expect(rows('001762', '001762').every(canJoin)).toBe(true);
+    expect(rows('000108', '000108').every(canJoin)).toBe(true);
+    expect(slabs.flatMap((s) => s.stains).some(canJoin)).toBe(false);
+    expect(rows('000108-mri', '000108-mri').some(canJoin)).toBe(false);
   });
   it('finds a number, the exact one first, and every word', () => {
     expect(findSamples(slabs, '33').map((s) => s.sample)).toEqual(['33', '133']);
