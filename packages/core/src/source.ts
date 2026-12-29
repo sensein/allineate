@@ -38,6 +38,8 @@ export interface ReadOptions {
   /** which image series (OME-TIFF) and time point */
   series?: number;
   time?: number;
+  /** OME-Zarr images that name one space, as a stack all the same: a person wants to see them side by side */
+  apart?: true;
 }
 /** EXIF and TIFF orientation: 1 as stored, 2 to 8 turned or mirrored. */
 export type Orientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
@@ -54,8 +56,8 @@ export interface PlaneAlign {
   scale?: number;
   x: number;
   y: number;
-  /** `hand`: a person laid it; `outline`: only the outline of the tissue was fitted, a start for a person */
-  how: 'hand' | 'outline';
+  /** `hand`: a person laid it; `outline`: only the outline of the tissue was fitted, a start for a person; `software`: fitted, not checked */
+  how: 'hand' | 'outline' | 'software';
 }
 /**
  * What is known about one plane of a stack. In a stack of sections some neighbors are the same section in another contrast and some

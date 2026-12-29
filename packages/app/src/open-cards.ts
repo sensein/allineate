@@ -44,11 +44,22 @@ export function meaningsIn(index: unknown, dataset: string): Meanings {
 }
 const inWords = (x: CatalogSlab, m: Meanings): string => (x.entry && m.get(x.stain)) || x.stain;
 
+/** the same for one of the images of a card: where several have these words, with what the list says of this one, such as "chunk 2" */
+export function partsInWords(x: CatalogSlab, all: readonly CatalogSlab[], m: Meanings): string {
+  const words = inWords(x, m);
+  const name = x.entry?.name ?? '';
+  if (!name || all.filter((q) => q.entry && inWords(q, m) === words).length < 2) return words;
+  const at = name.indexOf(', ');
+  return `${words}, ${at < 0 ? name : name.slice(at + 2)}`;
+}
+
 /** what a card stands for, in words: its name, and the images that it has */
 export function wordsOf(s: Sample): { name: string; has: string } {
   const e = s.stains[0]?.entry;
   const slab = s.stains.find((x) => !x.entry);
-  const name = slab ? `Slab ${s.sample}` : e?.name || (e?.facts.section ? `Section ${e.facts.section}` : s.sample);
+  const section = e?.facts.section && `Section ${e.facts.section}`;
+  // a name such as "c19s73 BF, chunk 1" is that of one image of the card
+  const name = slab ? `Slab ${s.sample}` : (s.stains.length > 1 && section) || e?.name || section || s.sample;
   return { name, has: [...new Set(s.stains.map((x) => x.stain))].join(' · ') };
 }
 /** whether an image can be chosen together with others: a slab is a view of its own, of all its stains, and a volume with others has one too */
@@ -160,10 +171,15 @@ export function installCards(o: {
       else one.querySelector<HTMLElement>('#od-find')?.focus();
     },
   });
-  function showTicked(): void {
+  function showTicked(e?: Event): void {
+    // the bar comes and goes above the cards: the box that was just ticked stays under the pointer
+    const at = e?.target as HTMLElement | undefined;
+    const was = at?.getBoundingClientRect().top ?? 0;
     for (const t of ticks) t.box.closest('li')?.classList.remove('on');
     for (const t of ticked()) t.box.closest('li')?.classList.add('on');
     several.show(ticked().map(({ x, name }) => ({ zarr: isZarrPath(x.entry!.path), section: x.entry!.facts.section, name })));
+    const list = at?.closest('#od-samples');
+    if (list) list.scrollTop += at!.getBoundingClientRect().top - was;
   }
   async function openSeveral(l: readonly Tick[], how: How): Promise<void> {
     const mine = ++turn;
@@ -252,8 +268,8 @@ export function installCards(o: {
           'Files by name',
         ),
       ),
+      several.element, // before the cards: the keyboard gets to it without going through all of them
       cards,
-      several.element,
     );
     draw();
     sets.hidden = true;
@@ -281,7 +297,7 @@ export function installCards(o: {
     // what the picture opens: an image, or all stains of a slab
     const opens = s.stains.filter((x) => x === first || !x.entry);
     const boxOf = (x: CatalogSlab) => {
-      const words = inWords(x, meanings);
+      const words = partsInWords(x, s.stains, meanings);
       const box = h('input', { type: 'checkbox', 'aria-label': `Choose ${name}, ${words}`, onchange: showTicked });
       ticks.push({ x, box, alone: () => open(s, d, x), name: `${name}, ${words}` });
       return h('label', {}, box, words);

@@ -518,7 +518,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     onArrange: (a) => {
       session.explore = a;
       try {
-        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ group: a.group, order: a.order })); // filters are not kept
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ by: a.by })); // filters are not kept
       } catch {
         /* private mode */
       }
@@ -1040,8 +1040,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       hold();
     },
     align: {
-      images: () => shell.align?.images() ?? null,
-      run: (beside, told) => shell.align?.run(beside, told) ?? Promise.resolve({ error: 'Not here.' }),
+      images: () => shell.align?.images() ?? { shown: 'one', images: [], software: 'Not here.', hand: 'Not here.' },
+      first: () => shell.align?.first() ?? { stays: 0, moves: 0 },
+      run: (stays, moves, told) => shell.align?.run(stays, moves, told) ?? Promise.resolve({ error: 'Not here.' }),
       stop: () => shell.align?.stop(),
     },
     drawer: (state) => {

@@ -2,6 +2,7 @@
 // goes on drawing while it runs. The controls are drawn from what the registry entry declares (`run`, packages/models/src/registry.ts), not
 // written for each model. What a run finds is only proposed: the shapes stand in the first tab until the person keeps or removes them
 // (packages/app/site/trace-ui.js `proposals`). Built with createElement and textContent only: names of layers can come from links and files.
+import type { OpenImages } from '../compare/open-images.js';
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { codeLines, PYTHON_EXAMPLE, pythonSettings } from '../../../annotate/src/python-run.js';
 import { shownText } from '../../../annotate/src/project.js';
@@ -137,9 +138,11 @@ export interface RunDeps {
   busy(on: boolean): void;
   /** aligning two images that are open together (issue #654) */
   align: {
-    /** the first image, which stays, and those beside it; null: one image alone */
-    images(): { first: string; others: { beside: number; name: string }[] } | null;
-    run(beside: number, onProgress: (p: RunStep) => void): Promise<RunResult>;
+    /** the images that are open, however they are shown, and why they cannot be aligned */
+    images(): OpenImages;
+    /** the two that are chosen to begin with */
+    first(): { stays: number; moves: number };
+    run(stays: number, moves: number, onProgress: (p: RunStep) => void): Promise<RunResult>;
     stop(): void;
   };
   /** the drawer with the code opened or closed, or changed its size */
@@ -216,7 +219,6 @@ const ALIGN_ABOUT = [
   'It runs in this browser, with WebGPU where there is one. No image is sent anywhere.',
   'Our own code, after the method of FireANTs (Jena, Chaudhari, Gee, Nat Commun 2026, doi 10.1038/s41467-026-72508-3).',
 ];
-const ALONE = 'It needs two images that are open together. Choose them in Open.';
 
 /** a model that finds single objects finds thousands: one entry of the list holds them all, and a layer shows them until the person keeps them */
 export const givesLayer = (m: Pick<RunModel, 'outputs'>): boolean => m.outputs.type === 'instance';
@@ -355,13 +357,13 @@ export function runPanel(d: RunDeps): RunPanel {
   const resultBox = h('div', { id: 'hw-run-result', hidden: true }, resultText, seeBtn);
   // aligning: two images, nothing to set, and no shapes
   const aligns = () => model?.id === ALIGN;
-  const stays = h('p', { id: 'hw-run-stays' });
+  const staysSel = h('select', { id: 'hw-run-stays', onchange: () => render() });
   const movesSel = h('select', { id: 'hw-run-moves', onchange: () => render() });
   const alignBox = h(
     'section',
     { id: 'hw-run-align', hidden: true },
-    h('span', { className: 'hw-run-head' }, 'Stays'),
-    stays,
+    h('label', { htmlFor: 'hw-run-stays', className: 'hw-run-head' }, 'Stays'),
+    staysSel,
     h('label', { htmlFor: 'hw-run-moves', className: 'hw-run-head' }, 'Moves'),
     movesSel,
   );
@@ -782,7 +784,11 @@ export function runPanel(d: RunDeps): RunPanel {
   function why(): string {
     if (closed()) return closed();
     if (aligns())
-      return d.align.images() ? (d.plane() === null ? 'It aligns images in the xy plane. Show that plane to run it.' : '') : ALONE;
+      return (
+        d.align.images().software ||
+        (staysSel.value === movesSel.value ? 'Choose two different images.' : '') ||
+        (d.plane() === null ? 'It aligns images in the xy plane. Show that plane to run it.' : '')
+      );
     if (!images.length) return asking ? 'Looking at the images …' : NONE;
     if (d.plane() === null) return `${python() ? 'Python' : 'A model'} reads the xy plane. Show that plane to run it.`;
     const out = python()
@@ -845,7 +851,7 @@ export function runPanel(d: RunDeps): RunPanel {
     status.start('You can move the image.', true);
     render();
     const r = await d.align
-      .run(+movesSel.value, (p) => {
+      .run(+staysSel.value, +movesSel.value, (p) => {
         if (running !== own) return;
         status.set(p);
         Object.assign(own, { done: undefined, total: undefined }, p);
@@ -855,6 +861,7 @@ export function runPanel(d: RunDeps): RunPanel {
     status.end();
     if (running !== own) return;
     running = null;
+    ranAt = d.at(); // the two may have been opened on each other for it
     result = r;
     news = tab !== 'run' && !r.stopped;
     render();
@@ -864,11 +871,16 @@ export function runPanel(d: RunDeps): RunPanel {
     const sig = JSON.stringify(at);
     if (sig === alignSig) return;
     alignSig = sig;
-    const was = movesSel.value;
-    stays.textContent = at ? shownText(at.first, 80) : '–';
-    movesSel.replaceChildren(...(at?.others ?? []).map((q) => h('option', { value: String(q.beside) }, shownText(q.name, 80))));
-    movesSel.disabled = !at;
-    if (at?.others.some((q) => String(q.beside) === was)) movesSel.value = was;
+    const first = d.align.first();
+    for (const [s, k] of [
+      [staysSel, first.stays],
+      [movesSel, first.moves],
+    ] as const) {
+      // prettier-ignore
+      s.replaceChildren(...at.images.map((q) => h('option', { value: String(q.key) }, shownText(q.name, 80))));
+      s.disabled = !at.images.length;
+      s.value = String(k);
+    }
   }
   async function start(hook: RunHook, spec: RunLabel, own: typeof running, py: boolean, onProgress: (p: RunStep) => void) {
     const src = code();
@@ -955,7 +967,7 @@ export function runPanel(d: RunDeps): RunPanel {
     if (!models.length && hook?.ready) {
       models = [...(hook.shapeModels?.() ?? []), ALIGN_MODEL, pythonModel(EXAMPLE, PYTHON_EXAMPLE), pythonModel(OWN_CODE, '')];
       modelSel.replaceChildren(...models.map((m) => h('option', { value: m.id }, modelName(m))));
-      return choose(wanted || (d.align.images() ? ALIGN : models[0]!.id));
+      return choose(wanted || (d.align.images().shown === 'on' ? ALIGN : models[0]!.id));
     }
     buttons.forEach((b, i) => {
       const on = (i === 0) === (tab === 'list');

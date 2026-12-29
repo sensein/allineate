@@ -38,9 +38,10 @@ import {
 } from './align.js';
 import { cameraFor, MAX_VIEWS, placeOf, readArrangement, scaleBar, type Arrangement, type Place, type ViewSpec } from './arrangement.js';
 import { placedOf } from '../image-spec.js';
+import { planeName } from './open-images.js';
 import { movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match, type Side } from './match.js';
 import { outlineOf, roughFit } from './rough.js';
-import { nextStain, pickViews, relation, RELATION_TEXT, sameSection, sectionsOf, stainsAhead, tellApart, type Placed } from './together.js';
+import { nextStain, pickViews, relation, RELATION_TEXT, sameSection, sectionsOf, stainsAhead, type Placed } from './together.js';
 
 export interface OutlineLike {
   id: string;
@@ -498,29 +499,7 @@ export function installViews(o: ViewsOptions) {
     const [cx, cy] = [e.clientLeft + e.clientWidth / 2, e.clientTop + e.clientHeight / 2];
     return { to: { a: k, b: 0, c: 0, d: k, x: cx - place.x * k, y: cy - place.y * k }, r };
   }
-  /** what an image is called beside the others of its section: its stain, and what tells it from another one with the same stain */
-  const stain = (i: number): string => {
-    const p = planes()[i];
-    const twins = sameSection(placed_(), i).filter((k) => planes()[k]?.contrast === p?.contrast);
-    const file = p?.name ?? `Image ${i + 1}`;
-    if (!p?.contrast) return file;
-    return twins.length > 1
-      ? `${p.contrast} (${
-          tellApart(
-            file,
-            twins.map((k) => planes()[k]?.name ?? ''),
-          ) || file
-        })`
-      : p.contrast;
-  };
-  const name = (i: number): string => {
-    const p = planes()[i];
-    // without a stain, the file tells the images of a section apart
-    const what = p?.contrast || sameSection(placed_(), i).length > 1 ? stain(i) : '';
-    const who = new Set(placed_().map((q) => q.subject)).size > 1 ? placed_()[i]?.subject : undefined;
-    const parts = [who ?? '', p?.section !== undefined ? `Section ${p.section}` : '', what].filter(Boolean);
-    return parts.length ? parts.join(' · ') : (p?.name ?? `Image ${i + 1}`);
-  };
+  const name = (i: number): string => planeName(planes(), placed_(), i);
   /** where a view is on the page, for a person */
   function where(i: number): string {
     const r = panels.map((p) => p.panel.element.getBoundingClientRect());
@@ -542,11 +521,15 @@ export function installViews(o: ViewsOptions) {
     const out: { text: string; warn: boolean }[] = [];
     const laid = (a: number, b: number) => {
       const on = laidTogether(aligns(), a, b);
-      const rough = on && [a, b].some((k) => aligns()[k]?.how === 'outline');
-      return {
-        text: rough ? 'roughly aligned by outline' : on ? 'aligned by hand' : 'not aligned: linked by center and size',
-        warn: rough || !on,
-      };
+      const by = (how: PlaneAlign['how']) => on && [a, b].some((k) => aligns()[k]?.how === how);
+      const text = by('outline')
+        ? 'roughly aligned by outline'
+        : by('software')
+          ? 'fitted by software, not checked'
+          : on
+            ? 'aligned by hand'
+            : 'not aligned: linked by center and size';
+      return { text, warn: text !== 'aligned by hand' };
     };
     if (matching(i)) {
       const rough = laid(views[align!.view]!.plane, views[align!.on]!.plane);

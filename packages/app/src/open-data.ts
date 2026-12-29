@@ -26,7 +26,8 @@ import {
   type OpenedInfo,
   type OpenedZarr,
 } from '@allineate/readers';
-import { ordered } from './bids.js';
+import { inOrder, keyOf } from './arrange.js';
+import { arrangedBy } from './arranged-by.js';
 import {
   cutPath,
   DandiCollection,
@@ -38,7 +39,7 @@ import {
   type DandiItem,
   type Get,
 } from './dandi.js';
-import { inStackOrder, withFacts, type Facts } from './facts.js';
+import { withFacts, type Facts } from './facts.js';
 import { factsEditor } from './facts-ui.js';
 import {
   CHOSEN,
@@ -85,6 +86,8 @@ export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
 export { installAlign3dBar } from './compare/align3d-bar.js';
 export { installAutoBar } from './compare/auto-bar.js';
+export { installAlignTwo } from './compare/align-two.js';
+export { backTo, broughtBack, firstTwo, inPlace, openImages, twoOf } from './compare/open-images.js';
 export { alignFile } from './align-file.js';
 
 export interface ShownImage {
@@ -187,6 +190,9 @@ export interface Said {
   planes?: PlaneInfo[];
 }
 
+/** how the files are opened for what the person asked for */
+const SEEN = { '': undefined, layers: 'together', stack: 'apart', beside: 'apart' } as const;
+
 export function installOpenData(o: OpenDataOptions) {
   const { doc } = o;
   const get = o.get ?? getJson;
@@ -206,7 +212,7 @@ export function installOpenData(o: OpenDataOptions) {
     refuseTooLarge(files);
     if (!zarrs && typeof how !== 'object') return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
-    const z = await openOmeZarrs(files, zarrJson, undefined, how);
+    const z = await openOmeZarrs(files, zarrJson, undefined, how ?? (options.apart && 'apart'));
     const info = inKnownSpace(await known, z.opened.info);
     return {
       info,
@@ -366,8 +372,8 @@ export function installOpenData(o: OpenDataOptions) {
   const label = (i: Item) => (twice.has(i.name) ? i.path : i.name);
   let keptKey: number | null = null;
   let dir: DirHandle | null = null;
-  let sort: string | null = null;
-  let reverse = false;
+  /** how the list is arranged (arrange.ts): at first by name */
+  let by = ['path'];
   let filter = '';
   const SHOW = 200;
   const PICK = 500;
@@ -511,7 +517,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (mine.signal.aborted) return;
       renderScenes();
       if (items.some((i) => listed.get(i.id)?.facts.position !== undefined)) {
-        sort = 'position';
+        by = ['position'];
         renderList();
       }
       if (!items.length) showOthers();
@@ -748,8 +754,14 @@ export function installOpenData(o: OpenDataOptions) {
     'aria-label': 'Filter by name',
     oninput: () => ((filter = search.value.trim().toLowerCase()), (more = SHOW), renderRows()),
   });
-  const sorting = h('select', { id: 'od-sort', 'aria-label': 'Order', onchange: () => ((sort = sorting.value || null), renderRows()) });
-  const back = h('input', { type: 'checkbox', id: 'od-reverse', onchange: () => ((reverse = back.checked), renderRows()) });
+  const order = arrangedBy({
+    id: 'od-by',
+    label: (k) => (k === 'path' ? 'Name' : (collection?.properties.find((p) => p.key === k)?.label ?? k)),
+    onChange(to) {
+      by = to;
+      renderList();
+    },
+  });
   const all = h(
     'button',
     {
@@ -780,7 +792,8 @@ export function installOpenData(o: OpenDataOptions) {
         unkept.add(k);
       }
       // a stack is put together by section or position once these are known
-      if (!sort) sort = [...changes.values()].every((f) => f.position !== undefined) ? 'position' : changes.size > 1 ? 'section' : null;
+      if (by.join() === 'path')
+        by = [[...changes.values()].every((f) => f.position !== undefined) ? 'position' : changes.size > 1 ? 'section' : 'path'];
       renderList();
       void keep();
     },
@@ -806,7 +819,8 @@ export function installOpenData(o: OpenDataOptions) {
     'Show more',
   );
   listBox.append(
-    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all),
+    h('div', { className: 'od-row' }, search, all),
+    order.element,
     h('p', { className: 'od-note' }, 'Pick one image, or several to see them together.'),
     sceneBox,
     facts.element,
@@ -816,18 +830,12 @@ export function installOpenData(o: OpenDataOptions) {
     keepBox,
   );
 
-  const inOrder = (l: readonly Item[]): Item[] => {
-    const o =
-      sort === 'section' || sort === 'position' || sort === 'contrast'
-        ? inStackOrder(
-            l.map((i) => ({ path: i.path, facts: factsOf(i), i })),
-            sort,
-          ).map((x) => x.i)
-        : ordered(l, sort);
-    return reverse ? o.reverse() : o;
-  };
-  const shownItems = () => inOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
-  const inListOrder = inOrder;
+  const inListOrder = (l: readonly Item[]): Item[] =>
+    inOrder(
+      l.map((i) => ({ id: i.id, path: i.path, props: i.props, facts: factsOf(i), i })),
+      by,
+    ).map((x) => x.i);
+  const shownItems = () => inListOrder(filter ? items.filter((i) => i.path.toLowerCase().includes(filter)) : items);
   function renderList() {
     const names = new Set<string>();
     twice = new Set(items.filter((i) => names.has(i.name) || !names.add(i.name)).map((i) => i.name));
@@ -839,12 +847,10 @@ export function installOpenData(o: OpenDataOptions) {
     const have = (collection?.properties ?? []).filter(
       (p) => (p.key !== 'section' || own) && new Set(items.map((_, n) => value(n, p.key))).size > 1,
     );
-    sorting.replaceChildren(
-      h('option', { value: '' }, 'order: name'),
-      ...have.map((p) => h('option', { value: p.key }, `order: ${p.label.toLowerCase()}`)),
-    );
-    if (!have.some((p) => p.key === sort)) sort = null;
-    sorting.value = sort ?? '';
+    const can = ['path', ...have.map((p) => p.key)];
+    by = by.filter((p) => can.includes(keyOf(p)));
+    if (!by.length) by = ['path'];
+    order.show(by, can);
     renderRows();
   }
   /** the row of each image, made once: a list that arrives in parts, or is put in another order, keeps the rows and their pictures */
@@ -1028,9 +1034,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost && !(await agreed(cost))) return tell('');
       if (late()) return;
       if (cost) tell('Loading…');
-      const im: Opened = await (local
-        ? reader.open([...local], { known: r.files })
-        : openFiles(r.files, {}, how === 'layers' ? 'together' : undefined));
+      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files, {}, SEEN[how]));
       if (late()) return im.close();
       const cost_ = im.cost?.();
       if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');
@@ -1099,8 +1103,10 @@ export function installOpenData(o: OpenDataOptions) {
   /** whether the images stand side by side, and what to say when that was asked for and cannot be */
   function sideBySide(info: VolumeInfo, how: How): { beside: boolean; say: string } {
     const beside = how === 'beside' && info.shape === 'sections' && info.size[0] > 1;
-    const say = 'These images lie in one space, so they are open on each other. Switch one off and on in the list of images.';
-    return { beside, say: how === 'beside' && !beside ? say : '' };
+    // how they were placed is said with the image (laidText): here only why they do not stand side by side
+    const say =
+      'Only flat images of one kind can stand side by side, so these are open on each other. Switch one off and on in the list of images.';
+    return { beside, say: how === 'beside' && !beside && info.beside?.length ? say : '' };
   }
   async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
     if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
@@ -1610,7 +1616,7 @@ export function installOpenData(o: OpenDataOptions) {
         if (late()) return;
         refuseTooLarge(r.files);
         if (!(await may(costText(r.files))) || late()) return;
-        const im = await openFiles(r.files, {}, how === 'layers' ? 'together' : undefined);
+        const im = await openFiles(r.files, {}, SEEN[how]);
         if (late()) return im.close();
         if (!(await may(im.cost?.(), 'Open anyway')) || late()) return;
         handle?.close();

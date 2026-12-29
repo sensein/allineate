@@ -120,20 +120,21 @@ function shownAt(p: Plan, t: Six): Affine {
   ];
   return [[1, 0, 0, 0], row(y, t[3]!, t[4]!, t[5]!), row(x, t[0]!, t[1]!, t[2]!)];
 }
+/** What puts an image of this size where `matrix` puts it, as pairs of places: its corners, and where each of them lies. */
+export function handOf(matrix: Affine, [n, h, w]: Lying['size'], by?: 'software'): HandAlign {
+  const short = (v: number) => +v.toFixed(4);
+  const places = (n === 1 ? [0.5] : [0, n]).flatMap((z) => [0, h].flatMap((y) => [0, w].map((x): Place3 => [z, y, x])));
+  return {
+    kind: 'affine',
+    ...(by ? { by } : {}),
+    points: places.map((q) => [q, applied(matrix, q).map(short) as unknown as Place3]),
+  };
+}
 /** The record of the fit: the corners of the image, and where each of them lies now. */
 export function recordOf(p: Plan, t: Six, b: Lying, a: Under): HandAlign | null {
   const back = inverse(shownAt(p, t));
   if (!back) return null;
-  const matrix = compose(back, b.matrix);
-  const flat = b.size[0] === 1;
-  const short = (v: number) => +v.toFixed(4);
-  const [n, h, w] = b.size;
-  const places = (flat ? [0.5] : [0, n]).flatMap((z) => [0, h].flatMap((y) => [0, w].map((x): Place3 => [z, y, x])));
-  const hand: HandAlign = {
-    kind: 'affine',
-    by: 'software',
-    points: places.map((q) => [q, applied(matrix, q).map(short) as unknown as Place3]),
-  };
+  const hand = handOf(compose(back, b.matrix), b.size, 'software');
   return typeof fitByHand(hand, b, a) === 'string' ? null : hand;
 }
 /** The values between which a picture is spread: the darkest hundredth and the brightest one. */

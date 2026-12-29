@@ -228,6 +228,6 @@ export function readAlign(x: unknown): PlaneAlign | undefined {
     ...(scale !== 1 ? { scale } : {}),
     x: px,
     y: py,
-    how: o.how === 'outline' ? 'outline' : 'hand',
+    how: o.how === 'outline' || o.how === 'software' ? o.how : 'hand',
   };
 }

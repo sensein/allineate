@@ -606,14 +606,14 @@ const refusal = ({ parts, bytes }: ViewCost): string =>
 /**
  * The image of one OME-Zarr, or of several: slides that have nothing in common become one stack, in the order of `files`; others are open
  * together, each a layer (packages/core/src/together.ts). `how`: a link or project says that they are layers, and that the first file is the
- * first image. `scene`: a scene file says where each lies, by the id of the Zarr. With `leave`, an image that cannot be shown there is left
- * out, and `leave` is told why; without it nothing is opened then.
+ * first image. `apart`: they become a stack also when they name one space, if they are slides of one kind. `scene`: a scene file says where
+ * each lies, by the id of the Zarr. With `leave`, an image that cannot be shown there is left out, and `leave` is told why; without it nothing is opened then.
  */
 export async function openOmeZarrs(
   given: readonly FileRef[],
   get: GetJson,
   id: (text: string) => Promise<string> = sha256,
-  how?: 'together' | { scene: ReadonlyMap<string, ScenePlace>; first?: number; leave?: (file: FileRef, why: string) => void },
+  how?: 'together' | 'apart' | { scene: ReadonlyMap<string, ScenePlace>; first?: number; leave?: (file: FileRef, why: string) => void },
 ): Promise<OpenedZarr> {
   if (given.length > ZARR_LIMITS.slides)
     throw new ReadError(`${given.length} slides are too many for one stack (up to ${ZARR_LIMITS.slides})`);
@@ -661,10 +661,13 @@ export async function openOmeZarrs(
   const alike = all.every((q) => q.size[0] === 1 && q.dtype === a.dtype && q.channels.length === a.channels.length && q.rgb === a.rgb);
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
-  if (!how && alike && (many || !common)) {
+  const apart = how === 'apart' && alike;
+  if (apart || (!how && alike && (many || !common))) {
     const z = await stackOf(files, all, id);
+    // a link or a project opens them the same way
+    if (apart && common) z.opened.info.options = { apart: true };
     const pair = commonSpace(layable);
-    if (pair)
+    if (pair && !apart)
       z.opened.info.notes.push(`${pair.n} of these images name the space "${pair.space}". Open only these to see them on each other.`);
     return z;
   }
@@ -672,7 +675,7 @@ export async function openOmeZarrs(
     throw new ReadError(
       `${all.length} images are too many to open together (up to ${ZARR_LIMITS.layers}). Only slides of one kind can be more: they become a stack`,
     );
-  const { first, laid } = layTogether(layable, scene ? scene.first : how && 0);
+  const { first, laid } = layTogether(layable, scene ? scene.first : how === 'together' ? 0 : undefined);
   const places = laid.map((l) => l.matrix);
   const { voxel } = all[first]!;
   const gone = new Set<number>();

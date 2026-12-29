@@ -14,6 +14,8 @@ export interface AutoBarOptions {
   apply(beside: number, hand: HandAlign): Promise<void>;
   /** `on`: before and after are on screen, and the page hides what does not belong there; `bar`: the page makes room for the bar */
   busy(on: boolean, bar: boolean): void;
+  /** opens the brightness and colors of a layer */
+  adjust(layer: string): void;
 }
 export interface AutoJob {
   info: VolumeInfo;
@@ -42,11 +44,14 @@ export function installAutoBar(o: AutoBarOptions) {
     () => void take(),
   );
   const close = button('Close', 'ala-close', '', () => end());
-  o.bar.replaceChildren(say, h('div', { className: 'al3-row' }, part, stop, drop, keep, close), more);
+  // the brightness of each image while one looks at the result: the settings are those of the list of images
+  const own = h('input', { type: 'checkbox', id: 'ala-colors', onchange: () => (views?.colors(own.checked), tell()) });
+  const looks = h('span', { id: 'ala-looks', className: 'al3-row' });
+  o.bar.replaceChildren(say, h('div', { className: 'al3-row' }, part, stop, drop, keep, close, looks), more);
   keep.classList.add('primary');
   /** the viewer that the work is in: another image has another one */
   let views: Views | null = null;
-  let found: { beside: number; hand: HandAlign } | null = null;
+  let found: { beside: number; hand: HandAlign; job: AutoJob } | null = null;
   /** the job that waits or runs; null: none */
   let job: AutoJob | null = null;
   function look(state: '' | 'runs' | 'found' | 'no', text = '', lines: readonly string[] = []): void {
@@ -54,12 +59,21 @@ export function installAutoBar(o: AutoBarOptions) {
     part.hidden = stop.hidden = state !== 'runs';
     drop.hidden = keep.hidden = state !== 'found';
     close.hidden = state !== 'no';
+    looks.hidden = state !== 'found';
     say.textContent = text;
     more.textContent = lines.join(' ');
     more.hidden = !lines.length;
     o.busy(state === 'found', !!state);
   }
   look('');
+  /** what the colors in the two views stand for */
+  function tell(): void {
+    const n = found?.job.names;
+    if (!n) return;
+    say.textContent = own.checked
+      ? `${NOT_CHECKED} Compare before and after: "${n.own}" lies over "${n.other}".`
+      : `${NOT_CHECKED} Compare before and after: "${n.other}" is green, "${n.own}" is magenta, both together are gray.`;
+  }
   function end(): void {
     views?.close();
     views = found = job = null;
@@ -90,6 +104,10 @@ export function installAutoBar(o: AutoBarOptions) {
       look(ran ? 'no' : '', ran ? 'The view was loaded again, and nothing was changed. Press "Align automatically" again.' : '');
     },
     end,
+    /** a job waits or runs, or its result is on screen */
+    get on() {
+      return !!(job || found);
+    },
     /** says why nothing is aligned */
     refuse(text: string): void {
       if (!job && !found) look('no', text);
@@ -122,12 +140,18 @@ export function installAutoBar(o: AutoBarOptions) {
       else if ('error' in r) look('no', r.error);
       else if (r.no || !r.hand) look('no', `${r.no ?? 'No fit was found.'} Nothing was changed.`, r.say);
       else {
-        found = { beside: j.beside, hand: r.hand };
-        look(
-          'found',
-          `${NOT_CHECKED} Compare before and after: "${j.names.other}" is green, "${j.names.own}" is magenta, both together are gray.`,
-          r.say,
+        found = { beside: j.beside, hand: r.hand, job: j };
+        own.checked = false;
+        looks.replaceChildren(
+          h('label', { title: 'As in the view before, and not in green and magenta' }, own, 'Own colors'),
+          ...(['other', 'own'] as const).map((side) => {
+            return button(`Adjust ${j.names[side]}`, `ala-look-${side}`, 'Brightness and colors of this image', () =>
+              o.adjust(j.layers[side][0]!),
+            );
+          }),
         );
+        look('found', '', r.say);
+        tell();
       }
       return r;
     },

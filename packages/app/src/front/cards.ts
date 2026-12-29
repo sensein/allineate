@@ -89,11 +89,14 @@ export interface Ways {
   title: string;
   /** begins the ids of its elements */
   id: string;
+  /** the dialog with the datasets and their images as pictures: its address, or what opens it */
+  image: string | (() => unknown);
   /** a dandiset's number, or a link */
   data(what: string): unknown;
   folder(): unknown;
   project(file: File): unknown;
 }
+const OPEN = 'Open an image';
 export function waysIn(w: Ways): HTMLElement {
   const field = `${w.id}-dandi`;
   const title = `${w.id}-ways`;
@@ -125,6 +128,9 @@ export function waysIn(w: Ways): HTMLElement {
   return h(
     'section',
     { className: 'f-ways', 'aria-labelledby': title },
+    typeof w.image === 'string'
+      ? h('a', { className: 'f-button f-open', id: `${w.id}-image`, href: w.image }, OPEN)
+      : h('button', { type: 'button', className: 'f-button f-open', id: `${w.id}-image`, onclick: w.image }, OPEN),
     h('h2', { id: title }, w.title),
     form,
     h('p', {}, 'From your computer, where it stays:'),

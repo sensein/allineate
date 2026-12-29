@@ -7,7 +7,11 @@ import {
   cutOut,
   openParts,
   fitInWorker,
+  colorDisplay,
   grayShader,
+  isAsStored,
+  isColorShader,
+  isGrayShader,
   layByHand,
   type Affine,
   type FitAnswer,
@@ -60,6 +64,8 @@ export function installAutoAlign(o: {
     crossSectionScale: { value: number; restoreState(x: unknown): void };
   };
   let work: AbortController | null = null;
+  /** the two views have the colors of the person's own layers, not green and magenta */
+  let plain = false;
   let shown: {
     info: VolumeInfo;
     now: BesideImage;
@@ -142,9 +148,22 @@ export function installAutoAlign(o: {
 
   // ------------------------------------------------------------ before and after
   const copyOf = (i: number, name: string) => `${NAMES[i]}: ${name}`;
+  /** in green or magenta, with the black and white point that the person gave the image; without one, those of its values */
+  function tinted(l: LayerSpec, side: 'own' | 'other', b: Pick<BesideImage, 'dtype'>): Partial<LayerSpec> {
+    const now = (l.shaderControls ?? {}) as Record<string, unknown>;
+    const color = COLORS[side];
+    const value = { range: shown!.ranges[side] };
+    if (isColorShader(l.shader)) {
+      const d = colorDisplay(now);
+      const most = b.dtype === 'uint16' ? 65535 : 255;
+      if (isAsStored(d)) return { shaderControls: { value, color } };
+      return { shaderControls: { value: { range: [d.black * most, d.white * most] }, gamma: d.gamma, color } };
+    }
+    return { shaderControls: isGrayShader(l.shader) && now.value ? { ...now, fire: false, color } : { value, color } };
+  }
   function make(list: readonly LayerSpec[]): LayerSpec[] {
     if (!shown) return [];
-    const { info, now, next, layers, ranges } = shown;
+    const { info, now, next, layers } = shown;
     return NAMES.flatMap((_, i) =>
       (['other', 'own'] as const).flatMap((side) =>
         layers[side].flatMap((name): LayerSpec[] => {
@@ -156,11 +175,9 @@ export function installAutoAlign(o: {
               ...l,
               name: copyOf(i, name),
               source,
-              visible: true,
-              opacity: 1,
-              blend: 'additive',
-              shader: grayShader(1),
-              shaderControls: { value: { range: ranges[side] }, color: COLORS[side] },
+              ...(plain
+                ? {}
+                : { visible: true, opacity: 1, blend: 'additive', shader: grayShader(1), ...tinted(l, side, side === 'own' ? now : info) }),
             } as LayerSpec,
           ];
         }),
@@ -173,6 +190,7 @@ export function installAutoAlign(o: {
     return [names.filter((n) => !after.has(n)), names.filter((n) => after.has(n))];
   }
   function show(s: AutoStart, next: Affine, p: Plan, ranges: Ranges): void {
+    plain = false;
     const bar = viewer.uiControlVisibilityState?.showLayerPanel;
     shown = {
       info: s.info,
@@ -285,6 +303,11 @@ export function installAutoAlign(o: {
       } finally {
         work = null;
       }
+    },
+    /** `own`: the images with their own colors, as in the view before; else green and magenta */
+    colors(own: boolean): void {
+      plain = own;
+      if (shown) core.refreshViews();
     },
     /** stops the work, or ends the two views */
     close,

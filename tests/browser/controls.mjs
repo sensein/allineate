@@ -96,3 +96,8 @@ export async function key(page, sel, k) {
 export const linkWith = (url, ui) => `${url}#s=${encodeURIComponent(JSON.stringify({ v: 1, ui }))}`;
 /** run a model by its name, as deep as the page is set to: for a test that needs a result, whatever the menu offers */
 export const runNamed = (page, id) => page.evaluate((m) => { const h = window.__shell.hook(); h.setDepth(document.getElementById('depth').value); h.runModel(m); }, id);
+
+/** "Arranged by" (#269): the line as text, "Subject, -Along the brain"; a choice in the menu of a property, or in that of + (no key); its arrow */
+export const arranged = (p, id = '#hw-ex-by') => p.$$eval(`${id} .arr-one`, (l) => l.map((e) => (e.querySelector('.arr-way').getAttribute('aria-pressed') === 'true' ? '-' : '') + e.querySelector('.arr-name').textContent).join(', '));
+export const arrangeBy = async (p, key, choice, id = '#hw-ex-by') => { await p.click(key ? `${id} [data-key="${key}"] .arr-name` : `${id} .arr-add`); await p.click(`${id} .arr-menu button:has-text("${choice}")`); };
+export const turnAround = (p, key, id = '#hw-ex-by') => p.click(`${id} [data-key="${key}"] .arr-way`);

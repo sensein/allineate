@@ -27,7 +27,7 @@ export function installCompareBar(o: CompareBarOptions) {
     return b;
   });
   const flip = button('Next stain (F)', 'cmp-flip', '', () => void api()?.flip(1));
-  const alignButton = button('Align…', 'cmp-align-open', 'Lay the image of the active view on another one', () => openAlign());
+  const alignButton = button('Align…', 'cmp-align-open', 'Lay the image of the active view on another one', () => void openAlign());
   const outlines = h('input', {
     type: 'checkbox',
     id: 'cmp-outlines',
@@ -140,12 +140,20 @@ export function installCompareBar(o: CompareBarOptions) {
   /** what the last button did */
   let told = '';
   const shown = (i: ViewsInfo) => i.views.map((v) => v.plane).join();
-  function openAlign(): void {
+  /** `two`: the image that moves and the one that stays, by their planes. Left out: those of the views */
+  async function openAlign(two?: { moves: number; stays: number }): Promise<void> {
     const v = api();
     if (!v) return;
     note = { text: '', views: '' };
     told = '';
     let i = v.info();
+    if (two) {
+      if (i.views.length < 2) v.setCount(2);
+      await v.show(0, two.stays);
+      await v.show(1, two.moves);
+      v.setActive(1);
+      i = v.info();
+    }
     if (i.views.length < 2) {
       v.setCount(2);
       i = v.info();

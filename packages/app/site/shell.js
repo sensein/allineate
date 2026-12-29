@@ -381,18 +381,52 @@ const layersFor = (all, i) => { const from = all.findIndex((q) => q.beside === i
 // aligning two of them by software (#654): the button in the list and the tool in Run come to the same bar. The work and its views are in the Neuroglancer page (packages/app/src/compare/auto-views.ts)
 let autoBar = null, autoOn = null;                                               // its promise, and the bar once it is there
 const autoViews = () => { const h = hook(); return (h && h.ready && h.autoAlign) || null; };
-const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
+const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
 async function alignAuto(i, told) {
   const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image, no = !im || !im.beside || !im.beside[i] ? 'This image is not open.' : laying() || byHand.waits ? 'Finish aligning by hand first.' : ''; if (no) { bar.refuse(no); return { error: no }; }
   const all = besideLayers(im), names = namesOf(im, all), r = await bar.start({ info: im, beside: i, layers: layersFor(all, i), names: { own: names[all.findIndex((q) => q.beside === i)], other: names[0] } }, told); banner.log(`align automatically: ${r.error || r.no || (r.hand ? 'a fit was found' : 'stopped')}. ${(r.say || []).join(' ')}`, r.error ? 'error' : undefined); return r;
 }
+// "Align two images": the same button wherever images are on screen, and the tool in Run. Both have the images from one list (packages/app/src/compare/open-images.ts). Two
+// that do not lie on each other yet, such as two of a stack, are opened on each other first; `cameFrom` is the way back, and what was kept there goes along
+let layerNames = null, cameFrom = null;                                          // the module with that list, once an image is open
+const layerNamed = () => (layerNames ? Promise.resolve(layerNames) : import('./open-data.js').then((m) => { layerNames = m; if (window.__modes) window.__modes.updatePlane(); refreshTwo(); return m; }));
+const NO_IMAGES = { shown: 'one', images: [], software: 'The images are loading.', hand: 'The images are loading.' };
+let onesOf = [];
+const openOnes = () => { if (!layerNames) return NO_IMAGES; const im = current && current.image || null, slab = isSlab(current); if (onesOf[0] !== im || onesOf[1] !== slab) onesOf = [im, slab, layerNames.openImages(im, slab)]; return onesOf[2]; };
+/** the images in the views come first, the active one moves */
+const firstOnes = () => { if (!layerNames) return { stays: 0, moves: 0 }; const v = comparing() && comparing().info(), z = v ? v.views.map((q) => q.plane) : [planeNow()]; return layerNames.firstTwo(openOnes(), !v ? (openOnes().shown === 'stack' ? z : []) : v.active > 0 ? [z[0], z[v.active]] : z); };
+async function alignTwo(stays, moves, how, told) {
+  const m = await layerNamed(), c = current, im = c && c.image, all = openOnes(), no = all[how] || (stays === moves ? 'Choose two different images.' : laying() || byHand.waits || autoOn && autoOn.on ? 'Two images are being aligned already.' : ''); if (no) return { error: no };
+  let at = m.inPlace(all, stays, moves);
+  if (at === null && how === 'hand' && all.shown === 'stack') { await (await compareBar).openAlign({ stays, moves }); return {}; }
+  if (at === null) {
+    const h = hook(), v = comparing(), two = m.twoOf(im, stays, moves), from = { info: im, ng: h.core.state(), arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), aligned: !!c.aligned, corrected: !!c.corrected, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
+    await openEntry({ ...two, how: 'layers' }); if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
+    cameFrom = { ...from, pair: current }; refreshTwo(); at = 0;
+  }
+  if (how === 'hand') { const l = m.besideLayers(current.image), names = m.namesOf(current.image, l); await byHand.start(at, { own: names[l.findIndex((q) => q.beside === at)], other: names[0] }); return {}; }
+  return alignAuto(at, told);
+}
+/** what was on screen before two images were opened on each other, with the fit that was kept */
+async function goBack() {
+  const f = cameFrom, c = current; if (!f || !c || f.pair !== c) return; if (autoOn) autoOn.end();
+  const m = await layerNamed(), b = c.image.beside[0], fit = b.how === 'hand' ? m.broughtBack(f.info, f.stays, f.moves, b) : { info: f.info, say: '' }, bad = typeof fit === 'string'; if (bad && !await ask('The fit cannot be taken along:', [fit])) return;
+  const was = c.aligned; c.aligned = false; await leave(imageAt(f.info), () => openSpec(specOf(bad ? f.info : fit.info), f.ng, 'link', f.arrangement, bad ? '' : fit.say));
+  if (current === c) { c.aligned = was; return; } if (!current) return; current.corrected = f.corrected; current.aligned = f.aligned || !bad && fit.info !== f.info; if (f.before) cameFrom = { ...f.before, pair: current }; refreshTwo();
+}
 const alignRun = {
-  images() { const im = current && current.image; if (!im || !im.beside || !im.beside.length) return null; if (!layerNames) return null; const all = layerNames.besideLayers(im), names = layerNames.namesOf(im, all); return { first: names[0], others: all.flatMap((q, k) => (q.beside === undefined ? [] : [{ beside: q.beside, name: names[k] }])) }; },
-  run: (i, told) => alignAuto(i, (p) => told(p.step === 'read' ? p : { step: 'align', done: p.done, total: 1 })).then((r) => (r.stopped || r.error ? r : { lines: r.no ? [`${r.no} Nothing was changed.`, ...r.say] : ['Fitted by software, not checked. Compare before and after beside this panel, then keep it or drop it.', ...r.say] })),
+  images: openOnes, first: firstOnes,
+  run: (stays, moves, told) => alignTwo(stays, moves, 'software', (p) => told(p.step === 'read' ? p : { step: 'align', done: p.done, total: 1 })).then((r) => (r.stopped || r.error ? r : { lines: r.no ? [`${r.no} Nothing was changed.`, ...r.say] : ['Fitted by software, not checked. Compare before and after beside this panel, then keep it or drop it.', ...r.say] })),
   stop: () => { if (autoOn) autoOn.end(); },
 };
-let layerNames = null;                                                           // the module with the names of the images, once an image has others beside it
-const layerNamed = () => import('./open-data.js').then((m) => { layerNames = m; if (window.__modes) window.__modes.updatePlane(); });
+const twoSlot = document.createElement('span');                                  // its place in the line over a slab
+let twoBar = null;
+/** the button stands under an opened image, and over a slab */
+function refreshTwo() {
+  if (!layerNames || !current) return;
+  twoBar ||= layerNames.installAlignTwo({ images: openOnes, first: firstOnes, back: () => (cameFrom && cameFrom.pair === current ? cameFrom.text : ''), goBack: () => void goBack(), start: async (stays, moves, how) => (await alignTwo(stays, moves, how)).error || '' });
+  const into = current.image ? $('planebar') : twoSlot; if (twoBar.element.parentElement !== into) into.append(twoBar.element); twoBar.refresh();
+}
 const byHand = {
   async start(i, names) { const bar = await alignTools(), { besideLayers } = await import('./open-data.js'), c = current; if (!c || !c.image || !c.image.beside) return; if (autoOn) autoOn.end();
     const im = c.image, layers = layersFor(besideLayers(im), i), there = () => { const v = autoViews(); return !!v && v.loaded(layers.own) && v.loaded(layers.other); }, WAITS = 'The images are still loading. Aligning starts when they are there.';   // it takes the place of the line on how a tool works, which is also at the top
@@ -403,7 +437,7 @@ const byHand = {
   async save(i) { const { alignFile } = await import('./open-data.js'), im = current && current.image, f = im && alignFile(im, i); if (!f) return; const short = (n) => n.replace(/\.ome\.zarr$/, '').replace(/[^\w+-]+/g, '-').slice(0, 80), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(f, null, 2)], { type: 'application/json' })); a.download = `${short(im.beside[i].name)}_to_${short(im.name)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
-const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (autoOn) autoOn.refresh(); if (info && info.beside && !layerNames) void layerNamed(); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
+const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (autoOn) autoOn.refresh(); void layerNamed().then(refreshTwo); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
 const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }, null, 'link', im.beside ? { views: Array.from({ length: Math.min(4, im.info.size[0]) }, (_, plane) => ({ plane })), active: 0 } : null), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, project: (f) => window.__project.load(f), open: { slab: (c) => openCard(openSample, c), image: (c) => openCard(openEntry, c) }, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
@@ -512,10 +546,10 @@ function fitResults(h) {
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
+const setBar = installSetBar({ bar: $('setbar'), more: twoSlot, has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set && h && h.sets && h.sets.on && h.sets.colored() ? inColors(set) : set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
-function refreshSets() { setBar.refresh(); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
+function refreshSets() { setBar.refresh(); if (isSlab(current)) void layerNamed().then(refreshTwo); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }
 // The MRI of the same brain and the photo of the section in the space of a slab: slab-places.json and photo-places.json say where they lie, and are read once, when a slab of
 // that brain is on screen. The photo itself is read when a view shows it.
 let places = null, photoPlaces = null, placesAsked = null, placesFailed = {};
@@ -628,7 +662,7 @@ async function showPlanes() {
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf(ax || 'z')] ?? 0))) : 0, px = (im.planes && im.planes[z] && im.planes[z].pixel) ?? im.voxel[2];
   // of images that are open together the finest one in the middle of the view is named, and beside it the first, whose size the button corrects
   const on = new Set(im.beside && names.length ? h.core.layers().filter((l) => l.visible !== false && l.opacity !== 0).map((l) => l.name) : []), px3 = im.beside && names.length ? pixelsAt(im, ['z', 'y', 'x'].map((k) => h.core.position()[names.indexOf(k)] ?? 0), (l) => on.has(l)) : null, fine = px3 && px3.finest && px3.finest.beside >= 0 ? px3.finest : null, size = (u) => `${+u.toPrecision(4)} µm per pixel`, cut = (n) => (n.length > 30 ? `${n.slice(0, 29)}…` : n);
-  const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
+  const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key; if (compareBar && !comparing()) void compareBar.then((b) => b.refresh());   // an image after a stack: the views of the stack are gone
   $('plane-text').textContent = ax === 'z' && n > 1 ? planeText(im, z).replace(/^Plane \d+ \(0–\d+\)(: )?/, '') : n > 1 || !ax ? '' : im.name; $('plane-text').hidden = !$('plane-text').textContent; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-fine').hidden = !fine; $('plane-fine').textContent = fine ? `${cut(fine.name)}: ${size(fine.um)}${fine.file ? `, ${+fine.file.toPrecision(4)} by its file` : ''}` : ''; $('plane-fine').title = fine ? `The finest image in the middle of the view: ${fine.name}` : '';
   $('plane-size').textContent = `${px3 ? `${cut(px3.first.name)}: ` : ''}${px === null ? 'Pixel size not known: set it' : size(px)}`; $('plane-size').classList.toggle('missing', px === null);
@@ -1693,7 +1727,7 @@ else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.view
   const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text);
   sayOver(startNote);
 }
-else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); }   // the address names nothing to open: no image data is read
+else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); if (q.get('open') === 'image') (await dataPanel()).open(); }   // the address names nothing to open: no image data is read. ?open=image, from the front page: the dialog with the pictures
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }
 } finally { firstView ??= opens; startOver = true; started(); }   // a review set, a list, ?data=: what is open at the end

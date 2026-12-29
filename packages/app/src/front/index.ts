@@ -137,6 +137,7 @@ function page(f: Featured | null): HTMLElement {
         waysIn({
           title: 'Open something else',
           id: 'f',
+          image: '?app=explore&open=image',
           data: openData,
           folder: async () => void (await (await enter()).__shell?.dataPanel())?.open('', 'here'),
           project: loadProject,
