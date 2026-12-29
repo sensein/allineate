@@ -78,7 +78,7 @@ describe('onnx helpers', () => {
     expect(k[4]).toBeCloseTo(0.39894, 4);
     expect(k.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
     const bimodal = [...Array(500).fill(1), ...Array(500).fill(5)].map((x, i) => x + (i % 7) * 0.01);
-    expect(otsu(bimodal)).toBeCloseTo(1.0555078125, 10); // allineate.snapshot.otsu on the same values
+    expect(otsu(bimodal)).toBeCloseTo(1.0555078125, 10); // anyzoom.checks.snapshot.otsu on the same values
     expect(percentilesSorted([1, 2, 3, 4], [0, 50, 100, 25])).toEqual([1, 2.5, 4, 1.75]);
   });
   it('acquisition reference: median and robust scale of the tissue above the Otsu threshold', () => {

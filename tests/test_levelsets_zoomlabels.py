@@ -1,6 +1,7 @@
 """Issue #209 stage 1: cell-density channel, density-named gray/white matter, depth bands from the density profile,
 per-zoom availability and ignore masks, and the density phantom."""
 import numpy as np
+from levelset_scores import zoom_labels_of_phantom
 
 from allineate.levelsets import density as D
 from allineate.levelsets import phantom as PH
@@ -166,12 +167,8 @@ def test_density_phantom_small():
 
 
 def test_end_to_end_phantom():
-    from allineate.levelsets import zoomlabels_eval as E
-    rows, out = E.phantom_case(0, "crown")
-    r = {(x["task"], x["method"]): x for x in rows}
-    new = r[("coarse GM/WM", "new (density split, density naming)")]
-    assert new["wm_named"] and new["balanced_accuracy"] > 0.9
-    assert r[("depth bands", "new (density change points)")]["balanced_accuracy"] > 0.8
+    _, _, score = zoom_labels_of_phantom(0, "crown")
+    assert score["wm_named"] and score["coarse"] > 0.9 and score["bands"] > 0.8
 
 
 def test_vasculature_stain_gets_tissue_only():
@@ -227,10 +224,8 @@ def test_split_test_needs_a_real_and_deep_difference():
 
 
 def test_no_white_matter_phantom_is_not_named():
-    from allineate.levelsets import zoomlabels_eval as E
-    rows, out = E.phantom_case(0, "crown", nowm="homogeneous")
-    new = [r for r in rows if r["method"].startswith("new")][0]
-    assert not new["wm_named"] and out["new"]["naming"]["validated"] is False
+    _, new, score = zoom_labels_of_phantom(0, "crown", thickness_um=1e6)  # one band of gray matter over the whole tissue
+    assert not score["wm_named"] and new["naming"]["validated"] is False
 
 
 def test_gray_white_unavailable_by_default():

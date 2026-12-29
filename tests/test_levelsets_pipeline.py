@@ -2,6 +2,7 @@
 sets (multiphase Chan-Vese, geodesic active contour, edge band, nesting) and the artifact phantom."""
 import numpy as np
 import pytest
+from levelset_scores import score_labels
 
 from allineate.levelsets import core as L
 from allineate.levelsets import features as FE
@@ -251,8 +252,8 @@ def test_name_classes_follows_the_stain_rule():
 def test_new_pipeline_beats_the_old_one_on_the_artifact_phantom(ph, run):
     sp = np.asarray(ph["spacing"])
     old = PL.old_view(ph["l"], sp)
-    so = PL.score_labels(ph["labels"], old["labels"], ph["sd_pial"], ph["sd_wm"], old["phi_wm"], sp)
-    sn = PL.score_labels(ph["labels"], PL._labels_new(run), ph["sd_pial"], ph["sd_wm"], run["result"]["phi_wm"], sp)
+    so = score_labels(ph["labels"], old["labels"], ph["sd_pial"])
+    sn = score_labels(ph["labels"], PL._labels_new(run), ph["sd_pial"])
     assert sn["rim_called_wm"] < 0.05 < so["rim_called_wm"]
     assert sn["balanced_accuracy"] > so["balanced_accuracy"]
     assert run["result"]["record"]["white_matter"] == "white_matter"
@@ -300,17 +301,6 @@ def test_draw_geometry_varies_per_seed_and_is_reproducible():
     assert 150.0 <= sh["thickness_um"] <= 450.0 and 100.0 <= a["edge_um"] <= 1000.0
     ph = PH.artifact_phantom(seed=3, **sh)
     assert (ph["labels"] == 2).any() and ph["seam_rows"] == sh["seam_rows"]
-
-
-def test_summarize_phantom_drops_nan_and_counts_withheld():
-    pc = {k: dict(recall=0.9, f1=0.9) for k in PL.CLASS_NAMES}
-    base = dict(artifacts="x", variant="v", per_class=pc, rim_called_wm=0.0, wm_boundary_um=dict(mean=100.0),
-                contour=dict(edge_parallel=0.1, seam_parallel=0.0), gm_wm_balanced_accuracy=0.9, gm_wm_macro_f1=0.9)
-    rows = [dict(base, balanced_accuracy=0.9, mcc=0.8, summary_withheld=None),
-            dict(base, balanced_accuracy=float("nan"), mcc=None, summary_withheld="thin class")]
-    (s,) = PL.summarize_phantom(dict(rows=rows))
-    assert s["balanced_accuracy"]["mean"] == pytest.approx(0.9) and s["balanced_accuracy"]["n"] == 1
-    assert s["withheld"] == 1 and s["seeds"] == 2
 
 
 def test_normalize_uses_a_given_tissue_mask(ph):

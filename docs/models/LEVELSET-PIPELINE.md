@@ -1,5 +1,9 @@
 # A level-set pipeline: normalization, features, region-based evolution (issue #188)
 
+> The programs that made these numbers (the phantom and view benchmarks and their command line) left with the snapshot bank and are no longer in this repository. They are in its
+> [history up to commit `0897a222`](https://github.com/sensein/allineate/tree/0897a222972931e7e2b89e2909b82ee2ffa35f4a/src/allineate/levelsets), and the commands below work there.
+> The level sets themselves are in `src/allineate/levelsets/`.
+
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
 Follow-up to [LEVELSETS.md](LEVELSETS.md) (#156) and [CONTRAST.md](CONTRAST.md) (#180, #187). The earlier level
