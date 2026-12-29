@@ -2,7 +2,7 @@
 // small picture is on screen or when it is chosen. Nothing leaves the computer. Two ways in: a directory handle (Chrome, Edge), which the
 // browser can keep for the next visit, and the files of a folder input (Firefox, Safari).
 import type { Collection, CollectionItem, FileRef, PlaneInfo, ResolvedItems } from '@hwseg/core';
-import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { bidsProperties, IMAGE_PROPERTIES, inheritedFrom } from './bids.js';
 import { guessFacts } from './facts.js';
 import { baseName, folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
@@ -77,14 +77,13 @@ export const isProject = (name: string) => /\.(json|zip)$/i.test(name);
  * Side files that could belong to either of them are left out, since a wrong pixel size would not be noticed.
  */
 function apart(files: readonly FolderFile[]): FolderFile[] {
-  const stem = (f: FolderFile) => f.path.replace(/\.[^.]*$/, '');
   const count = new Map<string, number>();
   for (const f of files) count.set(f.path, (count.get(f.path) ?? 0) + 1);
-  const twice = new Set(files.filter((f) => count.get(f.path)! > 1).map(stem));
-  if (!twice.size) return [...files];
+  const twice = [...count.keys()].filter((p) => count.get(p)! > 1);
+  const unsure = new Set(twice.flatMap((p) => (/\.json$/i.test(p) ? [p] : inheritedFrom(p, [...count.keys()]))));
   const seen = new Map<string, number>();
   return files
-    .filter((f) => !/\.json$/i.test(f.path) || !twice.has(stem(f)))
+    .filter((f) => !unsure.has(f.path))
     .map((f) => {
       const n = seen.get(f.path) ?? 0;
       seen.set(f.path, n + 1);
