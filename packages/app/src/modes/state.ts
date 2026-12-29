@@ -2,7 +2,7 @@
 // per-mode state, section 9), what a mode switch does to the Neuroglancer layout and chrome (section 6), the Annotate
 // palette keys and the blind rule. No DOM, no viewer: unit
 // tested in node (packages/app/test/modes.test.ts); the DOM side is ui.ts.
-import type { Arrangement } from '../arrange.js';
+import { keyOf } from '../arrange.js';
 import type { Layout, UiVisibility } from '../../../core/src/layout.js';
 
 export const MODES = ['explore', 'annotate', 'review'] as const;
@@ -49,14 +49,16 @@ export interface ReviewLinkState {
   i: number;
 }
 
-/** what Explore's list can be grouped and ordered by (#272); the first order is where it starts */
-export const EXPLORE_GROUPS = ['dataset', 'subject', 'contrast', 'region', 'month'] as const;
-/** where the browser keeps the person's groups and order */
+/** what Explore's list can be arranged by (#269), and how it starts */
+export const EXPLORE_BY = ['dataset', 'subject', 'contrast', 'region', 'position', 'date', 'section'] as const;
+const FIRST_BY = 'position';
+/** where the browser keeps the person's arrangement */
 export const ARRANGE_KEY = 'hw-explore-arrange';
-export const EXPLORE_ORDERS = ['position', 'section', 'date'] as const;
 export const EXPLORE_FILTERS = ['dataset', 'subject', 'contrast', 'region', 'text'] as const;
 /** how Explore's list stands, as a link gives it: `ui.explore`, or `?explore=` for the list without a view (entries: entries.ts) */
-export interface ExploreList extends Arrangement {
+export interface ExploreList {
+  /** an Arrangement (arrange.ts) */
+  by: string[];
   filter: Partial<Record<(typeof EXPLORE_FILTERS)[number], string>>;
 }
 
@@ -77,7 +79,7 @@ export function newSession(mode: ModeName = 'explore'): ModeSession {
     layouts: {},
     annotate: { ...DEFAULT_ANNOTATE },
     review: null,
-    explore: { group: [], order: EXPLORE_ORDERS[0], filter: {} },
+    explore: { by: [FIRST_BY], filter: {} },
   };
 }
 
@@ -125,8 +127,8 @@ export function decodeModes(ui: unknown, search: string): DecodedModes {
   const seed = int(rv.seed, 0, 2 ** 31 - 1);
   if (seed !== null) session.review = { seed, i: int(rv.i, 0, 9999) ?? 0 };
   const ex = obj(u.explore ?? parsed(q.get('explore')));
-  session.explore.group = [...new Set(strings(ex.group))].filter((k) => (EXPLORE_GROUPS as readonly string[]).includes(k)).slice(0, 2);
-  session.explore.order = EXPLORE_ORDERS.find((k) => k === ex.order) ?? EXPLORE_ORDERS[0];
+  const by = strings(ex.by).filter((p) => (EXPLORE_BY as readonly string[]).includes(keyOf(p)));
+  if (by.length) session.explore.by = by.filter((p, i) => by.findIndex((q) => keyOf(q) === keyOf(p)) === i);
   const wanted = obj(ex.filter);
   for (const k of EXPLORE_FILTERS) {
     const v = wanted[k];
@@ -155,10 +157,9 @@ export function decodeAnnotate(x: unknown, base: AnnotateState = DEFAULT_ANNOTAT
 export function encodeModes(s: ModeSession): Record<string, unknown> {
   const out: Record<string, unknown> = { app: s.mode, annotate: { ...s.annotate } };
   if (s.review) out.review = { ...s.review };
-  const { group, order, filter } = s.explore;
+  const { by, filter } = s.explore;
   const filtered = Object.keys(filter).length > 0;
-  if (group.length || order !== EXPLORE_ORDERS[0] || filtered)
-    out.explore = { group: [...group], order, ...(filtered ? { filter: { ...filter } } : {}) };
+  if (by.join() !== FIRST_BY || filtered) out.explore = { by: [...by], ...(filtered ? { filter: { ...filter } } : {}) };
   return out;
 }
 
