@@ -1,7 +1,8 @@
-# Prettier formats the TypeScript workspace only; the pilot (demo/, Python, data) keeps its own style until it is migrated.
+# Prettier formats the TypeScript workspace only; the older code (the page in packages/app/site/, Python, data) keeps its own style until it is migrated.
 *
 !packages/
 !packages/**
+packages/app/site/
 !types/
 !types/**
 !scripts/
@@ -30,7 +31,7 @@
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
-!tsconfig.demo.json
+!tsconfig.site.json
 !package.json
 !.prettierrc.json
 # generated reference data (minified JSON)

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { presetShader } from '@hwseg/core';
+import { presetShader } from '@allineate/core';
 import { schemaErrors } from '../../annotate/test/jsonschema-lite.js';
 import { joinDatasets, LIST, readDatasets } from '../../../scripts/datasets.mjs';
 import { parseEntries, parseIndex } from '../src/entries.js';
@@ -104,17 +104,17 @@ describe('the form of a dataset file', () => {
 describe('what the dataset files name', () => {
   it('files are there', () => {
     for (const [id, d] of all) {
-      if (d.entries) expect([id, there(`demo/collections/${d.entries}`)]).toEqual([id, true]);
+      if (d.entries) expect([id, there(`datasets/collections/${d.entries}`)]).toEqual([id, true]);
       const named = [d.listing?.snapshot, d.front?.picture?.src, ...Object.values(d.features ?? {}).map((x) => x.file)];
-      for (const f of named) if (f) expect([id, f, there(`demo/${f}`)]).toEqual([id, f, true]);
+      for (const f of named) if (f) expect([id, f, there(`packages/app/site/${f}`)]).toEqual([id, f, true]);
     }
   });
   it('the image to start with is in the list', () => {
     for (const [id, d] of all) {
       if (!d.first) continue;
       const { path, subject, sample, contrast } = d.first;
-      const images = d.entries ? parseEntries(json(`demo/collections/${d.entries}`), id).entries : [];
-      const live = d.listing?.snapshot ? parseCatalog(json(`demo/${d.listing.snapshot}`)).slabs : [];
+      const images = d.entries ? parseEntries(json(`datasets/collections/${d.entries}`), id).entries : [];
+      const live = d.listing?.snapshot ? parseCatalog(json(`packages/app/site/${d.listing.snapshot}`)).slabs : [];
       const found = path
         ? images.filter((e) => e.path === path)
         : live.filter((s) => s.sub === subject && s.sample === sample && s.stain === contrast);
@@ -127,12 +127,12 @@ describe('what the dataset files name', () => {
     for (const [id, d] of views) {
       const { sub, sample, stain, image } = d.front!.view!.ui;
       if (image) {
-        const own = d.entries ? parseEntries(json(`demo/collections/${d.entries}`), id).entries : [];
+        const own = d.entries ? parseEntries(json(`datasets/collections/${d.entries}`), id).entries : [];
         const files = own.flatMap((e) => ('assets' in e.open ? e.open.assets : []).map((a) => `${a.dandiset}/${a.path}`));
         expect(image.files.length).toBeGreaterThan(0);
         for (const f of image.files) expect([id, f.path, files.includes(`${f.dandiset}/${f.path}`)]).toEqual([id, f.path, true]);
       } else {
-        const live = d.listing?.snapshot ? parseCatalog(json(`demo/${d.listing.snapshot}`)).slabs : [];
+        const live = d.listing?.snapshot ? parseCatalog(json(`packages/app/site/${d.listing.snapshot}`)).slabs : [];
         const found = live.filter((s) => s.sub === sub && s.sample === sample && s.stain === stain);
         expect([id, sub, sample, stain, found.length]).toEqual([id, sub, sample, stain, 1]);
       }
@@ -149,9 +149,9 @@ describe('what the dataset files name', () => {
   });
 });
 
-describe('demo/collections/index.json', () => {
+describe('datasets/collections/index.json', () => {
   it('is what the build joins from the files', () => {
-    expect(text(LIST) === joinDatasets(files), 'datasets/ and the list differ: run `npm run build` and commit the result').toBe(true);
+    expect(text(LIST) === joinDatasets(files), 'datasets/ and the list differ: run `npm run build`').toBe(true);
   });
   it('differs as soon as a file does', () => {
     const changed = structuredClone(files);
@@ -187,7 +187,7 @@ describe('demo/collections/index.json', () => {
 // Explore still has these in its code (issue #375, step 3). Until it reads the file, both must say the same.
 describe('DANDI:000108, as Explore has it built in', () => {
   const d = slabs as DatasetFile;
-  const cat = parseCatalog(json(`demo/${d.listing!.snapshot}`));
+  const cat = parseCatalog(json(`packages/app/site/${d.listing!.snapshot}`));
   /** the values of `first`, in their order, then the others by name */
   const byFile = (key: string, of: DatasetFile = d) => {
     const first = of.properties?.find((p) => p.key === key)?.first ?? [];
@@ -204,7 +204,7 @@ describe('DANDI:000108, as Explore has it built in', () => {
   });
   it('so do the contrasts of the other datasets', () => {
     for (const [id, x] of all.filter(([, q]) => q.entries)) {
-      const said = each(parseEntries(json(`demo/collections/${x.entries}`), id).entries.map((e) => e.facts.contrast!));
+      const said = each(parseEntries(json(`datasets/collections/${x.entries}`), id).entries.map((e) => e.facts.contrast!));
       expect([id, ...[...said].sort(byFile('contrast', x))]).toEqual([id, ...[...said].sort(stainOrder)]);
       expect([id, said]).toEqual([id, expect.arrayContaining((x.contrasts ?? []).map((c) => c.id))]);
     }

@@ -1,7 +1,7 @@
 // A folder on the computer without a page (issue #269): reading names, sections and contrasts, side files, and finding a project's files again.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { FileRef, VolumeInfo } from '@hwseg/core';
+import type { FileRef, VolumeInfo } from '@allineate/core';
 import { guessFacts, inStackOrder, namePattern, patternSample, positionsFrom, said, withFacts } from '../src/facts.js';
 import {
   findAgain,
@@ -209,6 +209,35 @@ describe('a folder', () => {
       ['DF/s1.tif', 3],
     ]);
   });
+  it('files chosen one by one may have the same name: each keeps its own place and content', async () => {
+    const f = (n: string, t: string) => new File([t], n);
+    const c = new FolderCollection(
+      folderOfFiles([f('image.tif', 'one'), f('image.tif', 'other'), f('b.tif', 'b'), f('my.zip', 'z')]),
+      tools,
+    );
+    const l = await all(c);
+    expect(l.map((i) => [i.name, i.path, i.size])).toEqual([
+      ['image.tif', 'image.tif', 3],
+      ['b.tif', 'b.tif', 1],
+      ['image.tif', 'same name B/image.tif', 5],
+    ]);
+    expect(l.every((i) => i.props.section === undefined)).toBe(true);
+    expect(await Promise.all((await c.resolve(l)).local!.map((x) => x.text()))).toEqual(['one', 'b', 'other']);
+    expect(c.projects).toEqual(['my.zip']);
+  });
+  it('a side file that could belong to either of two files with one name says nothing about them', async () => {
+    const f = (n: string, t: string) => new File([t], n);
+    const pixels = async (...files: File[]) => {
+      const c = new FolderCollection(folderOfFiles(files), tools);
+      return (await c.resolve(await all(c))).planes.map((p) => p.pixel);
+    };
+    const size = '{"PixelSize":[0.5,0.5]}';
+    expect(await pixels(f('scan.ome.tif', 'one'), f('scan.json', size))).toEqual([0.5]);
+    expect(await pixels(f('scan.ome.tif', 'one'), f('scan.ome.tif', 'other'), f('scan.json', size))).toEqual([undefined, undefined]);
+    const png = 'sub-1_sample-2_SEM.png';
+    expect(await pixels(f(png, 'one'), f(png, 'other'), f('sub-1_SEM.json', size))).toEqual([undefined, undefined]);
+    expect(await pixels(f('scan.tif', 'one'), f('scan.json', size), f('scan.json', '{"PixelSize":[2,2]}'))).toEqual([undefined]);
+  });
   it('finds the files of a project again: same place, another folder above or below, never another content', async () => {
     const want = await Promise.all(
       [
@@ -276,9 +305,9 @@ describe('a project with images of a folder', () => {
       ],
     };
     expect([0, 1, 2].map((z) => planeText(w, z))).toEqual([
-      'Plane 1 of 3: section 1, A/s1.tif',
-      'Plane 2 of 3: section 1, B/s1.tif',
-      'Plane 3 of 3: section 2',
+      'Plane 0 (0–2): section 1, A/s1.tif',
+      'Plane 1 (0–2): section 1, B/s1.tif',
+      'Plane 2 (0–2): section 2',
     ]);
   });
   it('is not trusted', () => {

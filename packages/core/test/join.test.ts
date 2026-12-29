@@ -1,4 +1,4 @@
-// Strips of a slab at corrected places (packages/core/src/join.ts, Slab.joined in demo/zarr.js), issue #295: one made-up tissue is
+// Strips of a slab at corrected places (packages/core/src/join.ts, Slab.joined in packages/app/site/zarr.js), issue #295: one made-up tissue is
 // imaged in two stains by three strips each, which lie elsewhere than stated. Joined, both must show that tissue without a break or a
 // double, and at the same place.
 import fs from 'node:fs';
@@ -387,23 +387,26 @@ describe('names', () => {
     expect(parseSlabId(`${id(0)}~j`)).toEqual({ ids: [id(0)], seams: false, even: true, joined: true });
     expect(parseSlabId(`${id(0)}~e`)).toBeNull();
     expect(checkSlabId(`${id(0)}~j`)).toMatchObject({ joined: true });
+    expect(slabVolumeId([id(0), id(1)], 'places')).toBe(`${id(0)}+${id(1)}~p`); // stored counts, at corrected places
+    expect(parseSlabId(`${id(0)}~p`)).toEqual({ ids: [id(0)], seams: false, even: false, joined: true });
     const layer = (v: string) => [{ type: 'image', name: 'a', source: `precomputed://https://x.org/virtual/slab/${id(0)}+${id(1)}${v}` }];
     expect(imageSource(layer('~j'))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false, joined: true });
+    expect(imageSource(layer('~p'))).toMatchObject({ joined: true });
     expect(imageSource(layer(''))).toEqual({ ids: [id(0), id(1)], virtual: true, seams: false });
   });
 });
 
-describe('demo/collections/index.json', () => {
+describe('datasets/collections/index.json', () => {
   it('the views of the front page name slabs that the page can open', () => {
-    const text = fs.readFileSync(new URL('../../../demo/collections/index.json', import.meta.url), 'utf8');
+    const text = fs.readFileSync(new URL('../../../datasets/collections/index.json', import.meta.url), 'utf8');
     const ids = [...text.matchAll(/virtual\/slab\/([^"/|]+)/g)].map((m) => m[1]!);
     expect(ids.length).toBeGreaterThan(0);
     for (const v of ids) expect(checkSlabId(v), v.slice(-4)).not.toBeNull();
   });
 });
 
-describe('demo/joins.json', () => {
-  const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL('../../../demo/' + f, import.meta.url), 'utf8'));
+describe('packages/app/site/joins.json', () => {
+  const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/' + f, import.meta.url), 'utf8'));
   const t = checkJoins(read('joins.json'));
   const list = read('assets.json') as JoinAsset[];
   it('names images of the app only, and every entry can be used', () => {
@@ -438,7 +441,7 @@ describe('demo/joins.json', () => {
   });
 });
 
-describe('Python (hwseg.places) and this module', () => {
+describe('Python (allineate.places) and this module', () => {
   // tests/test_strip_places.py checks the same numbers
   const { slabs } = JSON.parse(fs.readFileSync(new URL('fixtures/strip-places.json', import.meta.url), 'utf8')) as {
     slabs: {

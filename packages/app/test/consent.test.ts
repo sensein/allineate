@@ -1,7 +1,7 @@
 // Consent for parts of a link in the review panel (packages/app/src/consent.ts, issue #119): what a layer asks for, one decision
 // per layer that covers exactly the text shown, and how an allowed layer joins the view on screen.
 import { describe, expect, it } from 'vitest';
-import { layersWithPageToken, sanitizeState, STATE_LIMITS, type LayerSpec, type SanitizeContext } from '@hwseg/core';
+import { layersWithPageToken, sanitizeState, STATE_LIMITS, type LayerSpec, type SanitizeContext } from '@allineate/core';
 import {
   ConsentRecord,
   addAllowed,
@@ -17,7 +17,6 @@ const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const ctx: SanitizeContext = {
   site: 'https://site.example/app/',
   zarrIds: new Set([A]),
-  models: new Set(),
   stains: new Set(['YO']),
 } as unknown as SanitizeContext;
 const SHADER = 'void main() { setColor(vec3(1.0, 0.0, 0.0)); }';

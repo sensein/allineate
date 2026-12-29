@@ -1,5 +1,5 @@
 // The URL hash of a Neuroglancer page is kept from Neuroglancer until the hook has checked it (packages/core/src/hash-gate.ts,
-// issues #69, #120): the hash a page is opened with, and every change after that. The browser side: demo/test/state_guard_test.mjs.
+// issues #69, #120): the hash a page is opened with, and every change after that. The browser side: tests/browser/state_guard_test.mjs.
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -98,6 +98,40 @@ describe('the hash a page is opened with (issue #120)', () => {
     expect(again.__hwOpenedAt).toBe(PAGE + LINK);
     expect(install(win(PAGE + '#!{}', { state: first.history.state })).opened).toBe('#!{}');
     expect(install(win(PAGE, { state: { hwOpened: 7 } })).opened).toBeNull();
+  });
+});
+
+describe('while Neuroglancer starts (issue #568)', () => {
+  it('it writes no address, so a page that loads again then finds the view it was opened with; our own scripts do', () => {
+    const shell = { __shell: {}, location: { origin: new URL(SITE).origin } };
+    const checked = () => win(`${PAGE}?embedded=1${LINK}`, { parent: shell, src: `ng/index.html?embedded=1${LINK}` });
+    for (const [w, hash] of [
+      [win(PAGE + LINK), ''],
+      [checked(), LINK],
+    ] as const) {
+      const gate = install(w);
+      w.history.replaceState(null, '', '#!%7B%7D'); // as Neuroglancer writes it
+      expect([gate.starts, w.location.hash]).toEqual([true, hash]);
+      if (gate.opened) expect(install(win(PAGE, { state: w.history.state })).opened).toBe(LINK);
+      w.history.replaceState(null, '', PAGE + OTHER);
+      expect(w.location.hash).toBe(OTHER);
+      gate.starts = false; // the hook, once Neuroglancer has the view
+      w.history.replaceState(null, '', LINK);
+      expect(w.location.hash).toBe(LINK);
+    }
+  });
+  it('a reload that was asked for right before its first address still finds the view', () => {
+    const w = win(PAGE + LINK);
+    install(w).starts = false;
+    w.history.replaceState(null, '', OTHER); // Neuroglancer, while the browser already loads PAGE again
+    expect(w.location.hash).toBe(OTHER);
+    expect(install(win(PAGE, { state: w.history.state })).opened).toBe(OTHER);
+  });
+  it('a page that was opened without a view writes at once', () => {
+    const w = win(PAGE);
+    install(w);
+    w.history.replaceState(null, '', LINK);
+    expect(w.location.hash).toBe(LINK);
   });
 });
 
@@ -205,7 +239,7 @@ describe('a changed hash (issue #69)', () => {
       [embedded, LINK],
     ] as const) {
       const gate = install(w);
-      w.history.replaceState(null, '', OTHER); // no event yet
+      w.history.replaceState(null, '', withoutHash(w.location.href) + OTHER); // no event yet
       expect(neuroglancerReads(w)).toBe(reads);
       expect(gate.hash).toBe(OTHER); // for the hook
     }
@@ -231,8 +265,8 @@ describe('the plain form of an address', () => {
   });
 });
 
-describe('demo/ng-early.js, the script in the page', () => {
-  const source = (s: string) => fs.readFileSync(new URL(`../../../demo/${s}`, import.meta.url), 'utf8');
+describe('packages/app/site/ng-early.js, the script in the page', () => {
+  const source = (s: string) => fs.readFileSync(new URL(`../../../packages/app/site/${s}`, import.meta.url), 'utf8');
   /** a page at `href` that runs `scripts` in turn, as a browser does until stop() */
   const run = (href: string, scripts: string[], w = win(href)) => {
     const body = { text: '', replaceChildren: (p: { textContent: string }) => void (body.text = p.textContent) };

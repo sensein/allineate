@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ORT, ORT_ONNX, runtimeDir } from '../demo/vendor/runtime.js';
+import { ORT_ONNX, runtimeDir } from '../packages/app/site/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,26 +21,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * The onnxruntime-web builds the site must serve: one entry per consumer and version. `js` lists the files the consumer loads,
  * the module it imports first; `wasm` is the binary they load; `pins` holds [bytes, sha256] for each of them; `notice` is the
  * license file served in the same directory and the committed text it must equal.
- *
- * A second version is one more entry: the exported U-Nets (#15) run on onnxruntime-web 1.31.1, pinned as a second runtime in
- * demo/vendor/runtime.js (ORT_ONNX) and vendored by scripts/vendor_runtime.mjs into its own directory.
+ * Now there is one: the exported U-Nets (#15), pinned in packages/app/site/vendor/runtime.js (ORT_ONNX) and vendored by
+ * scripts/vendor_runtime.mjs. A second version would be one more entry.
  */
 export const ORT_PAIRS = [
-  {
-    consumer: 'reference models (demo/vendor/runtime.js)',
-    dir: runtimeDir(ORT),
-    js: ['ort.webgpu.min.mjs', 'ort-wasm-simd-threaded.asyncify.mjs'],
-    wasm: 'ort-wasm-simd-threaded.asyncify.wasm',
-    pins: ORT.files,
-    notice: { file: 'LICENSE', text: `demo/vendor/${ORT.licenseFile}` },
-  },
   {
     consumer: 'exported U-Nets (packages/runtime/src/backends/ort.ts)',
     dir: runtimeDir(ORT_ONNX),
     js: ['ort.webgpu.bundle.min.mjs'],
     wasm: 'ort-wasm-simd-threaded.asyncify.wasm',
     pins: ORT_ONNX.files,
-    notice: { file: 'LICENSE', text: `demo/vendor/${ORT_ONNX.licenseFile}` },
+    notice: { file: 'LICENSE', text: `packages/app/site/vendor/${ORT_ONNX.licenseFile}` },
   },
 ];
 

@@ -1,4 +1,4 @@
-// Policy check for the code the site serves (issue #70, docs/security/REVIEW.md M4). In demo/ (the tests excepted):
+// Policy check for the code the site serves (issue #70, docs/security/REVIEW.md M4). In packages/app/site/ (the tests excepted):
 //   - no module, worker or script is loaded from another host (import / export ... from, import(), importScripts,
 //     new Worker, <script src>, <link href> with an absolute URL): third-party code is bundled or served by the site;
 //   - no code is made from text at run time: eval, also as window.eval / globalThis['eval'], the Function constructor with or
@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Hosts the pages' code may name, and why. Adding one is a security decision: say why in the pull request. */
 export const ALLOWED_HOSTS = {
   'dandiarchive.s3.amazonaws.com': 'image data (DANDI 000108 zarr chunks)',
-  'huggingface.co': 'reference-model weights, refused unless size and SHA-256 match (demo/nd/nd-seg.js)',
+  'huggingface.co': 'weights of the exported networks, refused unless size and SHA-256 match (packages/runtime/src/backends/onnx.ts)',
   '*.hf.co': 'the CDN hosts the huggingface.co weight downloads redirect to (in the connect-src of the CSP, packages/core/src/csp.ts)',
   'www.ebi.ac.uk':
     'ontology term lookup for annotation labels (EBI Ontology Lookup Service, OLS4; read only, from the shell, in its connect-src; issue #148)',
@@ -26,7 +26,7 @@ export const ALLOWED_HOSTS = {
   'www.w3.org': 'the SVG XML namespace',
   'github.com': 'links shown to people',
   'www.npmjs.com': 'links shown to people (where a vendored runtime comes from)',
-  'neuroglancer-demo.appspot.com': 'placeholder text of the link field (demo/index.html)',
+  'neuroglancer-demo.appspot.com': 'placeholder text of the link field (packages/app/site/index.html)',
 };
 
 const ABS = String.raw`(?:https?:)?\/\/`; // an absolute or protocol-relative URL
@@ -90,18 +90,17 @@ export function scanText(file, text) {
   return findings.sort((a, b) => a.line - b.line);
 }
 
-/** The files the check covers: every .js, .mjs and .html under demo/, except demo/test/. */
+/** The files the check covers: every .js, .mjs and .html under packages/app/site/. */
 export function servedFiles(root = ROOT) {
   const out = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (path.relative(root, p) !== path.join('demo', 'test')) walk(p);
-      } else if (/\.(?:m?js|html)$/.test(e.name)) out.push(path.relative(root, p).split(path.sep).join('/'));
+      if (e.isDirectory()) walk(p);
+      else if (/\.(?:m?js|html)$/.test(e.name)) out.push(path.relative(root, p).split(path.sep).join('/'));
     }
   };
-  walk(path.join(root, 'demo'));
+  walk(path.join(root, 'packages/app/site'));
   return out.sort();
 }
 
@@ -113,6 +112,8 @@ export function scanTree(root = ROOT) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const findings = scanTree();
   for (const f of findings) console.error(`${f.file}:${f.line}: ${f.rule}: ${f.text}`);
-  console.log(findings.length ? `${findings.length} finding(s)` : `no remote code in ${servedFiles().length} files under demo/`);
+  console.log(
+    findings.length ? `${findings.length} finding(s)` : `no remote code in ${servedFiles().length} files under packages/app/site/`,
+  );
   process.exit(findings.length ? 1 : 0);
 }

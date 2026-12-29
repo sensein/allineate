@@ -12,7 +12,7 @@ import {
   type ValueWindow,
   type VolumeInfo,
   type VolumeLevel,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { differ, openJpeg, openPng, UNEVEN } from './planes.js';
 import { openTiff } from './tiff.js';
 import {

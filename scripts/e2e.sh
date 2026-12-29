@@ -1,8 +1,8 @@
 #!/bin/bash
-# One command for the end-to-end suite: every demo/test/*_test.mjs (Playwright + headless Chromium, software WebGPU through
+# One command for the end-to-end suite: every tests/browser/*_test.mjs (Playwright + headless Chromium, software WebGPU through
 # SwiftShader), in a fixed order (smoke first, then by name), with a summary at the end. See docs/dev/E2E.md.
 #   scripts/e2e.sh                     assemble the site, run every test, print a summary; exit 1 if any test fails
-#   scripts/e2e.sh --all               also the manual diagnostics (demo/test/slurm-only.txt, reason "manual: ..."), skipped otherwise
+#   scripts/e2e.sh --all               also the manual diagnostics (tests/browser/slurm-only.txt, reason "manual: ..."), skipped otherwise
 #   scripts/e2e.sh --list              list the tests: name, where it runs (ci | slurm-only), its shard of CI, live support, reason
 #   scripts/e2e.sh --list --shard 3    only the tests of that shard
 #   scripts/e2e.sh --only smoke,trace  run only these tests (names without _test.mjs; the fixed order is kept; manual ones too)
@@ -14,15 +14,15 @@
 #          --ng-dist DIR   Neuroglancer build to reuse (default: $NG_DIST, else build/ng-dist, built from the pin if missing)
 #          --out DIR       logs, screenshots and results (default: a new directory under $TMPDIR, never inside the repo)
 #          --timeout SEC   per test (default 2400)          --keep-site   keep the assembled tree in --out
-# A test that fails only because a Playwright call hung (E2E-TIMEOUT, demo/test/guard.mjs) is run once more and reported as RETRIED;
+# A test that fails only because a Playwright call hung (E2E-TIMEOUT, tests/browser/guard.mjs) is run once more and reported as RETRIED;
 #   E2E_RETRY=0 turns that off (live-check.yml sets it). E2E_CALL_TIMEOUT_S (default 90) is the limit of each Playwright call.
 # Needs Node 22 and the npm packages (npm ci --ignore-scripts) with Playwright's Chromium (npx playwright install chromium).
-# Tests are found by glob, so a new test runs without editing this script. demo/test/slurm-only.txt names the tests that CI
+# Tests are found by glob, so a new test runs without editing this script. tests/browser/slurm-only.txt names the tests that CI
 # does not run, with the reason; tests/test_e2e_coverage.py checks that every other test is run in .github/workflows/ci.yml.
 set -uo pipefail
 {   # one compound command: bash reads the whole script before running it, so a checkout or edit mid-run cannot break the run
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TESTS_DIR="$ROOT/demo/test" CI_YML="$ROOT/.github/workflows/ci.yml" SLURM_ONLY="$ROOT/demo/test/slurm-only.txt"
+TESTS_DIR="$ROOT/tests/browser" CI_YML="$ROOT/.github/workflows/ci.yml" SLURM_ONLY="$ROOT/tests/browser/slurm-only.txt"
 
 usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; }
 die() { echo "e2e.sh: $*" >&2; exit 2; }
@@ -56,17 +56,17 @@ discover() {   # smoke first, then every other test in C-locale name order
   done
   [ ${#rest[@]} -eq 0 ] || printf '%s\n' "${rest[@]}" | LC_ALL=C sort
 }
-slurm_reason() {   # the reason given in demo/test/slurm-only.txt ("<name> <reason>" per line), empty if not listed
+slurm_reason() {   # the reason given in tests/browser/slurm-only.txt ("<name> <reason>" per line), empty if not listed
   [ -f "$SLURM_ONLY" ] || return 0
   awk -v n="$1" '$1 == n && $1 !~ /^#/ { $1 = ""; sub(/^[ \t]+/, ""); print; exit }' "$SLURM_ONLY"
 }
-in_ci() { grep -Eq "demo/test/$1_test\.mjs" "$CI_YML"; }
+in_ci() { grep -Eq "tests/browser/$1_test\.mjs" "$CI_YML"; }
 supports_live() { grep -q 'process\.env\.LIVE' "$TESTS_DIR/$1_test.mjs"; }
 shards() {   # "<shard> <test>" per line: a step of ci.yml names its shard in `if: matrix.shard == N`, before its `run:`
   awk '
     /^ *- name:/ { s = "" }
     match($0, /matrix\.shard == [0-9]+/) { s = substr($0, RSTART + 16, RLENGTH - 16) + 0 }
-    s && match($0, /demo\/test\/[A-Za-z0-9_-]+_test\.mjs/) { print s, substr($0, RSTART + 10, RLENGTH - 19) }
+    s && match($0, /tests\/browser\/[A-Za-z0-9_-]+_test\.mjs/) { print s, substr($0, RSTART + 14, RLENGTH - 23) }
   ' "$CI_YML"
 }
 is_manual() { [[ "$(slurm_reason "$1")" == manual:* ]]; }
@@ -95,13 +95,13 @@ if [ "$LIST" = 1 ]; then
     [ "$k" = - ] || k="shard $k"
     printf '%-18s\t%-10s\t%-7s\t%s\t%s\n' "$n" "$c" "$k" "$(supports_live "$n" && echo live || echo -)" "$(slurm_reason "$n")"
   done
-  [ "$bad" = 0 ] || echo "e2e.sh: run every test in .github/workflows/ci.yml or list it in demo/test/slurm-only.txt with a reason (not both)" >&2
+  [ "$bad" = 0 ] || echo "e2e.sh: run every test in .github/workflows/ci.yml or list it in tests/browser/slurm-only.txt with a reason (not both)" >&2
   exit "$bad"
 fi
 
 # ---- selection
 settings_of() {   # KEY=value per line: what the step of ci.yml sets for test $1 (COVER, PS, ...), without the paths of its runner
-  awk -v t="demo/test/$1_test.mjs" '
+  awk -v t="tests/browser/$1_test.mjs" '
     /^ *- name:/ { e = "" }
     /^ *env: *\{/ { e = $0 }
     /^ *run:/ && index($0, t) {
@@ -138,6 +138,8 @@ fi
 command -v node >/dev/null || die "node is not on PATH (Node 22 needed)"
 (cd "$TESTS_DIR" && node --input-type=module -e "await import('playwright')" 2>/dev/null) ||
   die "Playwright is not installed for this checkout: run 'npm ci --ignore-scripts && npx playwright install chromium' in $ROOT"
+# the tests load some modules of the page that packages/ is built into, also when the site itself is given or deployed
+node "$ROOT/scripts/build.mjs" >/dev/null || die "the page's modules could not be built"
 [ -n "$OUT" ] || OUT="${TMPDIR:-/tmp}/allineate-e2e-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$OUT" || die "cannot create $OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -199,7 +201,7 @@ TO=(); command -v timeout >/dev/null && TO=(timeout --kill-after=30 "$TMO")
 : >"$OUT/summary.tsv"
 declare -A STATUS=() SECS=()
 i=0 t_all=$(date +%s)
-# A test that fails only because a Playwright call hung (demo/test/guard.mjs, "E2E-TIMEOUT" in its log) is run once more, and the
+# A test that fails only because a Playwright call hung (tests/browser/guard.mjs, "E2E-TIMEOUT" in its log) is run once more, and the
 # retry is reported (RETRIED line, summary.tsv, the final count, $GITHUB_STEP_SUMMARY). Never retried: an assertion failure (a FAIL
 # line that is not a timeout), exit 124 / 137 (the time limit of the whole test), a log with a STOPPED line (the watchdog), a
 # timeout that was swallowed and then followed by another error, and a log where no FAIL line and not the final error is a
@@ -214,7 +216,7 @@ timed_out_only() {   # $1 log, $2 exit status; one pass over the log (no pipelin
   ' "$1"
 }
 run_test() {   # $1 name, $2 log: sets rc
-  (cd "$ROOT" && env "${vars[@]}" "${TO[@]}" node "demo/test/${1}_test.mjs") 2>&1 | tee "$2"
+  (cd "$ROOT" && env "${vars[@]}" "${TO[@]}" node "tests/browser/${1}_test.mjs") 2>&1 | tee "$2"
   rc=${PIPESTATUS[0]}
 }
 declare -A RETRIED=()
@@ -222,12 +224,12 @@ for n in "${SEL[@]}"; do
   i=$((i + 1)); mkdir -p "$OUT/$n"; rm -f "$OUT/$n.json"
   set_here=(); [ -z "$SHARD" ] || mapfile -t set_here < <(settings_of "$n" | if [ -n "${E2E_TEST_MINUTES:-}" ]; then grep -v '^E2E_TEST_MINUTES='; else cat; fi)   # the one set by hand wins
   echo; echo "=== [$i/${#SEL[@]}] $n${set_here[*]:+ (${set_here[*]})}"
-  vars=(DEMO_ROOT="$ROOT/demo" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
+  vars=(DEMO_ROOT="$ROOT/packages/app/site" SHOT_DIR="$OUT/$n" PORT=$((PORT_BASE + i)) RESULT_JSON="$OUT/$n.json")
   [ -z "$SITE" ] || vars+=(SITE="$SITE")
   [ -z "$LIVE" ] || vars+=(LIVE="$LIVE")
   # the watchdog module puts a time limit on every Playwright call and reports where a hung test was (as in CI); the per-test
   # limit stays with `timeout` above unless E2E_TEST_MINUTES is set, by hand or by the step of ci.yml
-  case "${NODE_OPTIONS:-}" in *watchdog.mjs*) ;; *) [ -f "$ROOT/demo/test/watchdog.mjs" ] && vars+=(NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$ROOT/demo/test/watchdog.mjs") ;; esac
+  case "${NODE_OPTIONS:-}" in *watchdog.mjs*) ;; *) [ -f "$ROOT/tests/browser/watchdog.mjs" ] && vars+=(NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$ROOT/tests/browser/watchdog.mjs") ;; esac
   [ -n "${E2E_TEST_MINUTES:-}" ] || vars+=(E2E_TEST_MINUTES=0)
   vars+=("${set_here[@]}")
   t0=$(date +%s)

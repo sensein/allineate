@@ -1,12 +1,13 @@
 // A small in-page dialog that says what something carries and asks how to go on (issue #76): "Copy link" when the link would
 // carry Python code, "Export labels" before a label file is written. Built with createElement and textContent only, into
-// demo/share.js with the pure logic of share.ts (re-exported here).
+// packages/app/site/share.js with the pure logic of share.ts (re-exported here).
 export * from './share.js';
 export { copyInClick } from './clipboard.js';
-export { Drafts, draftTime } from './drafts.js';
+export { draftTime } from './draft-time.js';
+export { Drafts, forgetDeleted } from './drafts.js';
 export { withoutTalk } from '../../annotate/src/comments.js';
 export { SavedShapes, talkWithSets } from './saved-shapes.js';
-export { drawnAsSaved, keepStart, notesAsSaved, otherAddress, withMode } from './again.js';
+export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {
   doc: Document;

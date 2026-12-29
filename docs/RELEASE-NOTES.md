@@ -5,11 +5,132 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### One name for everything (issue #646)
+
+The Python package, the npm packages, and the names inside the files are now **allineate**; before, they were `hwseg`. Label files have the format name
+`allineate.labels`, and project files have `allineate.project`. The page does not open files with the old names. No release had them.
+
+### The Workbench is gone (issue #450)
+
+Models and Python are now in **Annotate**, under **Run**. The page has three modes: Explore, Annotate, and Review. `?app=workbench`, and a link that was
+made there, open in Explore and say where the tools are. A model no longer runs again by itself when the view changes, also not from an old link.
+Python code from a link still waits until you allow it.
+
+### Open an image, with pictures (issue #654)
+
+**Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
+with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
+
+The list of files shows the section and the stain in words, and the small pictures of the site. When you pick several images, the page asks how you want
+to see them: on each other, one after the other, or side by side.
+
+For images on your computer you no longer need a folder: choose or drop one or several files. A project file opens there too.
+
+### Auto runs once when an image opens (issue #545)
+
+An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
+before. **Auto for every image** in **Display** switches this off and on. Several slabs side by side open without it.
+
+### Auto keeps the colors of photos and stained sections calm
+
+Black point, white point, gamma and **Auto** now change only how light a color image is, and its hue stays: Nissl no longer turns bright violet,
+bright field no longer turns orange, and the fibers in dark field stay yellow. See [CHANNELS.md](user/CHANNELS.md#color-mapping). In a link or
+project file with a color image that was saved before, the image keeps its old look, but the page asks before it uses the old drawing code, and
+Display does not change it. Open the image again and share a new link. The photo beside a slab can look a little different in such a link. Labels
+and what a model reads do not change.
+
+### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
+
+**Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
+image, not a list of shapes. Two other models for nuclei are no longer offered: one missed many cells, and one was not checked. A link that names
+one of them opens the image and says so. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
+
+### The line "Visible" is gone (issue #646)
+
+The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
+**Window (model)** is gone too: it belonged to models that are no longer in the page.
+
+### The programs with hand-written weights are gone (issue #646)
+
+`fable_*`, `hier_*`, and the other programs with hand-written weights are no longer part of the page. An old link or project file that names
+one opens the image and says that this page does not have the model; its results are not computed again.
+
+### The view stays at its place when an image is laid anew
+
+After aligning by hand, or "Back to the file's place", the view could jump: x, y, and z of the place changed places, so it often showed another plane, and
+the numbers under the image had the wrong letters. Shapes were always kept where they were drawn on the image. A link or project saved after such a jump
+opens at the place that was on screen.
+
+### Brain regions over all slabs on the MRI
+
+The view of all slabs on their MRI now has **Regions** in **Display**, off at first: outlines and names on the xy, xz and yz views, over the MRI and
+over the stains, and **Fill** on every cut. The choice stays when you open a slab and come back.
+
+### The MRI beside a slab shows its own regions
+
+With **Regions** on, the MRI beside a slab has the outlines that were made on it. Until now it had those of the slab, which lie a little off it.
+Names and colors are the same in both. Regions that the file says not to use are now named in the list of warnings, for the slab too.
+
+### Fill and opacity of the annotations
+
+**Display** has a line **Annotations** when shapes are filled: **Fill** (`Shift + H`) shows or hides the fill of all of them, and **Opacity** sets how
+strong it is. The shapes do not change. With the fill off, a cut-out has a red outline. The opacity in Workbench is for results of models only now.
+
+### Python in Annotate (issue #450)
+
+The **Run** tab lists Python next to the model: an example that outlines tissue, and your own code. The code is in a drawer beside the image. What it
+marks comes back as proposed shapes, which you keep or remove. A project file holds the code of the shapes you kept.
+While code or a model runs, the tab shows the time and the step. See [the guide](user/GUIDE.md#4-draw-and-label-regions-annotate).
+
+### Auto uses all the grays for the tissue in view (issue #545)
+
+**Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
+possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
+beside each other. See [CHANNELS.md](user/CHANNELS.md#auto).
+
+### Fewer edges between the strips of a slab
+
+The page brings neighboring strips to the same brightness. The numbers for it were partly wrong and made edges that the images do not have, such as the
+one at the bottom of slab 33. All joints were measured again, in the tissue that both strips show. This changes the display only: no data, no shape and
+no result of a model. See [Joining the strips of a slab](models/STRIPS.md#brightness-at-the-joints).
+
+### Even illumination no longer moves the strips (issue #374)
+
+**Even illumination** changes the brightness only. The strips of a slab stay where they fit together, so the regions and layers stay on when you
+switch it off. To check the original data, open **More** in the **Display** panel and check **Strips where the files put them**: even illumination and
+the regions are off meanwhile, and shapes stay where they were drawn. Older links open as they were made.
+
+### A shape keeps its number
+
+When you delete Cortex 1, Cortex 2 stays Cortex 2, and the next shape takes the next number that Cortex has not used. Undo brings
+Cortex 1 back. No number is given twice on an image,
+also after Undo or a reload. The number is saved with the shape, so a comment or a message that names a shape stays true. Shapes of older files
+get their numbers once, in the order they were drawn. When you open the file of somebody else beside your own shapes, a name that is there twice
+says whose it is.
+
+### Labels and brain regions over an image (issue #419)
+
+Images of DANDI 001762 (macaque sections) and the slabs of DANDI 000108 now have a layer **Regions** in the **Display** panel, off at first: outlines, the name
+under the pointer with the parts of the brain above it, and what the file says about its own errors. A sign with a
+number above the image lists the warnings that hold for the view, first of all that software made the labels and that no anatomist has
+checked them. A link opens with the layer on.
+See [the guide](user/GUIDE.md#3-view-it-well-channels-and-navigation).
+
+### The history of a shape (label format 1.5.0, issue #451)
+
+When you change a shape that came from a file, the file keeps what the change replaced: who drew it, or which model, and
+when. The box of such a shape says it in one line, such as "Drafted by a model, edited by two people.", then lists each
+edit, oldest first. A deleted shape leaves its record in the file. A merge with `allineate.merge` keeps every record, and a save
+without names takes the names out of them, too. The history does not say how much a shape counts. Label files are now
+written as 1.5.0; files of 1.4.0 still open, and their "edited by" is shown as the first edit. See
+[SCHEMA.md](labels/SCHEMA.md#compatibility).
+
 ### Outlines with holes and separate pieces; older label files are not opened (label format 1.4.0, issue #152)
 
 An outline can now have holes and separate pieces, and an outline without its fill marks no voxels. **Label files made
 before this (label format older than 1.4.0), and project files that hold one, are not opened.** There was no release
-before, so they are not converted. The page and `hwseg` say why and do not change the file. The page says it on the image
+before, so they are not converted. The page and `allineate` say why and do not change the file. The page says it on the image
 at every way in: Load labels and Load project in each mode, a file dropped on the page (in Review too) and a file opened
 from the front page. Shapes you draw, links and review sets are not affected: no label file is kept in the browser. See [SCHEMA.md](labels/SCHEMA.md#compatibility).
 

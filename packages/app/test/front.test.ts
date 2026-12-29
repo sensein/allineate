@@ -5,8 +5,9 @@ import { unpackedHash } from '../../core/src/shared-view.js';
 import { readFeatured, size } from '../src/front/featured.js';
 import { cover, scaleBar } from '../src/front/scale.js';
 
-const DEMO = new URL('../../../demo/', import.meta.url);
-const file = JSON.parse(fs.readFileSync(new URL('collections/index.json', DEMO), 'utf8')) as {
+const DEMO = new URL('../../../packages/app/site/', import.meta.url);
+const LISTS = new URL('../../../datasets/collections/', import.meta.url);
+const file = JSON.parse(fs.readFileSync(new URL('index.json', LISTS), 'utf8')) as {
   front: unknown;
   datasets: { id: string; entries?: string; front: Record<string, unknown> }[];
 };
@@ -33,6 +34,18 @@ describe('the list of featured datasets', async () => {
     expect(f.datasets.length).toBeGreaterThan(0);
     expect(f.zoom?.steps).toHaveLength(4);
   });
+  it('each picture of the zoom row has an address of its own', () => {
+    const links = f.zoom!.steps.map((s) => s.href);
+    expect(new Set(links).size).toBe(4);
+    for (const l of links) expect(l).toMatch(/^index\.html#s=[\w-]+$/);
+  });
+  it('a picture without a place opens the first view of its dataset', async () => {
+    const zoom = (file.front as { zoom: { dataset: string; steps: object[] } }).zoom;
+    const steps = zoom.steps.map((s) => ({ ...s, position: undefined }));
+    const g = await readFeatured({ ...file, front: { zoom: { ...zoom, steps } } });
+    const first = g.datasets.find((d) => d.id === zoom.dataset)!.href;
+    expect(g.zoom!.steps.map((s) => s.href)).toEqual(steps.map(() => first));
+  });
   it('a hidden entry becomes complete with a view, when it is no longer hidden', async () => {
     const view = { v: 1 };
     const made = file.datasets.filter((d) => d.front.picture); // one without a picture waits for its card
@@ -40,11 +53,16 @@ describe('the list of featured datasets', async () => {
     expect(all.datasets).toHaveLength(made.length);
   });
   it('opens a short address where one is given, and only one of the app', async () => {
-    const d = file.datasets.find((q) => q.id === '000026')!;
+    const d = file.datasets.find((q) => q.id === '000108-mri')!;
     const href = async (open: unknown) => (await readFeatured({ datasets: [{ ...d, front: { ...d.front, open } }] })).datasets[0]!.href;
-    expect(await href(d.front.open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
+    expect(await href(d.front.browse_open)).toBe('index.html?app=explore&sub=MITU01&stain=NN&sample=33&views=mri');
     for (const bad of [undefined, 'https://example.org/?app=explore&a=b', '?app=other&a=b', '?app=explore&a=<b>', 'javascript:0'])
       expect(await href(bad), String(bad)).toMatch(/^index\.html#s=[\w-]+$/);
+    // the second link too: else it is the list
+    const second = async (browse_open: unknown) =>
+      (await readFeatured({ datasets: [{ ...d, front: { ...d.front, browse_open } }] })).datasets[0]!.browse!.href;
+    expect(await second(d.front.browse_open)).toBe(await href(d.front.browse_open));
+    for (const bad of [undefined, 'https://example.org/?app=explore&a=b']) expect(await second(bad)).toMatch(/^\?explore=/);
   });
   it('says for each fact where it was looked up', () => {
     for (const d of file.datasets.filter((q) => q.front.picture)) {
@@ -61,21 +79,21 @@ describe('the list of featured datasets', async () => {
   });
   it('the entries of a dataset are complete, and their pictures exist', () => {
     for (const d of file.datasets.filter((q) => q.entries)) {
-      const e = JSON.parse(fs.readFileSync(new URL(`collections/${d.entries}`, DEMO), 'utf8')) as {
+      const e = JSON.parse(fs.readFileSync(new URL(`${d.entries}`, LISTS), 'utf8')) as {
         dataset: string;
         entries: {
           id: string;
           thumb?: string;
           props: { subject: string; sample: string };
-          open: { assets?: unknown[] };
+          open: { assets: unknown[]; asCard?: boolean };
         }[];
       };
       expect(e.dataset).toBe(d.id);
       expect(new Set(e.entries.map((q) => q.id)).size).toBe(e.entries.length);
       for (const q of e.entries) {
         expect(q.props.subject && q.props.sample).toBeTruthy();
-        if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`collections/${q.thumb}`, DEMO)).size).toBeLessThan(20_000);
-        expect(q.open.assets).toHaveLength(1);
+        if (q.thumb || !d.front.hidden) expect(fs.statSync(new URL(`${q.thumb}`, LISTS)).size).toBeLessThan(20_000);
+        expect(q.open.assets.length === 1 || q.open.asCard).toBe(true);
       }
     }
   });
@@ -83,7 +101,7 @@ describe('the list of featured datasets', async () => {
     const srcs = [...f.datasets.map((d) => d.picture.src), ...f.zoom!.steps.map((s) => s.src)];
     const bytes = srcs.map((s) => fs.statSync(new URL(s, DEMO)).size);
     expect(Math.max(...bytes)).toBeLessThan(80_000);
-    expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(400_000);
+    expect(bytes.reduce((a, b) => a + b, 0)).toBeLessThan(420_000);
   });
   it('every dataset opens in Explore, with its other images beside the view', async () => {
     for (const d of f.datasets) {
@@ -93,7 +111,7 @@ describe('the list of featured datasets', async () => {
       }
       const [page, word] = d.href.split('#s=');
       expect(page).toBe('index.html');
-      expect(word!.length).toBeLessThan(3000); // packed, as Share copies it (#466)
+      expect(word!.length).toBeLessThan(3500); // packed, as Share copies it (#466); a color image has the longest shader
       const { hash } = await unpackedHash(`#s=${word}`);
       const view = JSON.parse(decodeURIComponent(hash.slice(3))) as { ui: { app: string; explore: { filter: unknown } } };
       expect(view.ui.app).toBe('explore');

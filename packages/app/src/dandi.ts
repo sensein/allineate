@@ -11,8 +11,9 @@ import {
   type FileRef,
   type PlaneInfo,
   type ResolvedItems,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { decoded } from './pasted-link.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
 export const API = 'https://api.dandiarchive.org/api';
@@ -58,8 +59,12 @@ export const getJson: Get = async (url, signal, most) => {
 /** What a person may paste: a dandiset (with a folder or a file in it), or one asset. */
 export type DandiTarget =
   { dandiset: string; version?: string; path?: string } | { asset: string; dandiset?: string; version?: string } | { zarr: string };
+/** the longest path that is asked for, as an address */
+const MOST_PATH = 4000;
+/** a path as it is said in a message */
+export const cutPath = (path: string): string => (path.length > 100 ? `${path.slice(0, 99)}…` : path);
 /** a place inside a Zarr is the Zarr */
-const inZarr = (path: string): string => path.replace(/(\.zarr)\/.*$/i, '$1');
+const inZarr = (path: string): string => path.replace(/(\.zarr)\/[^]*$/i, '$1');
 /** `location` of an address of the archive's file browser: a plus is a plus (names of samples have them), and a Zarr is one image, not a folder */
 function locationOf(query: string): string | undefined {
   const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
@@ -79,7 +84,8 @@ function locationOf(query: string): string | undefined {
  */
 export function parseTarget(text: string): DandiTarget | null {
   const t = text.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  // [^] and not `.`, which stops at a line end: a long text would be tried again and again
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+([^]*))?$/i);
   if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2].toLowerCase() } : {}), ...(m[3] ? { path: inZarr(m[3]) } : {}) };
   if (IS_UUID.test(t)) return { asset: t };
   const zarr = zarrIdOf(t.replace(/\/?$/, '/'));
@@ -99,7 +105,7 @@ export function parseTarget(text: string): DandiTarget | null {
     host === 'gui.dandiarchive.org'
   ) {
     // the site keeps its route after #/ in older links
-    const p = decodeURIComponent(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
+    const p = decoded(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
@@ -369,8 +375,11 @@ export async function openTarget(
       item: one,
     };
   }
+  // the server refuses such an address, which would read as an archive that does not answer
+  if (new URLSearchParams({ path: t.path ?? '' }).toString().length > MOST_PATH)
+    throw new DandiError('this path is too long for the archive');
   const collection = new DandiCollection(await dandisetInfo(t.dandiset, t.version, get), t.path ?? '', get, thumb);
   if (!t.path || !IMAGE.test(t.path)) return { collection };
   for await (const p of collection.items()) if (p.items[0]) return { collection, item: p.items[0] };
-  throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
+  throw new DandiError(`dandiset ${t.dandiset} has no file ${cutPath(t.path)}`);
 }

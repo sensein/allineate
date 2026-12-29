@@ -1,11 +1,11 @@
-// demo/test/ontology_stub.mjs (issue #414): the ontology service, answered from a record in the browser tests. The page's own code reads the
+// tests/browser/ontology_stub.mjs (issue #414): the ontology service, answered from a record in the browser tests. The page's own code reads the
 // recorded answers here; ontology_answers_test.mjs compares them with the real service every night.
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { olsOntologyUrl, olsSearchUrl, olsVersion, ONTOLOGIES, parseOlsSearch } from '@hwseg/annotate';
+import { olsOntologyUrl, olsSearchUrl, olsVersion, ONTOLOGIES, parseOlsSearch } from '@allineate/annotate';
 
 type Route = { request: () => { url: () => string }; fulfill: (a: { status: number; body: string }) => Promise<void> };
-const file = fileURLToPath(new URL('../../../demo/test/ontology_stub.mjs', import.meta.url));
+const file = fileURLToPath(new URL('../../../tests/browser/ontology_stub.mjs', import.meta.url));
 const { stubOntology } = (await import(/* @vite-ignore */ file)) as { stubOntology: (ctx: object) => Promise<void> };
 
 it('every search gets terms, each ontology its release, and anything else 404', async () => {

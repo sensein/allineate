@@ -1,12 +1,12 @@
 """Label versions (issue #261), and label files older than 1.4.0 (#357).
 
-A version's ``content_hash`` covers the document as it was written, with its own ``schema_version``. When hwseg.labels
+A version's ``content_hash`` covers the document as it was written, with its own ``schema_version``. When allineate.labels
 reads a document whose stored version held and holds it in another form (a newer patch version, a top-level key it does not
 know, a schema bump), it records that change as a version: number + 1, parent the stored hash. So what it writes verifies in
 both readers, and a later bump needs no fixture regenerated.
 
 A label file older than 1.4.0 is not opened: 1.4.0 changed what an outline marks, and there is no release before it
-(docs/labels/SCHEMA.md, "Compatibility"). ``tests/fixtures/labels/legacy-1.{0,1,2}.json`` were written by the hwseg.labels
+(docs/labels/SCHEMA.md, "Compatibility"). ``tests/fixtures/labels/legacy-1.{0,1,2}.json`` were written by the allineate.labels
 of older commits, ``legacy-1.3.json`` is legacy-1.0 read and written back by 1.3.0, and
 ``tests/fixtures/project/ts-anon-legacy-v1.allineate.zip`` is the page's save of the four (#351). They are kept as files that
 both readers refuse, with the reason; never regenerate them.
@@ -19,8 +19,8 @@ import re
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import project as P
+from allineate import labels as L
+from allineate import project as P
 
 FIX = pathlib.Path(__file__).resolve().parent / "fixtures"
 OLDER = ["1.0", "1.1", "1.2", "1.3"]                            # written by older libraries
@@ -48,7 +48,7 @@ def why(version: str) -> str:
 def current() -> dict:
     """legacy-1.3's content as a document of this version, committed: four versions, the last one holds. Its shapes mean
     the same in 1.4.0 (no outline without its fill, no rings)."""
-    doc = read({**stored("1.3"), "schema_version": L.SCHEMA_VERSION})
+    doc = read({**stored("1.3"), "schema_version": L.PLAIN_VERSION})
     assert not L.verify_version(doc)                             # the schema version is content: the old version no longer holds
     L.commit(doc, "annotator-c", "marked 1.4.0", date="2026-12-25")
     return written(doc)
@@ -110,7 +110,7 @@ def test_a_label_file_without_a_1_x_version_is_refused_in_the_words_of_the_page(
 
 def test_the_current_document_verifies_and_written_back_reads_without_a_new_version():
     d = current()
-    assert d["schema_version"] == L.SCHEMA_VERSION and L.verify_stored(d) and [h["number"] for h in d["history"]] == [1, 2, 3]
+    assert d["schema_version"] == L.PLAIN_VERSION and L.verify_stored(d) and [h["number"] for h in d["history"]] == [1, 2, 3]
     doc = read(d)
     assert L.verify_version(doc) and doc.version == d["version"] and doc.history == d["history"]
     L.commit(doc, "annotator-d", "after reading", date="2026-12-26")
@@ -202,6 +202,7 @@ def test_a_future_schema_bump_needs_no_new_fixtures(monkeypatch):
     before = {k: read(d) for k, d in docs.items()}
     assert [k for k, doc in before.items() if not L.verify_version(doc)] == []
     monkeypatch.setattr(L, "SCHEMA_VERSION", NEXT)
+    monkeypatch.setattr(L, "PLAIN_VERSION", NEXT)
     for k, d in docs.items():
         doc = read(d)
         assert L.verify_version(doc), k

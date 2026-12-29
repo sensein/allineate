@@ -1,6 +1,6 @@
 // What a Neuroglancer page does with its URL hash before Neuroglancer sees it (issues #69, #120). A hash is a link: anybody can
 // write one, and Neuroglancer restores it at once, unchecked, or fetches the address in it. So the first script of ng/index.html
-// (ng-early.ts) keeps it for the hook (demo/ng-hook.js), which checks the state like a link in the app page and restores what may load:
+// (ng-early.ts) keeps it for the hook (packages/app/site/ng-hook.js), which checks the state like a link in the app page and restores what may load:
 // - the hash the page was opened with, when no app page checked it first: kept, and taken out of the address bar, where
 //   Neuroglancer reads it as it starts;
 // - every later change: a page that opened ours (window.open) or shows it in a frame may set one at any time, also while
@@ -13,6 +13,9 @@ export interface HashGate {
   opened: string | null;
   /** the only hash Neuroglancer may read as it starts: the one the app page has checked, else '' (page-token.ts keeps it up to date) */
   passed: string;
+  /** Neuroglancer writes no address yet: it shows nothing, or less than the page was opened with, and a page that loads again at that moment
+   *  would open that. The hook ends it once Neuroglancer has the view (issue #568) */
+  starts: boolean;
   /** the latest changed hash that the hook has not taken yet */
   hash: string | null;
   /** the hook's handler for changed hashes, once it has started */
@@ -49,7 +52,7 @@ export function resolvedAddress(href: string): string {
   return u.href;
 }
 
-/** Is this the frame of an app page of this site (demo/shell.js)? A page of another site is not one, whatever it has under that name. */
+/** Is this the frame of an app page of this site (packages/app/site/shell.js)? A page of another site is not one, whatever it has under that name. */
 export function openedByShell(w: Pick<GateWindow, 'location' | 'parent'>): boolean {
   if (!new URLSearchParams(w.location.search).has('embedded') || w.parent === w) return false;
   try {
@@ -83,7 +86,7 @@ function showHash(w: GateWindow, hash: string, state: unknown): void {
  * the page is still starting finds it again. An error here goes to `failed`, which must stop the page, and is thrown again.
  */
 export function installHashGate(w: GateWindow, failed: (e: unknown) => void): HashGate {
-  const gate: HashGate = { opened: null, passed: '', hash: null, onHash: null };
+  const gate: HashGate = { opened: null, passed: '', starts: false, hash: null, onHash: null };
   const orFail = (step: () => void) => {
     try {
       step();
@@ -94,6 +97,16 @@ export function installHashGate(w: GateWindow, failed: (e: unknown) => void): Ha
   };
   orFail(() => {
     w.__hwHashGate = gate;
+    const { history } = w;
+    const write = history.replaceState;
+    history.replaceState = function (state, unused, url) {
+      // Neuroglancer names only the hash, and the scripts of this site the whole address
+      const own = String(url).startsWith('#');
+      if (own && gate.starts) return;
+      // a reload that was asked for right before this goes to the address as it was then, still without a view: it finds the view here
+      const was = history.state as { hwOpened?: unknown } | null;
+      write.call(this, own && url.length > 1 && was?.hwOpened !== undefined ? { hwOpened: url } : state, unused, url);
+    };
     w.addEventListener(
       'hashchange',
       (e) => {
@@ -125,6 +138,7 @@ export function installHashGate(w: GateWindow, failed: (e: unknown) => void): Ha
     const kept = (w.history.state as { hwOpened?: unknown } | null)?.hwOpened;
     const hash = w.location.hash.length > 1 ? w.location.hash : typeof kept === 'string' ? kept : '';
     if (!hash) return;
+    gate.starts = true;
     if (checkedByShell(w)) {
       gate.passed = w.location.hash;
       return;

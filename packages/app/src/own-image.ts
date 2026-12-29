@@ -1,6 +1,6 @@
 // A link or project file names an image and holds a view with layers (issues #247, #269). The two are stored side by side, so they can
 // disagree: the image that is named is the one that shows. Pure.
-import { zarrIdsOf } from '@hwseg/core';
+import { zarrIdsOf } from '@allineate/core';
 
 type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);

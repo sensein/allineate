@@ -1,8 +1,11 @@
 # Contributing to allineate
 
+**Before you change the page or make a new kind of data file, read [design/DECISIONS.md](docs/design/DECISIONS.md).** It says what is decided and what is built.
+Before you open images, read which data are [held out](docs/pipelines/README.md). Not every draft is on GitHub: ask in the issue whether an earlier one exists.
+
 This guide is for people, and for AI agents working for people. Work is tracked as GitHub issues under the meta issue
-[#1](https://github.com/sensein/allineate/issues/1). The plan behind the issues is
-[docs/refactor/PLAN.md](docs/refactor/PLAN.md). The current priority is the MVP of the annotation suite,
+[#1](https://github.com/sensein/allineate/issues/1). What comes next is in the
+[roadmap](https://github.com/sensein/allineate/issues/478). The current priority is the MVP of the annotation suite,
 [#152](https://github.com/sensein/allineate/issues/152).
 
 - Using the app: [docs/user/GUIDE.md](docs/user/GUIDE.md)
@@ -26,7 +29,7 @@ This guide is for people, and for AI agents working for people. Work is tracked 
   them, and CI runs it on every tracked file.
 - **Licenses.** allineate is licensed under the Apache License 2.0 ([LICENSE](LICENSE)), and contributions are made under
   it. Weights with restrictive licenses are not committed. Every model card states the license, the training data and the
-  known limits, and `demo/credits.json` credits every model and package the site uses.
+  known limits, and `packages/app/site/credits.json` credits every model and package the site uses.
 - American English in code, comments and docs.
 
 ## Picking an issue
@@ -69,9 +72,9 @@ when someone else is to continue).
 6. Ask for one review. Answer each point on the pull request, with new commits on top of the branch.
 7. Merging: rebase onto `main` right before the merge (or "Update branch"), let CI pass, then squash-merge. `main` then
    skips the suites for a tree that already passed ([docs/dev/DEPLOY.md](docs/dev/DEPLOY.md)).
-8. Do not edit generated files by hand. Change the source and run `npm run build` (the `demo/*.js` modules that say
-   `GENERATED` on their first line) or `python scripts/model_gates/report.py` (the model status page and cards). CI fails
-   when either is out of date.
+8. Do not edit generated files by hand. Change the source and run `npm run build` (the `packages/app/site/*.js` modules that say
+   `GENERATED` on their first line; they are not in the repository) or `python scripts/model_gates/report.py` (the model status page and
+   cards, which are committed; CI fails when they are out of date).
 
 ## For agents
 
@@ -93,13 +96,15 @@ Agents work for a person, and that person is responsible for what they push. On 
   review asked and report it. Do not decide it.
 - **Report with evidence.** Give test counts, Slurm job ids and CI run links, and say what you did not check.
 - **Clean up.** Cancel the Slurm jobs you started, and keep large logs on scratch, not in the repository.
+- **Keep files small.** A test refuses files above 300 kB, because every full copy keeps them for good. `tests/test_file_sizes.py` says what to
+  do instead, and lists the exceptions.
 
 ## Models: which gates apply
 
 A model is listed as stable only when every acceptance gate passes. Its status in
-[demo/models/registry.json](demo/models/registry.json) follows from the gates in [scripts/model_gates/](scripts/model_gates/),
+[packages/app/site/models/registry.json](packages/app/site/models/registry.json) follows from the gates in [scripts/model_gates/](scripts/model_gates/),
 and [docs/models/STATUS.md](docs/models/STATUS.md) shows the results. Today no model is stable, so the model menu
-selects none by default, and every model sits behind "show experimental models".
+selects none by default, and every model in the list of **Run** says "Experimental. Check every result."
 
 - Change a status only by committing new gate outputs and running `python scripts/model_gates/report.py --apply`. pytest
   runs `report.py --check`, so a status edited by hand fails CI.

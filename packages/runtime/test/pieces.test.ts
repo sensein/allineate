@@ -16,7 +16,6 @@ import {
   planTiles,
   raceCancel,
   throwIfCancelled,
-  tilePlan,
   type Box,
 } from '../src/index.js';
 
@@ -121,16 +120,19 @@ describe('ByteLru and canonicalJson', () => {
 });
 
 describe('planTiles', () => {
-  it("with align 'box' gives exactly the pilot's tiles in the pilot's order", () => {
+  it("with align 'box' the tiles cover the box exactly once, clipped to it, the one nearest the center first", () => {
+    const at = (box: Box, core: number) => planTiles(box, { core, halo: 32, bounds: [1500, 4000] }).map((t) => t.core);
+    expect(at([0, 150, 0, 50], 100)).toEqual([
+      [0, 100, 0, 50],
+      [100, 150, 0, 50],
+    ]);
+    expect(at([0, 1000, 0, 700], 100)[0]).toEqual([400, 500, 300, 400]); // nearest (500, 350); ties keep the order of the rows
     for (const [box, core] of [
-      [[0, 1000, 0, 700], 100],
       [[13, 977, 250, 1999], 448],
       [[5, 6, 7, 9], 160],
       [[100, 1400, 30, 3080], 384],
-    ] as [Box, number][]) {
-      const t = planTiles(box, { core, halo: 32, bounds: [1500, 4000] });
-      expect(t.map((x) => x.core)).toEqual(tilePlan(box, core, Infinity).tiles);
-    }
+    ] as [Box, number][])
+      expect(coverage(at(box, core), box)).toMatchObject({ complete: true, overlapped: 0 });
   });
   it('reads a halo around each core, clamped to the level', () => {
     const t = planTiles([0, 200, 100, 300], { core: 100, halo: 32, bounds: [250, 320] });

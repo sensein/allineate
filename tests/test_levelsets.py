@@ -5,10 +5,10 @@ import os
 import numpy as np
 import pytest
 
-from hwseg.levelsets import bench as B
-from hwseg.levelsets import core as L
-from hwseg.levelsets import phantom as PH
-from hwseg.levelsets import tools as TL
+from allineate.levelsets import bench as B
+from allineate.levelsets import core as L
+from allineate.levelsets import phantom as PH
+from allineate.levelsets import tools as TL
 
 
 def _small(kind="cylinder", side="crown", noise=0.0, seed=0, shape=(24, 48, 48), spacing=(1.0, 1.0, 1.0)):

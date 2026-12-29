@@ -1,6 +1,6 @@
 """Every end-to-end test runs somewhere, and scripts/e2e.sh runs them as documented (issue #5, docs/dev/E2E.md).
 
-Coverage: each demo/test/*_test.mjs is run in .github/workflows/ci.yml or listed, with its reason, in demo/test/slurm-only.txt
+Coverage: each tests/browser/*_test.mjs is run in .github/workflows/ci.yml or listed, with its reason, in tests/browser/slurm-only.txt
 (not both), and `scripts/e2e.sh --list` agrees. Runner: scripts/e2e.sh on a throwaway copy of the repo layout with stand-in
 tests (plain node scripts, a stub `playwright` package), so discovery, order, --only, --all, --live, timeouts, the summary and
 the exit code are checked without a browser.
@@ -18,9 +18,9 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS_DIR = ROOT / "demo" / "test"
+TESTS_DIR = ROOT / "tests" / "browser"
 E2E = ROOT / "scripts" / "e2e.sh"
-NAME = re.compile(r"demo/test/([A-Za-z0-9_-]+)_test\.mjs")
+NAME = re.compile(r"tests/browser/([A-Za-z0-9_-]+)_test\.mjs")
 needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 
@@ -51,20 +51,20 @@ def test_every_e2e_test_runs_in_ci_or_is_listed_as_slurm_only():
     ci, so = ci_tests(), slurm_only()
     for t in e2e_tests():
         assert (t in ci) != (t in so), (
-            f"demo/test/{t}_test.mjs must be run in .github/workflows/ci.yml or listed in demo/test/slurm-only.txt "
+            f"tests/browser/{t}_test.mjs must be run in .github/workflows/ci.yml or listed in tests/browser/slurm-only.txt "
             f"with the reason, not {'both' if t in ci else 'neither'}"
         )
 
 
 def test_slurm_only_entries_name_existing_tests_and_give_a_reason():
     for name, reason in slurm_only().items():
-        assert (TESTS_DIR / f"{name}_test.mjs").is_file(), f"slurm-only.txt names {name}, but demo/test/{name}_test.mjs does not exist"
+        assert (TESTS_DIR / f"{name}_test.mjs").is_file(), f"slurm-only.txt names {name}, but tests/browser/{name}_test.mjs does not exist"
         assert len(reason.removeprefix("manual:").strip()) >= 20, f"give a real reason for {name} in slurm-only.txt"
 
 
 def test_ci_runs_only_existing_tests():
     for name in ci_tests():
-        assert (TESTS_DIR / f"{name}_test.mjs").is_file(), f"ci.yml runs demo/test/{name}_test.mjs, which does not exist"
+        assert (TESTS_DIR / f"{name}_test.mjs").is_file(), f"ci.yml runs tests/browser/{name}_test.mjs, which does not exist"
 
 
 def test_smoke_runs_first_in_ci_and_has_a_live_mode():
@@ -125,14 +125,15 @@ def _layout(tmp_path, tests, ci_names, slurm_lines):
     (root / "scripts").mkdir(parents=True)
     for f in ("e2e.sh", "serve_site.mjs"):
         shutil.copy(ROOT / "scripts" / f, root / "scripts" / f)
-    td = root / "demo" / "test"
+    td = root / "tests" / "browser"
     td.mkdir(parents=True)
     for name, body in tests.items():
         (td / f"{name}_test.mjs").write_text(STUB_TEST % {"name": name, "body": body})
+    (root / "scripts" / "build.mjs").write_text("console.log('built');\n")  # a stand-in: the real one needs the npm packages
     (td / "slurm-only.txt").write_text("# header\n" + "".join(line + "\n" for line in slurm_lines))
     (root / ".github" / "workflows").mkdir(parents=True)
     (root / ".github/workflows/ci.yml").write_text(
-        "jobs:\n  e2e:\n    steps:\n" + "".join(f"      - run: node demo/test/{n}_test.mjs\n" for n in ci_names)
+        "jobs:\n  e2e:\n    steps:\n" + "".join(f"      - run: node tests/browser/{n}_test.mjs\n" for n in ci_names)
     )
     pw = root / "node_modules" / "playwright"  # a stub, so the prerequisite check passes without a browser
     pw.mkdir(parents=True)
@@ -207,7 +208,7 @@ def test_a_time_limit_set_by_hand_wins_over_the_one_in_ci_yml(tmp_path, by_hand,
     root, site = _layout(tmp_path, {"extra": "console.log('has', env.E2E_TEST_MINUTES, env.COVER); process.exit(0);"}, [], [])
     (root / ".github/workflows/ci.yml").write_text(
         "jobs:\n  e2e_shards:\n    steps:\n      - name: extra\n        if: matrix.shard == 1\n"
-        '        env: { SITE: "${{ runner.temp }}/site", COVER: "x@66", E2E_TEST_MINUTES: "12" }\n        run: node demo/test/extra_test.mjs\n'
+        '        env: { SITE: "${{ runner.temp }}/site", COVER: "x@66", E2E_TEST_MINUTES: "12" }\n        run: node tests/browser/extra_test.mjs\n'
     )
     env = {"NODE_OPTIONS": "", "E2E_TEST_MINUTES": by_hand or ""}
     r, _ = _run(root, "--shard", "1", "--site", str(site), "--out", str(tmp_path / "out"), tmp_path=tmp_path, env=env)
@@ -217,7 +218,7 @@ def test_a_time_limit_set_by_hand_wins_over_the_one_in_ci_yml(tmp_path, by_hand,
 @needs_bash
 @needs_node
 def test_runner_retries_once_only_when_a_playwright_call_hung(tmp_path):
-    """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, demo/test/guard.mjs) is run once more; nothing else is (issue #184)."""
+    """A test whose only failure is a hung Playwright call (E2E-TIMEOUT, tests/browser/guard.mjs) is run once more; nothing else is (issue #184)."""
     hang = "E2E-TIMEOUT page.evaluate(() => 1) did not return within 90 s"
     stubs = {
         "smoke": "process.exit(0);",
@@ -304,7 +305,7 @@ def test_runner_rejects_bad_usage_and_unclassified_tests(layout, tmp_path):
     ]:
         r, calls = _run(root, *args, "--out", str(tmp_path / "o"), tmp_path=tmp_path)
         assert r.returncode == 2 and msg in r.stderr and not calls, (args, r.stderr)
-    (root / "demo/test/extra_test.mjs").write_text("process.exit(0);\n")  # a new test that nobody classified
+    (root / "tests/browser/extra_test.mjs").write_text("process.exit(0);\n")  # a new test that nobody classified
     r, _ = _run(root, "--list", tmp_path=tmp_path)
     assert r.returncode == 1 and ["extra", "unlisted"] in [line.split()[:2] for line in r.stdout.splitlines()]
 
@@ -341,7 +342,7 @@ def test_slurm_scripts_follow_the_group_rules():
     assert "#SBATCH -p mit_normal\n" in e2e and "gres" not in e2e  # a CPU partition
     g = gpu.index('python3 "$GUARD"')  # the allocation guard runs before any GPU work and stops the job if it refuses
     assert gpu[g:].startswith('python3 "$GUARD" || {') and "exit 1; }" in gpu[g : g + 120]
-    assert all(gpu.index(c) > g for c in ("nvidia-smi", "node scripts/model_gates/gpu_time.mjs", "node demo/test/", "scripts/e2e.sh --only"))
+    assert all(gpu.index(c) > g for c in ("nvidia-smi", "scripts/e2e.sh --only"))
 
 
 @needs_bash
@@ -364,10 +365,10 @@ def test_gpu_bench_stops_when_the_guard_refuses(layout, tmp_path):
     guard = tmp_path / "guard.py"
     guard.write_text("import sys\nprint('GPU 1 is not in this job')\nsys.exit(1)\n")
     logs = tmp_path / "logs"
-    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "HWSEG_ALLOC_GUARD": str(guard)}
+    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "ALLINEATE_ALLOC_GUARD": str(guard)}
     r = subprocess.run(["bash", str(ROOT / "scripts/slurm/gpu_bench.sbatch")], check=False, capture_output=True, text=True, env=env)
     log = _log_text(logs / "gpu-bench-77.log", "nothing was run")
-    assert r.returncode == 1 and "refused this node: nothing was run" in log and "== 1." not in log
+    assert r.returncode == 1 and "refused this node: nothing was run" in log and "== the page" not in log
 
 
 @needs_node
@@ -397,16 +398,3 @@ def test_serve_site_serves_only_files_under_the_site(tmp_path):
     finally:
         p.terminate()
         p.wait(timeout=10)
-
-
-@needs_node
-def test_gpu_time_harness_starts_its_server_before_the_browser(tmp_path):
-    """gpu_time.mjs read the server's port before the server listened (null address); a stub Playwright stops it at launch."""
-    pw = tmp_path / "pw" / "node_modules" / "playwright"
-    pw.mkdir(parents=True)
-    (pw / "index.mjs").write_text("export const chromium = { launch: async () => { console.log('LAUNCH'); process.exit(0); } };\n")
-    r = subprocess.run(
-        ["node", str(ROOT / "scripts/model_gates/gpu_time.mjs"), "swiftshader"],
-        check=False, capture_output=True, text=True, env={**os.environ, "PW_DIR": str(tmp_path / "pw")}, timeout=60,
-    )
-    assert r.returncode == 0 and "LAUNCH" in r.stdout, r.stderr

@@ -1,11 +1,10 @@
 # MicroDraw as the 2-D annotator (design, issue #20)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Status: design proposal for review, 2026-12-16. No product code. The investigation reads MicroDraw's public source; a
 throwaway spike (kept out of the repo) checks the two questions the design rests on: tiles of our virtual volume served to
-OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer. The two figures in
-sections 1 and 8 are static HTML pages (`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright
-(1440 x 900 CSS pixels, device scale factor 2, Slurm jobs 33367937 and 33368115). The pane wireframe is stored as JPEG to
-keep the repository small; its viewer areas are crops of real screenshots.
+OpenSeadragon in a sandboxed frame, and the coordinate mapping between that frame and Neuroglancer.
 
 ## Contents
 
@@ -67,8 +66,6 @@ system to keep in sync, a license question, and either upstream changes or a for
 The acceptance criterion of the issue (trace a polygon in MicroDraw on the slab, see it in Neuroglancer at the same place,
 saved in the project file) is reachable with this design; the spike checks the parts that could have made it impossible
 (tiles into a sandboxed frame, and the coordinate mapping).
-
-![What runs where: our page (label document, viewer core, VolumeHost with a new dzi provider, a MicroDraw bridge) and the sandboxed frame (a vendored client-only MicroDraw with a port-backed host), joined by one MessageChannel](img/microdraw-architecture.png)
 
 ## 2. MicroDraw as it is
 
@@ -205,7 +202,7 @@ needs a host and a domain; the opaque-origin frame gives the same isolation from
   picks the DZI level from the zoom, so MicroDraw shows "the current level" without being told, the way Neuroglancer
   picks a level from its own zoom.
 - **Display window.** Tiles are 8-bit, windowed in the page with the same formula as the Neuroglancer shader
-  (`NG_SHADER` in `demo/ng-state.js`: log window lo/hi, contrast, brightness, gamma), with the values of the image layer's
+  (`NG_SHADER` in `packages/app/site/ng-state.js`: log window lo/hi, contrast, brightness, gamma), with the values of the image layer's
   shader controls. With several channels (#52), the visible channels are composited in their colors with additive
   blending, as Neuroglancer shows them. A window change gives the tile source a new key, so OpenSeadragon refetches.
 - **Neighbors.** MicroDraw's slices are a list of tile sources. The host gives the displayed plane and `n` planes on each
@@ -266,15 +263,9 @@ Loop guard: each side ignores a view message that matches what it last sent (wit
 by view-settled events, not per frame, so the two viewers move together after a gesture ends, not during it. When both
 viewers are visible, the one under the pointer leads.
 
-![Wireframe: Annotate mode (#19) with Neuroglancer and the MicroDraw pane side by side on plane z 1129, same field and scale. A tissue region being edited vertex by vertex in MicroDraw appears in Neuroglancer as outline and painted labels](img/microdraw-pane.jpg)
-
-The left viewer is a crop of today's page, the right one a crop of the spike's OpenSeadragon frame on the same plane,
-scaled to the same field; the outline is one gyrus traced from that screenshot. MicroDraw's own toolbar and region list
-are drawn as a mock.
-
 ## 9. Annotations: mapping, rasterizing, import, export, project file
 
-- **One source of truth: the label document** (`hwseg.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
+- **One source of truth: the label document** (`allineate.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
   regions of its planes; it does not store anything itself.
 - **Region to annotation.** Each MicroDraw region becomes one or more `polygon` annotations with `id = "md-" + uid`,
   `class` from the region's label name (the host's label set is built from the schema's classes for the chosen task, with
@@ -332,15 +323,13 @@ A throwaway test page (kept outside the repo) served from the assembled site
 (`main`, pinned Neuroglancer 547848a) and driven by Playwright in a Slurm job (headless Chromium, software WebGPU, 1440 x 900,
 device scale factor 1):
 
-- The parent page opens the stitched slab of MITU01, YO, sample 90 with the demo's own reader (`demo/zarr.js`) and answers
+- The parent page opens the stitched slab of MITU01, YO, sample 90 with the demo's own reader (`packages/app/site/zarr.js`) and answers
   tile requests for plane `z = floor(Z / 2)` as the DZI pyramid of section 6 (square pixels, levels from the zarr pyramid,
   window lo 4, hi 9 as the shader's defaults), sending `ImageBitmap`s over a `MessageChannel`.
 - The frame is `<iframe sandbox="allow-scripts">` with the CSP of section 10, loading MicroDraw's vendored OpenSeadragon
   6.0.2 and a tile source whose `downloadTileStart` asks the parent over the port.
 
 Results (Slurm job 33365058, `mit_quicktest`, 1 min 53 s, `DONE fails=0`, no page errors):
-
-![Spike page: the parent's log of frame checks on the left; OpenSeadragon in the sandboxed frame showing plane z = 1129 of the stitched slab, all tiles sent over the port](img/spike-overview.jpg)
 
 | Check | Result |
 | --- | --- |
@@ -354,8 +343,6 @@ Results (Slurm job 33365058, `mit_quicktest`, 1 min 53 s, `DONE fails=0`, no pag
 | View set by the parent (center (91,969.9, 51,083.2) um, 8 um per screen pixel), read back from the frame | center error 0.000 um, scale error 0.0000 %; maps to Neuroglancer position `[35869.68, 14091.92, 1129.5]`, `crossSectionScale` 3.1201 |
 | Drag in the frame, 200 px left and 100 px up | reported center moved by (+1,600, +800) um = (200, 100) screen px x 8 um |
 | Neuroglancer set to the mapped view | shows the same field as the frame (picture below) |
-
-![Left: the sandboxed OpenSeadragon frame at 8 um per screen pixel. Right: Neuroglancer set to the position and scale mapped from the frame's view. Same field, same features (Neuroglancer's panel is 100 px wider)](img/spike-vs-ng.jpg)
 
 A polygon drawn as Paper.js points (`magicV` units) and mapped with section 7's formulas:
 
@@ -398,7 +385,7 @@ vector editing is needed (#19 questionnaire).
    to zarr level mapping, square-pixel row resampling, edge tiles, window formula equal to `NG_SHADER` on a grid of values;
    a Playwright test that opens `virtual/dzi/<id>/image.dzi` in OpenSeadragon on the same origin.
 2. **Frame and protocol** (`packages/app/src/microdraw/`): message schemas and validation (pure), the shell side (port,
-   tile requests, view sync through `ViewerCore`), the vendored client-only MicroDraw build under `demo/vendor/microdraw/`
+   tile requests, view sync through `ViewerCore`), the vendored client-only MicroDraw build under `packages/app/site/vendor/microdraw/`
    with `LICENSE.md`, the commit and SHA-256s. Acceptance: message validators reject oversize and malformed messages
    (unit); in Playwright the frame's origin is `null`, it cannot read `parent.document`, `localStorage` or fetch, and no
    `securitypolicyviolation` other than the expected blocked fetch occurs.

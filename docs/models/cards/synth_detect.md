@@ -4,15 +4,19 @@ Issue #157. Design, priors and full results: [SYNTH-DETECT.md](../SYNTH-DETECT.m
 browser registry (generated cards: [synth_det3d.md](synth_det3d.md), [synth_det2d.md](synth_det2d.md)); no acceptance
 gate has been run.
 
+**How the models were made.** The generator and the training code (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
+repository (#646, December 2026). The last commit of `main` that has them is
+[`3b18b5e459f12ca9f1ed83040ce38a4848b44e91`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91).
+
 ## Model
 
 | | `synth-det3d` | `synth-det2d` (+ `det2d_link`) |
 |---|---|---|
-| architecture | `hwseg.train.model.UNet3D`, 4 stages, width 16 (max 128), instance norm, 3-D kernels, strides 2,2,2 / 2,2,2 / 1,2,2 | same, in-plane kernels (`kernel_z: 1`), strides 1,2,2 x 3 |
+| architecture | `allineate.evaluate.unet.UNet3D`, 4 stages, width 16 (max 128), instance norm, 3-D kernels, strides 2,2,2 / 2,2,2 / 1,2,2 | same, in-plane kernels (`kernel_z: 1`), strides 1,2,2 x 3 |
 | parameters | 1.37 M | 0.48 M |
-| input | `x` (batch, 1, z, y, x) float32: log(I + 1) normalized by the view's p01 / p99, `(x - p01) / max(p99 - p01, 0.5)` (`hwseg.train.augment.normalize`; registry `onnx.norm: view`: in the browser, p01 / p99 of the voxels with data in each tile's own input, `generator.view_input` in Python); z, y, x multiples of 4, 8, 8 | same; multiples of 1, 8, 8 (any number of planes) |
+| input | `x` (batch, 1, z, y, x) float32: log(I + 1) normalized by the view's p01 / p99, `(x - p01) / max(p99 - p01, 0.5)` (`allineate.evaluate.normalize`; registry `onnx.norm: view`: in the browser, p01 / p99 of the voxels with data in each tile's own input, `generator.view_input` in Python); z, y, x multiples of 4, 8, 8 | same; multiples of 1, 8, 8 (any number of planes) |
 | outputs | `nuclei_prob`, `nuclei_dist` (probabilities, same shape as the input) | same, per plane |
-| instances | `hwseg.train.targets.decode_instances`, foreground 0.6, seed 0.4 (chosen on synthetic validation volumes) | per plane (foreground 0.6, seed 0.7), then `hwseg.synth.link` across planes; the browser decodes its output with the runtime's 3-D seeded watershed |
+| instances | `allineate.evaluate.targets.decode_instances`, foreground 0.6, seed 0.4 (chosen on synthetic validation volumes) | per plane (foreground 0.6, seed 0.7), then `hwseg.synth.link` across planes; the browser decodes its output with the runtime's 3-D seeded watershed |
 | weights | Hugging Face `sensein/allineate`, `synth-detect-v2/` (fp32 5.5 MB, fp16 2.8 MB) | same folder (fp32 1.9 MB, fp16 1.0 MB) |
 
 ## Training data

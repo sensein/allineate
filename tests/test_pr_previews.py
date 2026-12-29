@@ -169,7 +169,7 @@ class FakeGitHub:
         if base.startswith(f"repos/{REPO}/pulls/") and base.split("/")[-1].isdigit():
             return {"state": "open" if int(base.split("/")[-1]) in self.unlisted + [p["number"] for p in self.prs] else "closed"}
         if base.endswith("/files"):
-            return [{"filename": n} for n in self.files.get(int(base.split("/")[-2]), ["demo/shell.js"])]
+            return [{"filename": n} for n in self.files.get(int(base.split("/")[-2]), ["packages/app/site/shell.js"])]
         if base.endswith("/runs") and "/workflows/" in base:
             branch = path.split("branch=")[1].split("&")[0]
             return {"workflow_runs": [r for r in self.runs if r["head_branch"] == branch and ("event=pull_request" not in path or r["event"] == "pull_request")]}
@@ -239,7 +239,7 @@ def test_ready_pull_requests_get_the_space_before_drafts_and_the_newest_first(tm
     ([{"filename": "docs/design/img/mode-annotate.jpg"}, {"filename": "README.md"}], True),
     ([{"filename": "docs/dev/DEPLOY.md"}, {"filename": "bank-manifests/v1/README.md"}], False),
     ([{"filename": "docs/dev/DEPLOY.md"}, {"filename": "package.json"}], False),
-    ([{"filename": "docs/dev/DEPLOY.md", "previous_filename": "demo/shell.js"}], False),   # moved out of the site
+    ([{"filename": "docs/dev/DEPLOY.md", "previous_filename": "packages/app/site/shell.js"}], False),   # moved out of the site
     ([{"filename": "docsite/a.md"}], False),
     ([], False),
 ])
@@ -893,7 +893,7 @@ def _files(root):
     return {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
-RUNTIME_JS = (ROOT / "demo/vendor/runtime.js").read_bytes()
+RUNTIME_JS = (ROOT / "packages/app/site/vendor/runtime.js").read_bytes()
 PY, ORT = "vendor/pyodide/314.0.8/", "vendor/onnxruntime-web/1.31.1/"
 LIVE = {"index.html": b"live", "vendor/runtime.js": RUNTIME_JS, "vendor/fzstd.js": b"small", PY + "a.wasm": b"python" * 99, PY + "LICENSE": b"terms",
         ORT + "b.wasm": b"model" * 99}
@@ -979,7 +979,7 @@ def test_the_preview_loads_what_is_shared_from_the_live_site_and_the_rest_from_i
       const at = (r) => [rt.runtimeUrl(r), new URL(rt.runtimeDir(r), new URL('../', process.argv[1])).href];
       console.log(JSON.stringify({ ort: at(rt.ORT_ONNX), py: at(rt.PYODIDE), names: Object.keys(rt).sort().join() === Object.keys(pins).sort().join(),
         pins: JSON.stringify(rt.RUNTIMES) === JSON.stringify(pins.RUNTIMES), sri: rt.sri('00') === pins.sri('00') }));"""
-    urls = [(p / "vendor/runtime.js").as_uri() for p in (site / "pr-1", ROOT / "demo")]
+    urls = [(p / "vendor/runtime.js").as_uri() for p in (site / "pr-1", ROOT / "packages" / "app" / "site")]
     (site / "package.json").write_text('{"type": "module"}')   # for node; a browser needs none
     out = subprocess.run(["node", "--input-type=module", "-e", js, *urls], capture_output=True, text=True)
     got = json.loads(out.stdout or "null")
@@ -990,8 +990,8 @@ def test_the_preview_loads_what_is_shared_from_the_live_site_and_the_rest_from_i
 
 def test_no_page_file_names_a_runtime_folder_itself():
     """A preview is told where its runtimes are through vendor/runtime.js only, so nothing else may write such an address."""
-    for f in [*(ROOT / "demo").rglob("*.js"), *(ROOT / "demo").rglob("*.html"), *(ROOT / "packages").glob("*/src/**/*.ts")]:
-        if "test" not in f.relative_to(ROOT).parts and f != ROOT / "demo/vendor/runtime.js":
+    for f in [*(ROOT / "packages" / "app" / "site").rglob("*.js"), *(ROOT / "packages" / "app" / "site").rglob("*.html"), *(ROOT / "packages").glob("*/src/**/*.ts")]:
+        if "test" not in f.relative_to(ROOT).parts and f != ROOT / "packages/app/site/vendor/runtime.js":
             assert not re.search(r"(['\"`]|\./)vendor/(pyodide|onnxruntime-web)/", f.read_text()), f
 
 

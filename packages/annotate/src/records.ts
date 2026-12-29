@@ -75,20 +75,28 @@ function textOf(v: unknown): string {
 /** the order in which records are read, the same on every computer */
 export const inTime = (a: Rec, b: Rec): number => cmp(a.at, b.at) || cmp(a.id, b.id) || cmp(a.kind, b.kind);
 
+/** the fields that hold a name: who wrote a record (`by`), and of an edit, who drew the old shape and who made its voxels (#451) */
+const NAMED = new Set(['by', 'author', 'annotator']);
+/** field by field: a value before none, a name before "anonymous", and else the larger one; `from` (#451) the same way inside */
+function joinFields(a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...a };
+  for (const [k, y] of Object.entries(b)) {
+    const x = Object.hasOwn(out, k) ? out[k] : undefined; // not what every object has: a field can be named "constructor"
+    if (x === undefined) out[k] = y;
+    else if (k === 'from' && isPlain(x) && isPlain(y)) out[k] = joinFields(x, y);
+    else if (NAMED.has(k) && (x === NO_NAME) !== (y === NO_NAME)) out[k] = x === NO_NAME ? y : x;
+    else if ((typeof x === 'string' && typeof y === 'string' ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0) out[k] = y;
+  }
+  return out;
+}
 /**
  * One record from two copies of it. They differ when one was saved without names, or lost the text that no longer stands: then, field by
- * field, a name goes before "anonymous", a value before none, and else the larger one. If even their times differ, the earlier one is taken whole
+ * field, a name goes before "anonymous" (`by`, `author`, `from.annotator`), a value before none, and else the larger one, whatever the order.
+ * If even their times differ, the earlier one is taken whole. allineate.labels join_records does the same (tests/fixtures/history/join.json)
  */
 export function sameRec(a: Rec, b: Rec): Rec {
   if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;
-  const out: Rec = { ...a };
-  for (const [k, y] of Object.entries(b)) {
-    const x = Object.hasOwn(out, k) ? out[k] : undefined; // not what every object has: a field can be named "constructor"
-    if (x === undefined || (k === 'by' && x === NO_NAME)) out[k] = y;
-    else if (!(k === 'by' && y === NO_NAME) && (typeof x === 'string' && typeof y === 'string' ? cmp(y, x) : cmp(textOf(y), textOf(x))) > 0)
-      out[k] = y;
-  }
-  return out;
+  return joinFields(a, b) as Rec;
 }
 /** the records of a list, each once, in their order. `also`: what else has to be the same in two copies of one record */
 export function joinRecs(list: readonly Rec[], also: (r: Rec) => string = () => ''): Rec[] {

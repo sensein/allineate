@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { mriFor, type Beside, type SlabPlaces } from '../src/compare/slab-mri.js';
 import { photoFor, type PhotoPlaces } from '../src/compare/slab-photo.js';
 
-const places = JSON.parse(fs.readFileSync(new URL('../../../demo/photo-places.json', import.meta.url), 'utf8')) as PhotoPlaces;
-const mri = JSON.parse(fs.readFileSync(new URL('../../../demo/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
+const places = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/photo-places.json', import.meta.url), 'utf8')) as PhotoPlaces;
+const mri = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
 const grid = { sp: [2.564, 3.625, 2.564], off: [-200, 1000, 20000] };
 const at = (sample: string, session: string, stain = 'NN') => ({ sample, session, stain, ...grid });
 const open = (asset: string) => {
@@ -53,7 +53,18 @@ describe('the photo in the space of a slab', () => {
     expect(photoFor(places, at('69', '20211214h18m26s20'), 500, open)).toEqual({
       no:
         'The photo cannot be shown for this image: the files put the strips of NN at wrong places. ' +
-        'With even illumination on, they stand at their corrected places.',
+        'With “Strips where the files put them” off, they stand at their corrected places.',
+    });
+  });
+  it('can be drawn on once it is open, as the image that the page opened', async () => {
+    const id = `f${'0a'.repeat(32)}`;
+    const b = photoFor(places, at('99', '20211008h20m03s57'), 500, async (a) => ({ ...(await open(a)), id })) as Beside;
+    expect(b.drawOn).toBeUndefined();
+    await b.load!();
+    expect(b.drawOn).toEqual({
+      src: { ids: [id], virtual: true, seams: false },
+      from: `photo-places.json ${places.date}`,
+      pixels: true,
     });
   });
   it('is drawn through the whole depth', async () => {

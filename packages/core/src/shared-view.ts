@@ -27,9 +27,9 @@ const hasViews = (x: unknown) => isRecord(x) && Array.isArray(x.views);
 const hasChannels = (x: unknown) => isRecord(x) && Array.isArray(x.channels);
 /**
  * The choices of a view (`ui`), in words for the person, and the form of each: one value, or what its reader starts from. The
- * readers of the last five check every value inside: readViewSet and readArrangement (`views`), parseChannelState (`ch`) and
- * decodeModes. Not here: `image`, because an image that is none is refused by its reader (image-spec.ts) with a message, and no
- * other image opens in its place.
+ * readers of the last eight check every value inside: readViewSet and readArrangement (`views`), readLooks (`looks`),
+ * parseChannelState (`ch`), decodeModes, readChoice (`regions`) and ShapeNumbers (`numbers`). Not here: `image`, because an image that is none is refused
+ * by its reader (image-spec.ts) with a message, and no other image opens in its place.
  */
 const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown) => boolean])[] = [
   ['sub', 'subject', isSingle],
@@ -45,17 +45,21 @@ const CHOICES: readonly (readonly [key: string, words: string, form: (x: unknown
   ['model', 'model', isSingle],
   ['exp', 'experimental models', isSingle],
   ['depth', 'depth', isSingle],
-  ['diam', 'object diameter', isSingle],
   ['auto', 'run the model again', isSingle],
   ['alpha', 'opacity', isSingle],
   ['even', 'even illumination', isSingle],
   ['seams', 'seams', isSingle],
-  ['places', 'places of the strips', isSingle],
+  ['places', 'version of the places of the strips', isSingle],
+  ['strips', 'places of the strips', isSingle],
   ['views', 'views side by side', hasViews],
+  ['looks', 'settings of the MRI, the photo and other slabs', isRecord],
   ['ch', 'channels', hasChannels],
   ['annotate', 'Annotate', isRecord],
   ['review', 'Review', isRecord],
   ['explore', 'list of Explore', isRecord],
+  ['regions', 'regions', isRecord],
+  ['fill', 'fill of the annotations', isRecord],
+  ['numbers', 'numbers of the shapes', isRecord],
 ];
 
 /** `ui` with only the choices that have their form, and the names of the others. A choice that is null counts as not made. */
@@ -121,8 +125,9 @@ export function hashValue(hash: string, key: string): string | null {
 }
 
 /**
- * The longest view that a link can hold, as an address, where many signs take three characters: the viewer gets its view in the address
- * of its frame, and Chromium opens none over 2,097,152 characters (#366). The text itself is never longer than that, in bytes.
+ * The longest view that a link can hold, as an address, where many signs take three characters: Chromium opens no address over 2,097,152
+ * characters, so a link that is written out holds no more. The text itself is never longer than that, in bytes. A project file and a
+ * reload have no such limit (#366).
  */
 export const VIEW_BYTES = 2_000_000;
 /** unpacking takes some milliseconds; a page that waits longer goes on without the view */
@@ -174,11 +179,11 @@ export async function unpackedHash(hash: string): Promise<{ hash: string; unread
   }
 }
 
-/** `readableView` of the text of a link. */
-export function readLinkedView(text: string): { view: SharedView | null; problems: string[] } {
+/** `readableView` of the text of a link. `most`: another limit, for a view that did not come in a link. */
+export function readLinkedView(text: string, most = VIEW_BYTES): { view: SharedView | null; problems: string[] } {
   let saved: unknown;
   try {
-    if (text.length > VIEW_BYTES || encodeURIComponent(text).length > VIEW_BYTES) return { view: null, problems: [LARGE] };
+    if (text.length > most || (most < Infinity && encodeURIComponent(text).length > most)) return { view: null, problems: [LARGE] };
     saved = JSON.parse(text);
   } catch {
     return { view: null, problems: ['it is not complete, or not a link of this page'] };

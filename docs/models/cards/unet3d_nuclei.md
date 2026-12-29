@@ -1,18 +1,18 @@
 # Nuclei: 3-D U-Net draft (ONNX; agrees with rule-made labels) (`unet3d_nuclei`)
 
-**Status: experimental** - draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run
+**Status: retired** - tried by eye in the cortex of slab 99 (NN, level 0, voxels of 2.6 x 3.6 um): it marks only the middle of some cells and misses many
 
 | field | value |
 |---|---|
 | task | cells |
 | backend | onnx |
 | role | menu |
-| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.train.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5 |
+| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): allineate.evaluate.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5 |
 | outputs | instance: nucleus |
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution) |
 | training data | DANDI:000108 snapshot bank v1, train split (2940 views of 16 x 128 x 128, 4 subjects, 15 stains); rule-made weak labels only, no human labels |
-| author / source | allineate 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 97c49d6 and exported with python -m hwseg.train.export; weights on Hugging Face, sensein/allineate) |
+| author / source | allineate 3-D U-Net baseline (issue #12, run unet3d-inlog, the model card's run: second recipe, seed 12, checkpoint 3000; retrained 2026-12-20 from commit 1aff8fd and exported with python -m hwseg.train.export (training code: last in commit 3b18b5e459f1 of the repository); weights on Hugging Face, sensein/allineate) |
 | file | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx` (fp32) sha256 `3f585d4a8d6c5903...` (22322684 bytes, fetched at run time) |
 | file | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx` (fp16) sha256 `7b6269319f97adef...` (11249288 bytes, fetched at run time) |
 

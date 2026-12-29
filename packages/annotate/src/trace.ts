@@ -122,6 +122,82 @@ export function fractionalTransform(
 }
 
 /**
+ * What the label sets of a file are, from their names and tasks. A merged file (docs/labels/SCHEMA.md, "Label set names in merged
+ * documents"; issue #453) has one set for each person, `regions__alice`, one that the merge computed, `regions__candidate`, and one that a
+ * reviewer accepted, `regions`. All painted over each other hide the image, so of each list the best one is painted at first: the accepted
+ * one, else the computed one. `quiet` are the others, and what the merge derived for a list that no person labeled. `accepted` names the
+ * sets with an accepted record; a set `regions` without one does not take the place of the computed one.
+ */
+export function mergedSets(
+  sets: ReadonlyMap<string, string>,
+  accepted: ReadonlySet<string> = new Set(),
+): { whose: Map<string, string>; people: string[]; quiet: Set<string>; accepted: ReadonlySet<string> } {
+  const whose = new Map<string, string>();
+  for (const [name, task] of sets)
+    if (name.length > task.length + 2 && name.startsWith(`${task}__`)) whose.set(name, name.slice(task.length + 2));
+  const by = [...whose].filter(([, who]) => who !== MERGED);
+  const labeled = new Set(by.map(([name]) => sets.get(name)));
+  const quiet = [...whose].filter(([name, who]) => {
+    const list = sets.get(name)!;
+    return accepted.has(list) || (who === MERGED ? by.length > 0 && !labeled.has(list) : sets.has(`${list}__${MERGED}`));
+  });
+  return {
+    whose,
+    people: [...new Set(by.map(([, who]) => who))].sort(),
+    quiet: new Set(quiet.map(([name]) => name)),
+    accepted,
+  };
+}
+/** in place of a person's name: the set that a merge computed (allineate.merge CANDIDATE) */
+export const MERGED = 'candidate';
+/** in place of a person's name: the set of the shapes that were drawn in a merged file under no name that a set can have (personSet) */
+export const NEW = 'new';
+
+/**
+ * Names that the records of a merged file give for its people (`params.identity`, SCHEMA.md "Names in merged documents"): lower-case
+ * name -> id. Left out: a name that two people have, and the names in a set that holds the work of several.
+ */
+export function peopleNames(
+  records: Iterable<{ task: string; prov?: { source?: unknown; params?: { identity?: unknown } | null } | null }>,
+  whose: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const shown = new Map<string, Set<string>>();
+  const noted = new Map<string, Set<string>>();
+  for (const { task, prov } of records) {
+    const id = whose.get(task);
+    const who = prov?.source === 'human' ? (prov.params?.identity as Record<string, unknown> | null | undefined) : null;
+    if (id === undefined || id === MERGED || !who || typeof who !== 'object') continue;
+    for (const [names, name] of [
+      [shown, who.display_name],
+      [noted, who.annotator],
+    ] as const)
+      // prettier-ignore
+      if (typeof name === 'string' && name.trim()) names.set(id, (names.get(id) ?? new Set()).add(name.trim().toLowerCase()));
+  }
+  const out = new Map<string, string | null>();
+  for (const names of [shown, noted])
+    for (const [id, of] of names) if (of.size === 1) for (const n of of) out.set(n, !out.has(n) || out.get(n) === id ? id : null);
+  return new Map([...out].filter((x): x is [string, string] => x[1] !== null));
+}
+
+/**
+ * The label set of a merged file that a new shape of `who` goes into (#453): `regions__<id>`, as allineate.merge names the sets of its people.
+ * Never `regions` itself: that one holds what a reviewer accepted. The id is the one that the person has in the file (by id, or by a name
+ * of peopleNames), else one made from the name, else `new`. It holds letters, digits, `_` and `-`, and the set's name at most 64 characters.
+ */
+export function personSet(task: string, who: string, people: readonly string[], names: ReadonlyMap<string, string> = new Map()): string {
+  const max = 64 - task.length - 2;
+  const letters = who.normalize('NFKD').replace(/\p{M}+/gu, ''); // without their accents
+  const words = letters.replace(/[^A-Za-z0-9_]+/g, '-').replace(/^[-_]+/, '');
+  const plain = words.slice(0, max).replace(/[-_]+$/, '');
+  const low = plain.toLowerCase();
+  const as = who.trim().toLowerCase();
+  const known = names.get(as) ?? people.find((p) => [as, low].includes(p.toLowerCase()));
+  if (known && known.length <= max) return `${task}__${known}`;
+  return `${task}__${!low || low === MERGED || low === 'anonymous' ? NEW : plain}`;
+}
+
+/**
  * Whether an outline's stored description (from a shared link) may be filled: its task and class must be ones tracing can
  * paint, its mode add or subtract, and it must not come from a loaded label document (those were never rasterized by the
  * viewer; their voxels travel in the exported JSON, not in links). Returns the reason to skip it, or null.
@@ -280,6 +356,12 @@ export interface Shape {
   color?: string;
   /** a name that a person typed for this one shape; absent: the page names it after its label (Cortex 1) */
   name?: string;
+  /** its number within its label, given when it was drawn (numbers.ts); absent: not numbered yet */
+  number?: number;
+  /** the image it is on, when that is not the first one but one beside it (#461) */
+  on?: string;
+  /** a shape on a picture that is cut at an angle (tilted.ts): its plane there. `axis` is then z and `index` 0, and the vertices are um along a and b */
+  plane?: { point_um: Vec3; a: Vec3; b: Vec3 };
   /** what people said about it (comments.ts); a link does not carry them */
   records?: readonly Rec[];
 }
@@ -294,6 +376,10 @@ export function shapeName(n: unknown): string | null {
   const t = n.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
   return t.slice(0, LABEL_MAX).trim() || null;
 }
+
+/** A shape's number within its label as shapes store it: a whole number from 1; null for anything else. */
+export const shapeNumber = (n: unknown): number | null =>
+  Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1e6 ? (n as number) : null;
 
 /** A new shape id: 's' and 10 base-36 characters (random; unique enough within one label document). */
 export function shapeId(rand: () => number = Math.random): string {
@@ -388,6 +474,8 @@ export function shapeMeta(s: Shape): Record<string, unknown> {
     ...(s.params ? { params: s.params } : {}),
     ...(s.color ? { color: s.color } : {}),
     ...(s.name ? { name: s.name } : {}),
+    ...(s.number ? { number: s.number } : {}),
+    ...(s.plane ? { plane: s.plane } : {}),
   };
 }
 
@@ -424,6 +512,7 @@ export function shapeFromMeta(
       : {}),
     ...(shapeColor(m.color) ? { color: shapeColor(m.color)! } : {}),
     ...(shapeName(m.name) ? { name: shapeName(m.name)! } : {}),
+    ...(shapeNumber(m.number) ? { number: shapeNumber(m.number)! } : {}),
   };
 }
 
@@ -470,6 +559,8 @@ export interface Edit {
   shape?: Shape;
   /** blocks from a loaded document: the provenance record of their voxels */
   prov?: Record<string, unknown>;
+  /** without a shape: the image it is of, as a shape's `on` says it */
+  on?: string;
   /** edits that came from a loaded label document (the id of that document in the session) */
   loaded?: number;
 }
@@ -484,15 +575,17 @@ export interface PlaneMask {
 }
 
 /** A shape -> an edit: with its fill (mask on the shape's plane) when it is closed with fill on, otherwise an empty box. */
-export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | null): Edit {
+export function shapeEdit(id: number, task: string, shape: Shape, raster: PlaneMask | { box: Edit['box']; mask: Uint8Array } | null): Edit {
   if (!raster || !shape.closed || !shape.fill) return { id, task, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, shape };
+  const fill = shape.mode === 'add' ? shape.cls : 0;
+  if ('box' in raster) return { id, task, box: raster.box, data: raster.mask, fill, shape }; // on a tilted plane: a box of voxels
   const { a0, b0, h, w, mask } = raster;
   if (mask.length !== h * w) throw new RangeError(`mask has ${mask.length} values, expected ${h} x ${w}`);
   const index = shape.index;
   // the plane mask is already C order for every axis: (1, h, w) for z, (h, 1, w) for y, (h, w, 1) for x
   const box: Edit['box'] =
     shape.axis === 'z' ? [index, a0, b0, 1, h, w] : shape.axis === 'y' ? [a0, index, b0, h, 1, w] : [a0, b0, index, h, w, 1];
-  return { id, task, box, data: mask, fill: shape.mode === 'add' ? shape.cls : 0, shape };
+  return { id, task, box, data: mask, fill, shape };
 }
 
 /** A filled freehand outline (the first tracing slice's stroke) -> an edit; shapeEdit with defaults for the shape's other fields. */
@@ -697,6 +790,33 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
   ];
 }
 
+/** what an image beside the first one can be (#461): a part of layer names and of the names of label documents, so a link cannot bring others */
+export const BESIDE_ROLES: readonly string[] = ['photo', 'mri'];
+
+/**
+ * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and
+ * null when it is not one. `asset`: the image that the outline says it is on.
+ */
+export function besideVolume(v: unknown, asset: string): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object') return null;
+  const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v as Record<string, unknown>;
+  const three = (x: unknown, ok: (n: number) => boolean): x is number[] =>
+    Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && ok(n));
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
+    return null;
+  return {
+    shape,
+    voxel_size_um: size,
+    origin_um: origin,
+    level: 0,
+    ...(typeof dandiset === 'string' && /^\d{6}$/.test(dandiset) ? { dandiset } : {}),
+    asset,
+    ...(typeof content === 'string' && content.length <= 200 ? { content } : {}),
+    ...(Array.isArray(px) && px.length <= 3 && px.every((a) => a === 'z' || a === 'y' || a === 'x') ? { pixel_axes: px } : {}),
+  };
+}
+
 /** The vertex nearest to p (any 2-D units) and its distance; i = -1 when there are no vertices. */
 export function nearestVertex(pts: readonly (readonly [number, number])[], p: readonly [number, number]): { i: number; d: number } {
   let i = -1;
@@ -851,7 +971,7 @@ export function applyShapeOp(
   const idx = (i: number, max: number) => Number.isInteger(i) && i >= 0 && i < max;
   switch (o.op) {
     case 'move':
-      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such vertex' };
+      if (!idx(o.i, n) || !finite(o.v)) return { error: 'no such point' };
       vs[o.i] = [o.v[0], o.v[1]];
       return { ...same, vertices: vs };
     case 'insert':
@@ -859,9 +979,9 @@ export function applyShapeOp(
       vs.splice(o.i, 0, [o.v[0], o.v[1]]);
       return { ...same, vertices: vs };
     case 'delete':
-      if (!idx(o.i, n)) return { error: 'no such vertex' };
+      if (!idx(o.i, n)) return { error: 'no such point' };
       if (n - 1 < minVertices(s.kind))
-        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} vertices: delete the shape instead` };
+        return { error: `a ${s.kind} needs at least ${minVertices(s.kind)} points: delete the shape instead` };
       vs.splice(o.i, 1);
       return { ...same, vertices: vs };
     case 'translate':
@@ -918,6 +1038,12 @@ export class TraceStore {
     this.history = this.history.map((h) => [...h, ...edits]);
     this.rev++;
   }
+  /** Take edits of addBase out again, from every step: a file that could not be shown (#453). */
+  takeBase(...edits: Edit[]): void {
+    const out = new Set(edits);
+    this.history = this.history.map((h) => h.filter((e) => !out.has(e)));
+    this.rev++;
+  }
   /** Replace edit `id` with `next`, in place (so the drawing order stays): one undo step. False if there is no such edit. */
   replace(id: number, next: Edit): boolean {
     const i = this.edits.findIndex((e) => e.id === id);
@@ -939,6 +1065,10 @@ export class TraceStore {
     if (!this.edits.some((e) => e.id === id)) return false;
     this.commit(this.edits.filter((e) => e.id !== id));
     return true;
+  }
+  /** Whether an edit of this kind is there, or was up to this step or is after it: undo and redo then need what it is drawn on. */
+  holds(f: (e: Edit) => boolean): boolean {
+    return this.history.some((h) => h.some(f));
   }
   /** The edit holding the shape with id `sid`, if any. */
   shapeEdit(sid: string): Edit | undefined {
@@ -1003,16 +1133,43 @@ export class TraceStore {
 const isRing = (r: unknown): r is [number, number][] =>
   Array.isArray(r) && r.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => typeof v === 'number'));
 
+/** A plane given by a point and two directions, not one across z, y or x (label schema 1.6.0, #461) */
+export const isTilted = (p: unknown): p is { point_um: Vec3; a: Vec3; b: Vec3 } => {
+  const q = p as Record<string, unknown> | null;
+  return !!q && typeof q === 'object' && !('axis' in q) && ['point_um', 'a', 'b'].every((n) => Array.isArray(q[n]) && q[n].length === 3);
+};
+/** how many shapes of a label document lie on a tilted plane: the page keeps them, and cannot show them yet */
+export const countTilted = (doc: { annotations?: unknown }): number =>
+  (Array.isArray(doc.annotations) ? doc.annotations : []).filter((a) => isTilted(a?.geometry?.plane)).length;
+
+/** the outline on a tilted plane when each axis (z, y, x) is `k` times as long: the directions stay of length 1 and at right angles */
+function rescaleTilted(g: Record<string, unknown>, k: Vec3): void {
+  const p = g.plane as { point_um: Vec3; a: Vec3; b: Vec3 };
+  const by = (v: Vec3) => v.map((x, i) => x * k[i]!) as Vec3;
+  const dot = (u: Vec3, v: Vec3) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const a = by(p.a);
+  const b = by(p.b);
+  const la = Math.hypot(...a);
+  const ua = a.map((x) => x / la) as Vec3;
+  const lean = dot(b, ua);
+  const rest = b.map((x, i) => x - lean * ua[i]!) as Vec3;
+  const lb = Math.hypot(...rest);
+  g.plane = { ...p, point_um: by(p.point_um), a: ua, b: rest.map((x) => x / lb) };
+  const ring = (r: [number, number][]) => r.map(([s, t]) => [s * la + t * lean, t * lb]);
+  if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
+  if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
+}
+
 /**
  * A label document (its text) for the same image with another voxel size: shapes are at places in the image, so every coordinate in um
  * is worked out again from the pixel it names. `from` and `to`: um per voxel of the label grid (z, y, x). `pixelAxes`: axes whose size is
  * still not known. Radii follow the x axis. Voxels, ids, provenance and everything else stay as they are, but a version record goes: its
- * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for hwseg.labels
+ * checksum was that of the other coordinates. Only well-formed outlines are moved: anything else is left as it is, for allineate.labels
  * to refuse with a reason, and nothing here throws on it.
  */
 export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: readonly string[] = []): string {
   const doc = JSON.parse(text) as Record<string, unknown>;
-  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as Record<string, unknown>;
+  const lab = (doc.schema === 'allineate.project' ? doc.labels : doc) as Record<string, unknown>;
   const k = [0, 1, 2].map((a) => to[a]! / from[a]!) as Vec3;
   const zyx = (p: unknown) => (Array.isArray(p) && p.length === 3 ? p.map((v: number, a) => v * k[a]!) : p);
   const vol = lab.volume as Record<string, unknown>;
@@ -1031,6 +1188,7 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
       if (isRing(g.vertices_um)) g.vertices_um = ring(g.vertices_um);
       if (Array.isArray(g.rings_um) && g.rings_um.every(isRing)) g.rings_um = g.rings_um.map(ring);
     }
+    if (isTilted(plane)) rescaleTilted(g, k);
     if (Array.isArray(g.points_um)) g.points_um = g.points_um.map(zyx);
     for (const q of ['position_um', 'min_um', 'max_um', 'radii_um']) if (q in g) g[q] = zyx(g[q]);
     if (typeof g.radius_um === 'number') g.radius_um *= k[2];
@@ -1039,3 +1197,6 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
   delete lab.history;
   return JSON.stringify(doc);
 }
+
+// shapes on a picture that is cut at an angle to its own axes (#461)
+export * from './tilted.js';

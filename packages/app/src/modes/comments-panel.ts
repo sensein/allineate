@@ -1,5 +1,5 @@
 // What people say about the selected shape (issue #462), under its box in the right panel of Annotate: threads with one level of replies.
-// What a comment is stays in packages/annotate/src/comments.ts, and the records in demo/trace-ui.js; this file shows them and passes on what
+// What a comment is stays in packages/annotate/src/comments.ts, and the records in packages/app/site/trace-ui.js; this file shows them and passes on what
 // the person does. Names and texts can come from files: they are set as text only, and signs that hide or turn text around are shown as "?".
 import {
   COMMENT_LIMITS,

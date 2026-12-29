@@ -96,7 +96,7 @@ def test_python_is_installed_from_the_lock_file():
         assert f'name = "{name}"\nversion = "{version}"\n' in lock, f"{name} {version} is missing from uv.lock: run uv lock"
     assert {"onnx", "onnxruntime", "onnxscript"} <= {n for n, _ in re.findall(r'"([a-z]+)==([\d.]+)"', group)}, group
     pytest_env = [s.get("env") or {} for s in steps if "pytest" in str(s.get("run", ""))]
-    assert pytest_env and pytest_env[0].get("HWSEG_REQUIRE_ONNX") == "1", pytest_env
+    assert pytest_env and pytest_env[0].get("ALLINEATE_REQUIRE_ONNX") == "1", pytest_env
 
 
 def _steps(path):

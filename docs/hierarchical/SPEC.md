@@ -1,7 +1,7 @@
 # Hierarchical hand-programmed 3D transformer (`hier1`)
 
-Status: implemented (Python reference `src/hwseg/hier*.py`, JS CPU + WebGPU `demo/hier.js`), evaluated without labels
-(see LOG.md). No gradient descent, no optimizer, no labels: every number is placed by a generator (`hier_programs.py`,
+Status: taken out of the repository in December 2026 (#646), with the files named below (Python `src/hwseg/hier*.py`, browser `demo/hier.js`) and the
+record of the iterations. This text stays as the description of the design. The models were evaluated without labels. No gradient descent, no optimizer, no labels: every number is placed by a generator (`hier_programs.py`,
 `hier_regions.py`) and chosen by reasoning and by looking at outputs.
 
 ## 1. What changed relative to the single-resolution programs
@@ -109,7 +109,7 @@ Guaranteed (exact, independent of data):
 * Separable evaluation equals the dense masked softmax (test); Python float64, JS-CPU float32 and WebGPU float32 agree
   (`demo/test/golden_hier.json`; worst continuous difference 3.5e-4 JS-CPU, 4.6e-3 WebGPU on a steep ramp output).
 
-Measured only (LOG.md, `pilot/scripts/hier_eval.py`): detection quality on real windows, robustness to quantised transforms,
+Measured only: detection quality on real windows, robustness to quantised transforms,
 consistency across pyramid levels, behaviour on dark / flat / saturated views.
 
 ## 7. Known limitations (honest)

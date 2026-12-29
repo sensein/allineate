@@ -15,7 +15,7 @@ import {
   type ReadOptions,
   type VolumeInfo,
   type VolumeShape,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { bidsProperties } from './bids.js';
 import { readAlign } from './compare/align.js';
 import { tellApart, type Placed } from './compare/together.js';
@@ -338,5 +338,5 @@ export function planeText(v: Pick<VolumeInfo, 'size' | 'planes' | 'voxel' | 'fil
     at !== undefined && v.size[0] > 1 ? `${+(at / 1000).toFixed(3)} mm${p?.from === 'assumed' ? ' (assumed)' : ''}` : '',
     twice ? (planePath(v, z) ?? p.name) : !p?.section && p?.name ? p.name : '',
   ].filter(Boolean);
-  return `Plane ${z + 1} of ${v.size[0]}${what.length ? `: ${what.join(', ')}` : ''}`;
+  return `Plane ${z} (0–${v.size[0] - 1})${what.length ? `: ${what.join(', ')}` : ''}`;
 }

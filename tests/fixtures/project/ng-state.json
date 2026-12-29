@@ -34,7 +34,7 @@
   },
   {
    "type": "segmentation",
-   "name": "hwseg regions (hierarchical): depth bands / white matter",
+   "name": "allineate regions (hierarchical): depth bands / white matter",
    "source": "precomputed://https://sensein.group/allineate/virtual/seg/eyJraW5kIjoiaHJlZ2lvbnMiLCJsZXZlbCI6NCwiemwiOjMsImJveCI6WzEwLDYwLDIwLDkwXSwic3JjIjp7ImlkcyI6WyIyMDk1OTdiOC1hNDMzLTQ0MTEtODY5Ny1lYzk5MTM4ZmM3ZjYiLCI1MmNjMDVjYS1kNGFmLTRjYTUtYTI1YS0xYWU3YWJkYWU0NDIiXSwidmlydHVhbCI6dHJ1ZSwic2VhbXMiOmZhbHNlfX0.m1",
    "selectedAlpha": 0.55,
    "segmentColors": {
@@ -161,7 +161,7 @@
   },
   {
    "type": "annotation",
-   "name": "hwseg detections",
+   "name": "allineate detections",
    "visible": false,
    "source": {
     "url": "local://annotations",

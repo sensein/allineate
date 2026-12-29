@@ -1,11 +1,11 @@
-// demo/test/failed_requests.mjs (issue #414): which answers to the requests of a page fail a browser test. An error of the data archive's
+// tests/browser/failed_requests.mjs (issue #414): which answers to the requests of a page fail a browser test. An error of the data archive's
 // server that the page read again does not; everything else of 400 or more does.
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 type Watch = (target: EventEmitter, problems: string[], options?: { tag?: string; skip?: (r: { url(): string }) => boolean }) => void;
-const file = fileURLToPath(new URL('../../../demo/test/failed_requests.mjs', import.meta.url));
+const file = fileURLToPath(new URL('../../../tests/browser/failed_requests.mjs', import.meta.url));
 const { failedRequests, listProblems, ARCHIVE } = (await import(/* @vite-ignore */ file)) as {
   failedRequests: Watch;
   listProblems: (problems: string[]) => string;
@@ -129,6 +129,18 @@ it('treats a block that our reader could not read in time like an error of the a
   await answer(200, 'http://localhost:8000/ng/', { page: true });
   await answer(200, `${part}2`);
   expect(problems.map((q) => q.slice(0, 8))).toEqual(['http 503', 'http 500', 'http 503']);
+});
+it('does not count a request that the page answered with "ask again" after four minutes, when it was asked again with success (#442)', async () => {
+  failedRequests(page, problems);
+  const part = 'http://localhost:8000/virtual/1/slab/2/3/0-64_0-64_0-1';
+  const reason = 'not ready in time: ask again';
+  await answer(503, part, { reason });
+  expect(problems).toEqual([`http 503: ${part} (${reason})`]);
+  await answer(200, part);
+  expect(problems).toEqual([]);
+  await answer(500, part, { reason });
+  await answer(200, part);
+  expect(problems).toHaveLength(1);
 });
 it('counts a block that came and could not be used, also when it was good later', async () => {
   failedRequests(page, problems);

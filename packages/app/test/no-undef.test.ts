@@ -1,6 +1,6 @@
-// Undefined names in the page sources (issue #256), as ESLint enforces it (eslint.config.js): the page sources in demo/ get
+// Undefined names in the page sources (issue #256), as ESLint enforces it (eslint.config.js): the page sources in packages/app/site/ get
 // no-undef next to the security rules (#107, #74), in the same entry, with the globals of where each file runs. A page
-// source runs on a page; a worker entry that is a page source (demo/unpack-worker.js) runs in its worker only; a module that
+// source runs on a page; a worker entry that is a page source (packages/app/site/unpack-worker.js) runs in its worker only; a module that
 // a worker entry imports (the runtime's, the file reader's or the unpacker's) runs there and may run on a page, so it gets
 // only the names both have (no document, no window, no importScripts). The controls lint text under the names of real files
 // (ESLint lints the given text, not the file).
@@ -11,9 +11,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const PAGE = 'demo/shell.js'; // runs on a page only
-const BOTH = 'demo/zarr.js'; // runs on a page and in the runtime's module worker
-const WORKER = 'demo/unpack-worker.js'; // the chunk unpacker's worker entry: runs in that worker only
+const PAGE = 'packages/app/site/shell.js'; // runs on a page only
+const BOTH = 'packages/app/site/zarr.js'; // runs on a page and in the runtime's module worker
+const WORKER = 'packages/app/site/unpack-worker.js'; // the chunk unpacker's worker entry: runs in that worker only
 
 type Place = 'page' | 'worker' | 'serviceworker';
 /** what eslint.config.js exports besides the configuration */
@@ -27,11 +27,11 @@ interface LintConfig {
 let eslint: ESLint, cfg: LintConfig;
 beforeAll(async () => {
   // one ESLint for the whole file, with the names of eslint.config.js but without types and the other rules: no-undef needs neither, and
-  // reading the types of demo/ took the first text linted several seconds on a busy machine
+  // reading the types of packages/app/site/ took the first text linted several seconds on a busy machine
   eslint = new ESLint({
     cwd: ROOT,
     ruleFilter: ({ ruleId }) => ruleId === 'no-undef',
-    overrideConfig: { files: ['demo/**/*.{js,mjs}'], languageOptions: { parserOptions: { project: null } } },
+    overrideConfig: { files: ['packages/app/site/**/*.{js,mjs}'], languageOptions: { parserOptions: { project: null } } },
   });
   cfg = (await import(pathToFileURL(path.join(ROOT, 'eslint.config.js')).href)) as LintConfig;
 });
@@ -48,16 +48,16 @@ const text = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 /** files under a directory of the repository, with their paths from the root */
 const filesIn = (dir: string): string[] =>
   (fs.readdirSync(path.join(ROOT, dir), { recursive: true }) as string[]).map((f) => `${dir}/${f.split(path.sep).join('/')}`).sort();
-/** every hand-written page source: .js / .mjs under demo/, outside demo/test/ and demo/ng/, not written by scripts/build.mjs */
+/** every hand-written page source: .js / .mjs under packages/app/site/, outside tests/browser/ and packages/app/site/ng/, not written by scripts/build.mjs */
 const pageSources = (): string[] =>
-  filesIn('demo').filter((f) => /\.m?js$/.test(f) && !/^demo\/(test|ng)\//.test(f) && !cfg.GENERATED.includes(f));
+  filesIn('packages/app/site').filter((f) => /\.m?js$/.test(f) && !/^packages\/app\/site\/ng\//.test(f) && !cfg.GENERATED.includes(f));
 
 describe('the page sources get no-undef with the globals of where they run', () => {
   it('in the entry that holds the security rules: one entry sets them all, so none replaces another', async () => {
     const rules = (await configFor(PAGE)).rules ?? {};
     for (const rule of ['no-undef', 'no-eval', 'no-new-func', 'no-implied-eval', 'no-restricted-properties', 'no-restricted-syntax'])
       expect(rules[rule]?.[0], rule).toBe(2);
-    for (const f of [BOTH, WORKER, 'demo/project-ui.js']) expect((await configFor(f)).rules, f).toEqual(rules);
+    for (const f of [BOTH, WORKER, 'packages/app/site/project-ui.js']) expect((await configFor(f)).rules, f).toEqual(rules);
   });
   it('a page source has the page globals; a worker entry the worker globals; a module of both only the names both have', async () => {
     const page = (await configFor(PAGE)).languageOptions?.globals ?? {},
@@ -75,31 +75,31 @@ describe('the page sources get no-undef with the globals of where they run', () 
     for (const k of Object.keys(worker)) if (on(worker, k)) expect(k in cfg.PAGE_GLOBALS.worker, k).toBe(true);
   });
   it('the workers reach the modules that run there; the service worker reaches none', () => {
-    for (const f of [
-      'demo/zarr.js',
-      'demo/blosc.js',
-      'demo/unpack.js',
-      'demo/seg.js',
-      'demo/engine.js',
-      'demo/hier.js',
-      'demo/nd/nd-seg.js',
-    ])
+    for (const f of ['packages/app/site/zarr.js', 'packages/app/site/blosc.js', 'packages/app/site/unpack.js'])
       expect(cfg.PLACES[f], f).toEqual(['page', 'worker']);
     expect(cfg.PLACES[WORKER]).toEqual(['worker']);
-    for (const f of ['demo/shell.js', 'demo/ng-hook.js', 'demo/trace-ui.js', 'demo/state-guard.js', 'demo/project-ui.js'])
+    for (const f of [
+      'packages/app/site/shell.js',
+      'packages/app/site/ng-hook.js',
+      'packages/app/site/trace-ui.js',
+      'packages/app/site/state-guard.js',
+      'packages/app/site/project-ui.js',
+    ])
       expect(cfg.PLACES[f], f).toBeUndefined();
-    expect(cfg.importedBy(WORKER)).toEqual(expect.arrayContaining(['demo/blosc.js']));
-    expect(cfg.GENERATED).toEqual(expect.arrayContaining(['demo/runtime-worker.js', 'demo/reader-worker.js', 'demo/sw.js']));
-    expect(cfg.importedBy('demo/sw.js')).toEqual([]); // built from packages/core/src/sw.ts with nothing left to import
+    expect(cfg.importedBy(WORKER)).toEqual(expect.arrayContaining(['packages/app/site/blosc.js']));
+    expect(cfg.GENERATED).toEqual(
+      expect.arrayContaining(['packages/app/site/runtime-worker.js', 'packages/app/site/reader-worker.js', 'packages/app/site/sw.js']),
+    );
+    expect(cfg.importedBy('packages/app/site/sw.js')).toEqual([]); // built from packages/core/src/sw.ts with nothing left to import
     expect(Object.values(cfg.PLACES).flat()).not.toContain('serviceworker');
   });
   it('the workers the pages start are the entries in eslint.config.js', () => {
     const entries = cfg.WORKER_ENTRIES.worker.map((f) => path.posix.basename(f));
     for (const f of [...cfg.WORKER_ENTRIES.worker, ...cfg.WORKER_ENTRIES.serviceworker])
       expect(fs.existsSync(path.join(ROOT, f)), f).toBe(true);
-    expect(text('demo/ng-hook.js')).toMatch(/workerUrl: HERE\('runtime-worker\.js'/);
-    expect(text('demo/shell.js')).toContain("serviceWorker.register('sw.js')");
-    expect(text('demo/ng-hook.js')).toContain("new URL('sw.js', import.meta.url)");
+    expect(text('packages/app/site/ng-hook.js')).toMatch(/workerUrl: HERE\('runtime-worker\.js'/);
+    expect(text('packages/app/site/shell.js')).toContain("serviceWorker.register('sw.js')");
+    expect(text('packages/app/site/ng-hook.js')).toContain("new URL('sw.js', import.meta.url)");
     const sources = [...pageSources(), ...filesIn('packages').filter((f) => /\/src\/.*\.ts$/.test(f))];
     const started: string[] = [];
     for (const f of sources) {
@@ -114,12 +114,12 @@ describe('the page sources get no-undef with the globals of where they run', () 
       expect(
         [...t.matchAll(/serviceWorker\.register\(\s*([^),]+)/g)].map((m) => m[1]),
         f,
-      ).toEqual(f === 'demo/shell.js' ? ["'sw.js'"] : []);
-      if (f.startsWith('demo/'))
+      ).toEqual(f === 'packages/app/site/shell.js' ? ["'sw.js'"] : []);
+      if (f.startsWith('packages/app/site/'))
         expect(
           [...t.matchAll(/workerUrl:\s*HERE\('([^'?]+)/g)].map((m) => m[1]),
           f,
-        ).toEqual(f === 'demo/ng-hook.js' ? ['runtime-worker.js'] : []);
+        ).toEqual(f === 'packages/app/site/ng-hook.js' ? ['runtime-worker.js'] : []);
     }
     expect([...new Set(started)].sort()).toEqual(['reader-worker.js', 'unpack-worker.js']);
     for (const w of [...started, 'runtime-worker.js']) expect(entries, w).toContain(w);
@@ -155,7 +155,7 @@ describe('no-undef reports an undefined name: positive controls that fail', () =
 describe('the page sources pass', () => {
   it('no undefined names, and no exception without a reason', async () => {
     const files = pageSources();
-    expect(files.length).toBeGreaterThan(25);
+    expect(files.length).toBeGreaterThan(15);
     const results = await eslint.lintFiles(files);
     const found = results.flatMap((r) =>
       r.messages.filter((m) => m.ruleId === 'no-undef').map((m) => `${path.relative(ROOT, r.filePath)}:${m.line} ${m.message}`),

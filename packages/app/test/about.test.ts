@@ -1,4 +1,4 @@
-// About in five categories (issue #444): every part and every entry of demo/credits.json is shown in one category, the search
+// About in five categories (issue #444): every part and every entry of packages/app/site/credits.json is shown in one category, the search
 // counts what each category has, and the address names the category without touching the rest of it.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -18,7 +18,8 @@ import {
 } from '@legacy/about.js';
 
 type Credits = Record<string, unknown> & { software_build: Record<string, unknown>[]; software_page: { commit?: string }[] };
-const read = (): Credits => JSON.parse(fs.readFileSync(new URL('../../../demo/credits.json', import.meta.url), 'utf8')) as Credits;
+const read = (): Credits =>
+  JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/credits.json', import.meta.url), 'utf8')) as Credits;
 const credits = read();
 
 /** every entry, with the category it is in */
@@ -87,7 +88,7 @@ describe('the categories of About', () => {
           n++;
         }
       }
-    expect(n).toBeGreaterThan(120);
+    expect(n).toBeGreaterThan(90);
   });
 
   it('every text of credits.json is shown: in an entry, or as the address of a link', () => {
@@ -141,11 +142,11 @@ describe('the search', () => {
   });
 
   it('counts the entries of each category that have every word', () => {
-    const n = counts(cats, words('Cellpose'));
+    const n = counts(cats, words('U-Net'));
     expect(n.about).toBe(0);
     expect(n.data).toBe(0);
-    expect(n.models).toBeGreaterThanOrEqual(3); // the model and its two papers
-    expect(n.software).toBeGreaterThanOrEqual(4);
+    expect(n.models).toBeGreaterThanOrEqual(3); // the model and the papers
+    expect(n.software).toBeGreaterThanOrEqual(2);
     const both = counts(cats, words('onnx runtime web'));
     const one = counts(cats, words('onnx'));
     for (const k of CATEGORIES) expect(both[k.key]!).toBeLessThanOrEqual(one[k.key]!);

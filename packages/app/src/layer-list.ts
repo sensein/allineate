@@ -1,5 +1,5 @@
 // The images that are open together (issue #242), as a small list on the view: each on or off, how much of it is seen, its brightness, and
-// whether it is known where it lies. The page (demo/shell.js) installs it; the list reads and changes the layers through the viewer core.
+// whether it is known where it lies. The page (packages/app/site/shell.js) installs it; the list reads and changes the layers through the viewer core.
 import {
   apartName,
   applied,
@@ -10,7 +10,7 @@ import {
   type BesideImage,
   type LayerSpec,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { h } from './modes/dom.js';
 import { SETTINGS } from './scene.js';
 
@@ -84,7 +84,9 @@ export function shortNames(names: readonly string[]): string[] {
   const words = names.map((n) => n.replace(/\.ome\.zarr\b/, '').split('_'));
   const all = (w: string) => words.every((q) => q.includes(w));
   return words.map((q, i) => {
-    const own = q.filter((w) => !all(w));
+    // what no other name has, if there is something; else all that is not in every name
+    const alone = q.filter((w) => words.filter((o) => o.includes(w)).length === 1);
+    const own = alone.length ? alone : q.filter((w) => !all(w));
     return names.length > 1 && own.length ? own.join('_') : names[i]!;
   });
 }

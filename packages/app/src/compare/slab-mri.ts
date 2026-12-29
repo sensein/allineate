@@ -1,11 +1,26 @@
-// The MRI of the same brain in the space of a slab (issue #306): demo/slab-places.json says where it lies (scripts/slab_places.py), this
+// The MRI of the same brain in the space of a slab (issue #306): packages/app/site/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
-import type { LayerSpec } from '@hwseg/core';
+import { grayShader, windowControl, type LayerSpec } from '@allineate/core';
 import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];
 /** a matrix 3 x 4: um in the MRI (x, y, z) -> um as the files of the slab state them */
 export type Affine = [Row, Row, Row];
+export const apply = (m: Affine, p: readonly number[]) => m.map((r) => r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]);
+export function inverse(m: Affine): Affine {
+  const [a, b, c] = m;
+  const cross = (u: readonly number[], v: readonly number[]) => [
+    u[1]! * v[2]! - u[2]! * v[1]!,
+    u[2]! * v[0]! - u[0]! * v[2]!,
+    u[0]! * v[1]! - u[1]! * v[0]!,
+  ];
+  const [p, q, r] = [cross(b, c), cross(c, a), cross(a, b)];
+  const det = a[0] * p[0]! + a[1] * p[1]! + a[2] * p[2]!;
+  return [0, 1, 2].map((i) => {
+    const l = [p[i]! / det, q[i]! / det, r[i]! / det] as const;
+    return [...l, -(l[0] * a[3] + l[1] * b[3] + l[2] * c[3])];
+  }) as unknown as Affine;
+}
 interface Placed {
   slab_from_mri_um?: Affine;
   off_mm?: number | null;
@@ -24,7 +39,17 @@ interface Shifted {
   down_um?: number;
 }
 export interface SlabPlaces {
-  mri: { name: string; url: string; axes: string; origin_um: Record<'x' | 'y' | 'z', number>; range: [number, number] };
+  mri: {
+    name: string;
+    url: string;
+    axes: string;
+    origin_um: Record<'x' | 'y' | 'z', number>;
+    range: [number, number];
+    /** its finest level, z, y, x: with these, shapes can be drawn on it */
+    shape?: [number, number, number];
+    voxel_um?: [number, number, number];
+    dandiset?: string;
+  };
   /** by sample and acquisition */
   slabs: Record<string, { stains: Record<string, Placed>; page?: Shifted; warn?: string; doubt?: string }>;
 }
@@ -38,6 +63,13 @@ export interface SlabGrid {
   /** the strips are on screen at their corrected places (docs/models/STRIPS.md), not where the files state them */
   corrected?: boolean;
 }
+/** A picture that the views cut at an angle to its own axes: where it lies, and the grid of its finest level (as a label document has it) */
+export interface CutImage {
+  /** x, y and z of the view, in its voxels = the rows times (x, y, z in um of the picture, 1) */
+  rows: Affine;
+  dims: Record<string, [number, string]>;
+  volume: { shape: number[]; voxel_size_um: number[]; origin_um: number[]; level: 0; dandiset?: string; asset: string };
+}
 /** A picture that stands beside the stains in a view of its own. */
 export interface Beside {
   role: Role;
@@ -49,6 +81,9 @@ export interface Beside {
   load?: () => Promise<LayerSpec>;
   /** of a photo: its file in the archive */
   asset?: string;
+  /** what the page reads it from, once it is open here: then a person can draw on it. `from`: what says where it lies. `pixels`: its size is not known, its
+   *  voxels of 1 um stand for pixels */
+  drawOn?: { src: { ids: string[]; virtual: boolean; seams: boolean }; from: string; pixels?: boolean; cut?: CutImage };
   /** how much of it has come (0 to 1), while it loads */
   part?: () => number | undefined;
   /** what it is and how sure its place is */
@@ -100,7 +135,8 @@ function misplacedBy(moved: readonly [number, number][]) {
     moved.length > 1
       ? ['at wrong places', 'they stand at their corrected places']
       : ['at a wrong place', 'it stands at its corrected place'];
-  return `The files put strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))} ${where}, ${size} mm off. With even illumination on, ${they}.`;
+  const which = `strip${moved.length > 1 ? 's' : ''} ${names(moved.map((q) => q[0]))}`;
+  return `The files put ${which} ${where}, ${size} mm off. With “Strips where the files put them” off, ${they}.`;
 }
 /** What to say of the strips of a stain at the places of the files: `out` lie elsewhere, and of `moved` it is known how far. */
 export const strayText = (out: readonly number[] = [], moved: readonly [number, number][] = []): string[] => {
@@ -150,6 +186,28 @@ export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
   return fit && !otherSize(at, p.slabs[`${at.sample} ${at.session}`]!.stains[fit.by]!.voxel_height_um) ? fit.place : null;
 }
 
+/** what the page needs so that a person can draw on the MRI: null when it is not in the archive, or its grid is not known */
+function drawOnMri(p: SlabPlaces, place: Affine, by: string, at: SlabGrid): Beside['drawOn'] | null {
+  const { url, origin_um: o, shape, voxel_um: size, dandiset } = p.mri;
+  const id = /\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\//.exec(url)?.[1];
+  if (!id || !shape || !size) return null;
+  const { outputDimensions: dims, matrix } = sourceTransform(place, 'xyz', { x: 0, y: 0, z: 0 }, at);
+  const rows = matrix.map((r, i) => [...r.slice(0, 3).map((v) => v / at.sp[2 - i]!), r[3]]) as unknown as Affine;
+  const volume = {
+    shape,
+    voxel_size_um: size,
+    origin_um: [o.z, o.y, o.x],
+    level: 0 as const,
+    ...(dandiset ? { dandiset } : {}),
+    asset: id,
+  };
+  const from = `slab-places.json, ${by}${at.corrected ? ', corrected places' : ''}`;
+  return { src: { ids: [id], virtual: false, seams: false }, from, cut: { rows, dims, volume } };
+}
+
+/** whether a fit tells where this stain of the slab lies */
+export const isPlaced = (p: SlabPlaces, at: Pick<SlabGrid, 'sample' | 'session' | 'stain' | 'corrected'>): boolean => !!fitted(p, at);
+
 /** The MRI for the slab on screen; or why there is none (`no`, to say when a person asks for it). Null: nothing is known of this slab. */
 export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | null {
   const slab = p.slabs[`${at.sample} ${at.session}`];
@@ -162,13 +220,15 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
     return {
       no:
         `The MRI cannot be shown for this image: ${own.no}.` +
-        (page && !at.corrected ? ' With even illumination on, they stand at their corrected places and fit the MRI much better.' : ''),
+        (page && !at.corrected
+          ? ' With “Strips where the files put them” off, they stand at their corrected places and fit the MRI much better.'
+          : ''),
     };
   if (at.corrected && !page)
     return {
       no: warn
         ? `${warn} Its place in the MRI is not known.`
-        : 'The MRI cannot be shown at the corrected places of the strips. With even illumination off, it is shown at the places in the files.',
+        : 'The MRI cannot be shown at the corrected places of the strips. With “Strips where the files put them” on, it is shown there.',
     };
   const fit = fitted(p, at);
   const by = fit?.by;
@@ -195,16 +255,21 @@ export function mriFor(p: SlabPlaces, at: SlabGrid): Beside | { no: string } | n
       ? [`The files put the strips of ${names(beside)} at wrong places: ${beside.length > 1 ? 'they do' : 'it does'} not fit the MRI.`]
       : []),
   ].join(' ');
+  const [lo, hi] = p.mri.range as readonly [number, number];
+  const drawOn = drawOnMri(p, fit.place, by, at);
   return {
     role: 'mri',
     layer: {
       type: 'image',
       source: { url: p.mri.url, transform: sourceTransform(fit.place, p.mri.axes, p.mri.origin_um, at) },
-      shader: `#uicontrol invlerp normalized(range=[${p.mri.range.join(', ')}])\nvoid main() { emitGrayscale(normalized()); }`,
+      // the brightest tissue lies far above the range it opens with, next to the coil: the sliders reach it
+      shader: grayShader(1),
+      shaderControls: { value: windowControl([lo, hi, Math.min(0, lo), lo + 4 * (hi - lo)]) },
       opacity: 1,
       blend: 'default',
       crossSectionRenderScale: MRI_SCALE,
     } as unknown as LayerSpec,
+    ...(drawOn ? { drawOn } : {}),
     text,
     trust: trust(of, off),
     ...(warn ? { ask: `${warn} The MRI is cut where the tissue fits. The lab has not confirmed this.` } : {}),

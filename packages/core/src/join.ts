@@ -2,7 +2,7 @@
  * Joining the strips of a slab (issue #295): where each strip is shown, and which of two strips is shown where they overlap.
  *
  * Places. The archive states where every strip lies. For many slabs it leaves out that the stage moves a little sideways and in
- * depth from strip to strip, or states it wrongly. `demo/joins.json` holds what was measured, for all stains of an acquisition
+ * depth from strip to strip, or states it wrongly. `packages/app/site/joins.json` holds what was measured, for all stains of an acquisition
  * together: at the seams of each stain, and by finding the same strip of one stain in the others.
  *
  * There are three places for a voxel of a strip:
@@ -13,7 +13,7 @@
  *            strips show the same tissue. The middle of every strip of one stain stays at its stated place, unless that is plainly
  *            wrong. The correction is spread over the quarter of a strip on each side of a seam, or evenly where rows have to be
  *            left out or shown twice for it. In return the slab keeps the small slant (about 0.4 degrees) of the stated places.
- * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: hwseg.places). No value is interpolated: whole
+ * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: allineate.places). No value is interpolated: whole
  * voxels are moved, row by row.
  *
  * Where nothing could be measured, a strip follows the one above it by the stated step (`unknown`). A strip that the table does not
@@ -58,6 +58,8 @@ export interface StainRow {
   copies?: [number, string][];
   strips: StripRow[];
   seams: SeamRow[];
+  /** upper strips of the seams where the brightness was not measured: too little tissue, or not the same tissue in both strips */
+  unlit?: number[];
 }
 
 /** One acquisition in `joins.json` */
@@ -70,7 +72,7 @@ export interface SlabRow {
   stains: Record<string, StainRow>;
 }
 
-/** `demo/joins.json`: every acquisition, by `sub/session/sample`. */
+/** `packages/app/site/joins.json`: every acquisition, by `sub/session/sample`. */
 export interface JoinTable {
   v: 2;
   /** version of the places: shapes and links made at another one may lie beside the tissue */
@@ -103,6 +105,19 @@ interface Placed {
 
 const at = (a: ArrayLike<number>, i: number): number => a[i]!;
 const clip = (t: number): number => Math.min(1, Math.max(0, t));
+
+/** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x), from the knots of a slab. */
+export function slabWarp(K: readonly KnotRow[], y: number): Vec3 {
+  let i = 0;
+  while (i + 1 < K.length && K[i + 1]![0] <= y) i++;
+  const a = K[i]!;
+  const b = K[i + 1];
+  if (!b || y <= a[0]) return [a[1], a[2], a[3]];
+  const t = (y - a[0]) / (b[0] - a[0]);
+  const near = clip((t - 0.5) / SPREAD + 0.5);
+  const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
+  return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+}
 
 export class StripJoin {
   /** the strips of the slab, in its order */
@@ -150,16 +165,7 @@ export class StripJoin {
 
   /** What to add to a page place at the page y `y` (um) to get the true one (um; z, y, x). The same for all stains. */
   warp(y: number): Vec3 {
-    const K = this.knots;
-    let i = 0;
-    while (i + 1 < K.length && K[i + 1]![0] <= y) i++;
-    const a = K[i]!;
-    const b = K[i + 1];
-    if (!b || y <= a[0]) return [a[1], a[2], a[3]];
-    const t = (y - a[0]) / (b[0] - a[0]);
-    const near = clip((t - 0.5) / SPREAD + 0.5);
-    const ty = Math.abs(b[2] - a[2]) > EVEN_FROM * (b[0] - a[0]) ? t : near;
-    return [a[1] + (b[1] - a[1]) * near, a[2] + (b[2] - a[2]) * ty, a[3] + (b[3] - a[3]) * near];
+    return slabWarp(this.knots, y);
   }
   /** the page y (um) that shows the true y `t` (um) */
   private pageY(t: number): number {
@@ -341,7 +347,7 @@ export interface JoinAsset {
   chunk: number;
 }
 
-/** What a slab (demo/zarr.js) tells of its strips */
+/** What a slab (packages/app/site/zarr.js) tells of its strips */
 export interface SlabStrips {
   ids: readonly string[];
   members: readonly StripLevels[];

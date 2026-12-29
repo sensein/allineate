@@ -1,12 +1,12 @@
-// Neuroglancer states for a DANDI 000108 slab / strip: our display pipeline as a shader (log window lo/hi from the exposure
-// program, contrast, brightness, gamma as uicontrol sliders), explicit dimensions and displayDimensions.
-// Built into demo/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
+// Neuroglancer states for a DANDI 000108 slab / strip: our display pipeline as a shader (log window lo/hi, contrast, brightness, gamma
+// as uicontrol sliders), explicit dimensions and displayDimensions.
+// Built into packages/app/site/ng-state.js by scripts/build.mjs (the shell and the Playwright tests import it from there).
 import type { VolumeInfo } from './source.js';
 import { colorShader, isColorStack } from './color.js';
 import { FILE_CHANNELS_MAX, grayShader, windowControl, type ValueWindow } from './gray.js';
 import { besideSource, zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { BesideImage } from './together.js';
-import type { Exposure, ImageLayerSpec, SourceSpec } from './layers.js';
+import type { ImageLayerSpec, SourceSpec } from './layers.js';
 import type { ViewState } from './view.js';
 import { slabVolumeId, volumeUrl, type SlabValues } from './volumes.js';
 
@@ -37,7 +37,7 @@ export interface InitialView {
 }
 
 type NgState = ViewState & { layers: ImageLayerSpec[] };
-/** around the image; the hook makes it the default of the viewer (demo/ng-hook.js), here it is there from the first frame */
+/** around the image; the hook makes it the default of the viewer (packages/app/site/ng-hook.js), here it is there from the first frame */
 const BACKGROUND = { crossSectionBackgroundColor: '#000000' };
 const um = (v: number) => v * 1e-6;
 const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;
@@ -46,7 +46,7 @@ const at = (a: readonly number[] | undefined, i: number) => a?.[i] ?? 0;
  * State for one strip (one zarr id) or a stitched slab shown as Neuroglancer's native multi-source layer (several ids).
  * Dimension order t, z, y, x as in the zarr; the position includes each volume's OME translation.
  */
-export function ngState(ids: readonly string[], L0: Level0, view: InitialView, exposure: Exposure | null = null): NgState {
+export function ngState(ids: readonly string[], L0: Level0, view: InitialView): NgState {
   const sp = L0.sp;
   const off = L0.off;
   const name = ids.length > 1 ? `slab (${ids.length} strips)` : 'strip';
@@ -72,7 +72,7 @@ export function ngState(ids: readonly string[], L0: Level0, view: InitialView, e
         source: ids.length > 1 ? ids.map(ZARR_URL) : ZARR_URL(ids[0] ?? ''),
         tab: 'rendering',
         shader: NG_SHADER,
-        shaderControls: exposure ? { lo: +exposure.lo.toFixed(2), hi: +exposure.hi.toFixed(2), gamma: +exposure.gamma.toFixed(2) } : {},
+        shaderControls: {},
       },
     ],
   };

@@ -15,18 +15,19 @@ The format is described in [docs/project/SCHEMA.md](../project/SCHEMA.md). This 
 2. Choose what goes in:
    - **include the Python code of segmentation layers** (on by default). A layer you made with
      `ng.segmentation()` in the Python panel can only be recomputed from its code. Turn this off to share a file without
-     code: those layers are left out, and the file lists their runs as "saved without code".
+     code: those layers are left out, and the file lists their runs as "saved without code". The code that drafted shapes is
+     left out too; the shapes stay. This browser keeps the last 50 such codes. When it no longer has one, the save says so.
    - **include the code in the Python panel** (off by default). Stores what is in the editor. It is never run on load.
    - **include names** (on by default). Stores the annotator name ("Your name or initials" in the same menu) as the file's author, in the
      label provenance and on each shape as the person who drew it. Turn it off and the file's author, the annotators,
      who drew each shape, the version authors and the display names a merge recorded are left out (`anonymous`). Free-text notes and version messages, the names typed for single shapes, the texts of comments, the pseudonymous author ids of a
      merged document and its signing keys stay as written; the save summary lists them under "kept as written". If the
-     labels carry a version (`hwseg.labels.commit`), the file records a new version for the change, so the version
+     labels carry a version (`allineate.labels.commit`), the file records a new version for the change, so the version
      history still checks out. The full list of fields is in [docs/project/SCHEMA.md](../project/SCHEMA.md), "Names".
 3. Click **Save project**. When you typed names for shapes, the page first says that they go into the file, once for each name:
    they are free text, so do not name a shape after a person. The browser downloads `allineate-project-<date>.allineate.zip`. The panel then lists what
    the file contains: the view, the number of model runs, painted labels and traced shapes, Python code (layers, editor),
-   names, and each label document with what happened to it (as loaded, with your changes, left out). When a save fails, the page
+   names, and each label document with what happened to it (as loaded, as last saved, with your changes, left out). When a save fails, the page
    says why on the image, and the number of changes that are not saved stays beside **Save**.
 
 What is saved:
@@ -34,8 +35,9 @@ What is saved:
 | Part | How it is stored |
 | --- | --- |
 | View | The Neuroglancer state (position, zoom, layout, layers, shader settings, annotations), the data and model choices (stain, subject, sample, mode, model, depth, opacity) and the mode the page showed (Explore, Annotate or Review). |
-| Model runs | The parameters of each segmentation layer (model, pyramid level, field of view, exposure). Layers are recomputed from them on load, as with a shared link. |
+| Model runs | The parameters of each segmentation layer (model, pyramid level, field of view). Layers are recomputed from them on load, as with a shared link. |
 | Python layers | The code as its own file inside the zip, with its SHA-256. |
+| Python that drafted shapes | When you kept shapes that Python code proposed (**Run** in Annotate), that code, once, with its SHA-256. The shapes name it by that. |
 | Traced labels and shapes | The label document that **Export** in Annotate writes ([docs/labels/SCHEMA.md](../labels/SCHEMA.md)), with its voxel chunks as separate zip entries. Each shape is an annotation on its plane: an open line as a polyline, a polygon or freehand region as a polygon, with its kind, fill, add or erase, label (class list, ontology term or free text), outline color, author and time. |
 | Annotate settings | The tracing settings as they were when you saved: label set, class, add or erase, blind mode, fill, simplify, smooth, edit tolerance, the ontologies the label search uses, the label picked for new shapes, and which shapes the annotation list hid. The annotator name stays in this tab and the recent labels in this browser; neither is saved. Shared links carry only the label set, class, add or erase and blind mode. |
 | Sources | The DANDI assets the view reads (for 000108: subject, stain, sample, session). For images on your computer: their folder's name, and each file's path in it, size and checksum. The image data itself is not copied. |
@@ -58,15 +60,18 @@ Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywh
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Annotate's settings come back as saved, and the shapes the annotation list hid stay hidden. A setting the page
    does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
-   the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
-5. **Python layers wait for your review.** The page opens the Python pane, and a banner says the file carries Python
+   the rest, and before downloading model weights). No model runs again by itself after a load.
+   A file can have the shapes of several images. The page shows those of the image that the file was saved on, and says where
+   the others are. They come when you open that image, and saving keeps all of them. Shapes on the photo and on the MRI have a
+   document each (`trace-photo`, `trace-mri`). They come when that picture stands beside the image.
+5. **Python layers wait for your review.** A banner at the top says the file carries Python
    code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
    file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
    data each layer reads. Until you choose **Allow on this data until reload**, the layer's volume answers "waiting for
    approval" and nothing runs. Approval applies to this load, to this exact code and to that data: the same code on other
    data is asked about again, and loading the file again asks again.
-6. If the file has code for the Python panel, it waits in the same review panel. It enters the editor (in the
-   Python pane) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
+6. If the file has code for the Python panel, or code that drafted shapes, it waits in the same review panel. It enters the editor (in the
+   drawer of **Run**, in Annotate) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
    you trust it.
 
 A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.
@@ -75,20 +80,20 @@ Project files are only loaded when you choose or drop one. The page never opens 
 
 ## Use a project file in Python
 
-`hwseg.project` reads and writes the same files (standard library and numpy only):
+`allineate.project` reads and writes the same files (standard library and numpy only):
 
 ```python
-from hwseg import project
+from allineate import project
 
 p = project.read("allineate-project-2026-12-16-10-00-00.allineate.zip")
 print("\n".join(p.summary()))
-doc = p.labels["trace"]                          # a hwseg.labels.LabelDocument
+doc = p.labels["trace"]                          # a allineate.labels.LabelDocument
 classes, prov = doc.class_and_prov("regions")    # numpy arrays on the label grid
 for run in p.model_runs:
     print(run["layer"], run["params"].get("kind"))
 ```
 
-From the command line: `python -m hwseg.project info FILE`. It checks the file and prints what it holds. It runs nothing.
+From the command line: `python -m allineate.project info FILE`. It checks the file and prints what it holds. It runs nothing.
 
 ## Security notes
 
@@ -101,7 +106,7 @@ security-review branch):
 - Readers cap the file size (512 MiB), the uncompressed total (1 GiB), entry count, compression ratio, label size, code
   size and annotation count, and refuse entry names with `..`, absolute paths or unusual characters. Label documents
   also have caps on label sets, chunks, chunk shape, provenance records and points per outline. Labels may decode to at
-  most 256 MiB in the page (2 GiB with `hwseg` offline). A label file loaded with "Load labels" is checked the same
+  most 256 MiB in the page (2 GiB with `allineate` offline). A label file loaded with "Load labels" is checked the same
   way, and refused before it is read if it is over 64 MiB.
 - Who made the labels is what the file says. After loading, the trace status shows it as "the file says it was made by
   ...". Nothing verifies it.
@@ -130,10 +135,15 @@ Also not done:
 - The page shows one label document. A file with several (for example, one written by a script) shows the one named
   `trace`, or the first, and keeps the others: **Save project** writes all of them under their own names, unchanged,
   with the shown one as it is now. If you cleared the shown labels, or opened another view after loading, the page asks
-  before it leaves any of them out. `hwseg.project` reads all of them.
+  before it leaves any of them out. When you save on another image, the labels you keep are as they were last saved or exported.
+  The shapes of that image then belong to the project, too: a later save on any of its images has the shapes of all of them.
+  `allineate.project` reads all of them.
+- Shapes that you saved on another image, and that are in no open project file, do not go into the new file. **Save** names them once and
+  asks. They are in the file or link that you saved or opened before: do not write over that file.
 - Shapes loaded from a file can be moved, reshaped, renamed, recolored, relabeled and deleted like new ones (issue #254).
-  An edited shape keeps its author and created time, and the file records who edited it and when (`properties.edited_by`,
-  `properties.edited`); shapes nobody touched are saved exactly as they were. A new name or color keeps the shape's voxels
+  An edited shape keeps its author and created time, and the file records each edit: who, when, what kind, and what made
+  the outline it replaced (its history, issue #451; docs/labels/SCHEMA.md, "History of a shape"). Shapes nobody touched are
+  saved exactly as they were. A new name or color keeps the shape's voxels
   and its record. A color belongs to a label, so every shape with that label gets it. Changing a shape's voxels needs the
   file's voxels of a label set to be its shapes painted in order. Where another tool painted over them, or a set has very
   many or very large shapes, that set's filled shapes keep their outline, label and voxels, and the right panel says why.
@@ -146,4 +156,4 @@ Also not done:
 - Brush painting (issue #21) is not built yet. It will add edits to the same label document, so project files will carry
   painted labels without a format change.
 - Saving from the page writes what the page holds. Top-level keys that a newer minor version added are kept by
-  `hwseg.project.write_project`, not by the page.
+  `allineate.project.write_project`, not by the page.

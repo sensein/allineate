@@ -1,10 +1,8 @@
 # Even illumination of a stitched slab
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 A slab of DANDI:000108 is imaged as up to 13 overlapping strips. This page describes the correction that removes the strips, the fine horizontal lines and the change of brightness with depth (issue #233). It returns two fields, one to multiply and one to add, so the stored data never change.
-
-![Before, after and the ratio](figures/illumination/before-after.jpg)
-
-*The surface halfway between the slab's two faces. The ratio (right) shows strips, lines and depth only; no gray matter, layers or vessels appear in it.*
 
 ## What is wrong with the images
 
@@ -38,7 +36,7 @@ The field depends on the row of the strip, on the depth between the faces and on
 **When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, when no overlap can be used, when the correction would create bright places (see "Does it create structure?"), or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, unusual strip factors, and places that become much brighter or darker than before.
 
 ```python
-from hwseg import illumination as IL
+from allineate import illumination as IL
 fld = IL.estimate([IL.Strip(vol, origin_um) for ...], spacing_um)       # one coarse level, strips sorted along y
 mul, add = fld.fields(strip, spacing_um, ((z0, z1), (y0, y1), (x0, x1)))  # any level, any box of a strip
 even = IL.correct(raw, mul, add)                                          # or fld.apply(strip, raw, spacing_um, start)
@@ -48,8 +46,6 @@ text = fld.to_json()                                                      # and 
 `correct` is `mul * raw + add`, but 0 (no data) stays 0 and every other voxel is at least 0.5. The plain sum can reach 0 or less where a voxel is darker than the background, and would then read as missing data.
 
 `check_origins`, `repair_z`, `split_layers` and `drop_repeats` should be run on the strip positions first (`load` in the script below does it), see "Positions of the strips". `sheet` samples the surface at a given depth between the faces.
-
-![Parts of the model](figures/illumination/model.png)
 
 ## Results
 
@@ -66,7 +62,7 @@ Medians in percent. "Strip pattern" is the part of the brightness along y that r
 
 These are the 35 slabs of the four test rounds below that the method accepts. The full model was run with the final code; the other rows with the code before the faces of the slab were cleaned of specks, which changed the full model's medians by less than 0.1. In places along x that were left out of the fit, the difference in the overlaps falls from 34.9 to 0.9.
 
-**All acquisitions.** Outside the held-out tissue there are 476. The code fits 397 of them, 41 with a warning. It refuses 76, and 3 more are refused by eye (see "What the check misses"): 41 have no two faces, in 12 the correction would create bright places, in 9 the strips do not line up, 5 have almost no signal, 4 have no strip positions in the file, 3 no strip with data, and in 2 no overlap can be used. All 45 of U01hm15x are refused. The strip pattern fell from a median of 28.7 to 2.7; this was measured on the 416 that an earlier state of the code fitted. Every refusal and warning is listed in [results.json](runs/illumination/results.json) under `_all_acquisitions`.
+**All acquisitions.** Outside the held-out tissue there are 476. The code fits 397 of them, 41 with a warning. It refuses 76, and 3 more are refused by eye (see "What the check misses"): 41 have no two faces, in 12 the correction would create bright places, in 9 the strips do not line up, 5 have almost no signal, 4 have no strip positions in the file, 3 no strip with data, and in 2 no overlap can be used. All 45 of U01hm15x are refused. The strip pattern fell from a median of 28.7 to 2.7; this was measured on the 416 that an earlier state of the code fitted. Every refusal and warning is listed in results.json ([kept outside the repository](runs/README.md)) under `_all_acquisitions`.
 
 **How the method was tested.** The six slabs of samples 99 and 128 were used to build it. Then came four rounds, each on slabs not used before. Every round but the last led to changes, so only round 4 tests something close to the final method:
 
@@ -80,10 +76,6 @@ These are the 35 slabs of the four test rounds below that the method accepts. Th
 After round 4 a review on all acquisitions led to the checks of positions and overlaps. They change the result only where strips are misplaced. A second review, in the app, found bright structures that the correction had made; see the next section.
 
 **Where it is weakest:** sample 170, LEC, still measures 17 (6 strips, little tissue; no strip is visible), and sample 25, LEC, 11.
-
-![Along the center line](figures/illumination/center-line.png)
-
-*Brightness along the slab's center surface, across the strips. The steps at the left of sample 128 are cortex.*
 
 ## Does it erase real structure?
 
@@ -129,8 +121,6 @@ It did, in some torn slabs and slabs with haze around them. The depth correction
 
 `sub-MITU01h3`, sample 12, NN, exists as `*_SPIM_illum_corr.ome.zarr`. These images are the stored ones times about 1.73, at levels 0, 2 and 5; the strips are still in them. They can't serve as a reference.
 
-![As stored, from the archive, this method](figures/illumination/official.jpg)
-
 ## Positions of the strips
 
 The correction needs to know where strips overlap. Several problems turned up:
@@ -144,10 +134,6 @@ The correction needs to know where strips overlap. Several problems turned up:
 - **Strips that do not line up.** In ten acquisitions most neighbors show different tissue in their overlap; these are refused. In about thirty more it concerns one or a few strips.
 - **Strips without data** read as zeros. Zeros are ignored in the estimate and stay zero; corrected voxels with data never become zero.
 
-![Strips in the stored order and reversed](figures/illumination/strip-order.jpg)
-
-*Sample mEhmAD06x15R2 of U01hm15x, YO. Left: the stored order, with a broken tissue edge. Right: reversed, with a continuous one.*
-
 ## Limits
 
 - Tested on slabs about 1 to 4 mm thick at level 5. The high-magnification strips of U01hm15x (0.48 µm) mostly fill the whole depth and have no faces: `estimate` refuses all 45 acquisitions.
@@ -158,15 +144,15 @@ The correction needs to know where strips overlap. Several problems turned up:
 
 ## In the app
 
-**Even illumination**, in the top bar of every mode, switches the correction on and off without moving the view (issues #236, #273). The key `I` does the same.
+**Even illumination**, in the top bar of every mode, switches the correction on and off without moving the view (issues #236, #273). The key `I` does the same. The strips stay where they fit together in both cases; a switch of its own shows them where the files put them (#374, [STRIPS.md](STRIPS.md)).
 
-- **On at first.** A link and a project file keep the setting. Older ones without it open as stored. An address that names a slab (`?sample=98`) opens with it on, and `?even=0` in it turns it off.
+- **On at first.** A link and a project file keep the setting. Older ones without it open as stored, with the strips where the files put them. An address that names a slab (`?sample=98`) opens with it on, and `?even=0` in it opens it as stored, where the files put the strips.
 - **The state is next to the switch:** "even", "stored", "no correction", or the stains that are even when some are not. Click it for the reason and the limits.
 - **Labels and review decisions record the image they were made on** ([SCHEMA.md](../labels/SCHEMA.md), "Vector shapes").
 
 - **For looking only.** Models and Python in the page read the stored values, whatever the switch says. The page states this where a run starts, and in the information on the last run.
-- **Fields are made in advance.** `scripts/illumination_fields.py` writes one JSON per acquisition to `demo/illumination/`: strip factors, row profiles with the fine rows, depth curve, background, and the two faces on a 1 mm grid. No image data. Each file records the settings and the git blob ids of the code (`git log --find-object=<id>` finds the commit). `index.json` lists every acquisition of the app, with the reason where there is no field. Held-out tissue is listed as such and never computed.
-- **Applied when a strip's counts are read** (`Slab.even` in `demo/zarr.js`, `packages/core/src/illumination.ts`), at every level. The gain of a row is tabulated over the depth, and rows that only one strip covers are written as counts without a blend (`Slab.counts`), so a chunk takes no logarithm there. Voxels without data stay without data, and do not enter the blend where strips overlap; corrected counts are rounded to 16 bits, at least 1 and at most 65535.
+- **Fields are made in advance.** `scripts/illumination_fields.py` writes one JSON per acquisition to `datasets/000108/illumination/`: strip factors, row profiles with the fine rows, depth curve, background, and the two faces on a 1 mm grid. No image data. Each file records the settings and the git blob ids of the code (`git log --find-object=<id>` finds the commit). `index.json` lists every acquisition of the app, with the reason where there is no field. Held-out tissue is listed as such and never computed.
+- **Applied when a strip's counts are read** (`Slab.even` in `packages/app/site/zarr.js`, `packages/core/src/illumination.ts`), at every level. The gain of a row is tabulated over the depth, and rows that only one strip covers are written as counts without a blend (`Slab.counts`), so a chunk takes no logarithm there. Voxels without data stay without data, and do not enter the blend where strips overlap; corrected counts are rounded to 16 bits, at least 1 and at most 65535.
 - **Only at the place it was made for.** Every strip of a field has its zarr id, place and voxel size. The app shows strips where the archive states them. Where that differs from the repaired place, or where the app shows a strip that the field leaves out, nothing is applied and the page says why: 43 of the 397 acquisitions with a field. Warnings of the estimate are shown as well.
 - **Strips that are empty at level 5 are mostly not empty.** The field leaves them out because it is fitted at level 5. A file lists such a strip under `empty` only when no level holds a voxel other than 0 (`scripts/illumination_fields.py empty` reads the archive); the page then accepts the slab. That is the case for one slab, MITU01 23 NN. There the even picture shows about 2 mm more tissue at the lower edge than models and Python read. In the other 9 of that kind (MITU01 10, 26, 53 NN; 16, 26, 65 LEC; 24, 65 YO; MITU01h3 19 YO) the archive lacks coarse levels of a strip that has an image at a finer level, for some at levels 3 and 4: no factor was measured for it, so it would stay uncorrected between corrected strips. These slabs are shown as stored.
 - **Where the slab is.** The page says how far the plane on screen is from the middle of the slab at the current x and y, and "Go to the middle of the slab here" moves there. Outside the slab there is only haze, and the correction makes lines in it stronger, not weaker.
@@ -177,4 +163,4 @@ The face grid changes the field by less than 0.5 % in 99 % of the tissue of the 
 
 ## Reproduce
 
-`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` (add `:session` where a stain was imaged twice) reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. Numbers and asset ids of every slab: [runs/illumination/results.json](runs/illumination/results.json). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.
+`python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO` (add `:session` where a stain was imaged twice) reads level 5 over HTTP (or from a local copy named in `DANDI_ZARR`) and writes the numbers above. Donor SChmi53 and samples 155 to 157 of MITU01 are held out and refused. The numbers and asset ids of every slab are kept outside the repository ([runs/README.md](runs/README.md)). Data: DANDI:000108, draft of 22 December 2026, CC-BY-4.0.

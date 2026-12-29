@@ -1,16 +1,18 @@
-// Facts about images of the archive that their own files do not say (issue #269): demo/open-data.json, a small file of data. Today it
+// Facts about images of the archive that their own files do not say (issue #269): packages/app/site/open-data.json, a small file of data. Today it
 // holds pixel sizes that were measured. Also the examples of the dialog. The code names no dataset. Pure; the file is checked when read.
-import type { VolumeInfo } from '@hwseg/core';
+import type { FileRef, VolumeInfo } from '@allineate/core';
 
 export interface Known {
   examples: { name: string; open: string }[];
   /** by asset id: um per pixel of the image as it is stored (across, down), and which text says how that is known */
   pixels: Map<string, { um: [number, number]; how: string }>;
+  /** files of a dandiset that lie in one space, where the files beside them say so and they themselves do not */
+  spaces: { name: string; title?: string; files: Set<string> }[];
 }
-export const NOTHING_KNOWN: Known = { examples: [], pixels: new Map() };
+export const NOTHING_KNOWN: Known = { examples: [], pixels: new Map(), spaces: [] };
 
 export function readKnown(x: unknown): Known {
-  const j = (x && typeof x === 'object' ? x : {}) as { examples?: unknown; pixel_sizes?: unknown };
+  const j = (x && typeof x === 'object' ? x : {}) as { examples?: unknown; pixel_sizes?: unknown; spaces?: unknown };
   const list = (v: unknown) => (Array.isArray(v) ? v : []) as Record<string, unknown>[];
   const pixels: Known['pixels'] = new Map();
   for (const g of list(j.pixel_sizes)) {
@@ -24,7 +26,26 @@ export function readKnown(x: unknown): Known {
       .filter((e) => typeof e?.name === 'string' && typeof e.open === 'string')
       .map((e) => ({ name: e.name as string, open: e.open as string })),
     pixels,
+    spaces: list(j.spaces).flatMap((s) =>
+      typeof s?.name === 'string' && typeof s.dandiset === 'string' && Array.isArray(s.files)
+        ? [
+            {
+              name: s.name.slice(0, 80),
+              ...(typeof s.title === 'string' ? { title: s.title.slice(0, 80) } : {}),
+              files: new Set(s.files.map((f) => `${s.dandiset as string}/${f}`)),
+            },
+          ]
+        : [],
+    ),
   };
+}
+/** Images that lie where the numbers in their files say: known to be in the space of the first one, or not. */
+export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside' | 'title'>>(k: Known, v: V): V {
+  const of = (f?: FileRef) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
+  const mine = v.beside && of(v.files[0]);
+  if (!mine) return v;
+  const beside = v.beside!.map((b) => (b.how === 'own' && of(b.file) === mine ? { ...b, how: 'space' as const, space: mine.name } : b));
+  return { ...v, beside, ...(mine.title && v.beside!.every((b) => of(b.file) === mine) ? { title: mine.title } : {}) };
 }
 
 /** The pixel size known for these images: um (down, across) of the image as shown, or why the known sizes do not give one for all. */

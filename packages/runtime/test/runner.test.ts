@@ -21,7 +21,7 @@ import {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const job = (box = [0, 300, 0, 500], extra = {}) =>
-  describeJob({ kind: 'vessels', model: 'hier_vessels', level: 1, box, zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] }, ...extra });
+  describeJob({ kind: 'onnx', model: 'unet3d_tissue', level: 1, box, zA: 4, zB: 6, zA2: 3, zB2: 7, src: { ids: ['x'] }, ...extra });
 
 /** a backend whose every tile labels its core with one instance (id 1) after `ms` milliseconds */
 function fakeBackend(o: { core?: number | null; ms?: number; n?: number } = {}) {
@@ -83,7 +83,10 @@ describe('runJob', () => {
     expect(none.every((e) => e === undefined)).toBe(true);
   });
   it('one-pass jobs run one tile over the whole box', async () => {
-    const r = await runJob(describeJob({ kind: 'hregions', level: 5, zl: 3, box: [0, 40, 0, 70] }), fakeBackend({ core: null, n: 0 }));
+    const r = await runJob(
+      describeJob({ kind: 'py', view: { level: 5, zA: 3, zB: 4, box: [0, 40, 0, 70] } }),
+      fakeBackend({ core: null, n: 0 }),
+    );
     expect(r.blocks).toHaveLength(1);
     expect(r.blocks[0]).toMatchObject({ y0: 0, y1: 40, x0: 0, x1: 70, z0: 3, z1: 4 });
   });

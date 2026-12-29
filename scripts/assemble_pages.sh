@@ -1,12 +1,17 @@
 #!/bin/bash
-# Assemble the GitHub Pages tree into $1: demo/ (without tests), the pinned third-party runtimes under vendor/ (needs node and
+# Assemble the GitHub Pages tree into $1: the page (packages/app/site/), its data from datasets/, the pinned third-party runtimes under vendor/ (needs node and
 # the network, or a filled $VENDOR_CACHE) and, if built, Neuroglancer under ng/ with our hook (and the scripts that run before
 # Neuroglancer: the page token, and ng-early.js, the early state guard) injected.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"; NG="${NG_DIST:-$ROOT/build/ng-dist}"
+[ -d "$ROOT/node_modules" ] || { echo "the page is built from packages/: run 'npm ci --ignore-scripts' in $ROOT first" >&2; exit 1; }
+node "$ROOT/scripts/build.mjs" >/dev/null   # the built modules in packages/app/site/ are not in the repository
 "$ROOT/scripts/sync_browser_py.sh" >/dev/null
-mkdir -p "$OUT" && cp -r "$ROOT/demo/." "$OUT/" && rm -rf "$OUT/test" && touch "$OUT/.nojekyll"
-# Pyodide and onnxruntime-web, served from vendor/<name>/<version>/: each file is refused unless it matches its pin (demo/vendor/runtime.js)
+mkdir -p "$OUT" && cp -r "$ROOT/packages/app/site/." "$OUT/" && touch "$OUT/.nojekyll"
+# data of the datasets, served next to the page: the lists and small pictures of Explore, and the light of the slabs of 000108
+mkdir -p "$OUT/collections" && cp -r "$ROOT/datasets/collections/." "$OUT/collections/"
+mkdir -p "$OUT/illumination" && cp -r "$ROOT/datasets/000108/illumination/." "$OUT/illumination/"
+# Pyodide and onnxruntime-web, served from vendor/<name>/<version>/: each file is refused unless it matches its pin (packages/app/site/vendor/runtime.js)
 node "$ROOT/scripts/vendor_runtime.mjs" "$OUT"
 # lists of anatomical terms for reviews (#288), made from the published ontologies that scripts/terms.lock.json pins; without the
 # network the site has none, and the page then takes names as free text only

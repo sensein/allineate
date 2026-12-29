@@ -1,5 +1,5 @@
-import { ANONYMIZED_MESSAGE } from '@hwseg/annotate';
-import { encodeParams, type LayerSpec, type ViewState } from '@hwseg/core';
+import { ANONYMIZED_MESSAGE } from '@allineate/annotate';
+import { encodeParams, type LayerSpec, type ViewState } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
   commentsLine,
@@ -30,7 +30,7 @@ const PY = 'import numpy as np\nv = await ng.read()\nprint(v)\n';
 const view: ViewState = {
   layers: [
     { name: 'image', type: 'image', source: 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/0f0e/' },
-    seg('hwseg regions', { kind: 'hregions', level: 3, box: [0, 1, 0, 1] }),
+    seg('allineate tissue segmentation', { kind: 'onnx', model: 'unet3d_tissue', level: 3, box: [0, 1, 0, 1] }),
     seg('py: blobs', { kind: 'py', name: 'blobs', code: PY, view: { level: 2 } }),
     seg('py: other', { kind: 'py', name: 'other', code: 'x = 1', view: { level: 2 } }),
     { name: 'py: centroids', type: 'annotation', source: 'local://annotations', annotations: [{}, {}, {}] },
@@ -68,7 +68,7 @@ describe('linkContents / describeLink', () => {
   it('groups the layers by what they reveal', () => {
     const c = linkContents(view, (l) => l.name !== 'py: other');
     expect(c.images).toEqual(['image']);
-    expect(c.models.map((m) => m.kind)).toEqual(['hregions']); // painted labels are described by their outlines
+    expect(c.models.map((m) => m.kind)).toEqual(['onnx']); // painted labels are described by their outlines
     expect(c.code).toEqual([
       { name: 'py: blobs', lines: 3, bytes: PY.length, approved: true },
       { name: 'py: other', lines: 1, bytes: 5, approved: false },
@@ -131,7 +131,7 @@ describe('linkLayers', () => {
       { name: 'py: other', why: 'code' },
       { name: 'py: centroids', why: 'points' },
     ]);
-    expect(r.layers.map((l) => l.name)).toEqual(['image', 'hwseg regions', 'trace outlines', 'trace: regions', 'notes']);
+    expect(r.layers.map((l) => l.name)).toEqual(['image', 'allineate tissue segmentation', 'trace outlines', 'trace: regions', 'notes']);
   });
 });
 
@@ -181,7 +181,7 @@ describe('describeLabelExport', () => {
 });
 
 describe('namesInLabels / describeKeptNames ("Omit my current name", review of #90)', () => {
-  // the review's case: a label file credited to Alice, with a merged record (hwseg.merge, #63: a pseudonymous author id as
+  // the review's case: a label file credited to Alice, with a merged record (allineate.merge, #63: a pseudonymous author id as
   // annotator, params.identity with the display name and the original annotator; a draft's params.exported_annotator; a
   // display name written into notes), loaded in a tab where Bob traces and then omits his name. This is the file that
   // button writes.
@@ -259,7 +259,7 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
   it('lists what else may identify someone: messages, pseudonymous ids in set names, signing records', () => {
     expect(otherIdentifiers(omitted)).toEqual([
       'version messages (2)',
-      'pseudonymous author ids in label set names (a7)',
+      'pseudonymous author ids in the names of label sets and in shape ids (a7)',
       'signing keys and signatures (1 provenance record)',
     ]);
     expect(otherIdentifiers({ label_sets: { regions: {} }, provenance: [{ params: { level: 3 } }] })).toEqual([]);
@@ -282,7 +282,8 @@ describe('namesInLabels / describeKeptNames ("Omit my current name", review of #
       '"alice.old": provenance[].params.exported_annotator',
       '"Alice A.": history[].author',
       '"Alice Liddell": provenance[].notes (free text)',
-      'also kept as written: version messages (2); pseudonymous author ids in label set names (a7); signing keys and signatures (1 provenance record)',
+      'also kept as written: version messages (2); pseudonymous author ids in the names of label sets and in shape ids (a7); ' +
+        'signing keys and signatures (1 provenance record)',
       'A de-identified export, which would remove every name, is not built yet (issues #121 and #129).',
     ]);
     expect(k.lines.some((l) => l.includes('Bob'))).toBe(false);
@@ -327,6 +328,19 @@ describe('comments on shapes (#462)', () => {
     expect(describeLabelExport(doc as never, '2026-01-01', '2026-01-02')).toContain('1 comment on 1 shape: free text, as written');
     expect(namesInLabels(doc)).toEqual([{ name: 'Ana', fields: ['annotations[].properties.records[].by'] }]);
     expect(otherIdentifiers(doc)).toEqual(['the texts of comments (1)']);
+  });
+  it('the history of a shape names who edited or deleted it, who drew it, and who made what an edit replaced (#451)', () => {
+    const from = { source: 'human', annotator: 'Ana' };
+    const shape = { id: 's1', properties: { records: [{ ...rec('Ben', ''), kind: 'shape.outline', text: undefined, from }] } };
+    const gone = [
+      { id: 'gone0001', shape: 's2', by: 'Cy', at: '2026-12-26T10:00:00.000Z', kind: 'shape.delete', of: 's2', author: 'Dee', from },
+    ];
+    expect(namesInLabels({ annotations: [shape], records: gone })).toEqual([
+      { name: 'Ben', fields: ['annotations[].properties.records[].by'] },
+      { name: 'Ana', fields: ['annotations[].properties.records[].from.annotator', 'records[].from.annotator'] },
+      { name: 'Cy', fields: ['records[].by'] },
+      { name: 'Dee', fields: ['records[].author'] },
+    ]);
   });
   it('a list that is no list of comments is none', () => {
     const odd = { annotations: [{ properties: { records: 'x' } }, { properties: { records: [null, 7, { by: 3 }] } }] };

@@ -26,7 +26,7 @@ import {
   imageLevels,
   type ZarrAxis,
   type ZarrPart,
-} from '@hwseg/core';
+} from '@allineate/core';
 import type { OpenedInfo } from './image.js';
 import { UNEVEN } from './planes.js';
 import { READ_LIMITS, ReadError } from './types.js';

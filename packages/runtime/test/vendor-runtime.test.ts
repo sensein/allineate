@@ -1,5 +1,5 @@
 // The third-party runtimes the site serves itself (issue #70): Pyodide with numpy and scipy, and onnxruntime-web, pinned in
-// demo/vendor/runtime.js and put into the assembled site by scripts/vendor_runtime.mjs. These tests check the pins, the
+// packages/app/site/vendor/runtime.js and put into the assembled site by scripts/vendor_runtime.mjs. These tests check the pins, the
 // lock file the page hands to Pyodide, and that the vendoring step refuses a tampered, truncated or missing file (and writes
 // nothing then). They use small made-up runtimes and a fake fetch: no network.
 import { createHash } from 'node:crypto';
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ORT, ORT_ONNX, PYODIDE, RUNTIMES, runtimeDir, runtimeUrl, sri, type Lock, type Runtime } from '@legacy/vendor/runtime.js';
+import { ORT_ONNX, PYODIDE, RUNTIMES, runtimeDir, runtimeUrl, sri, type Lock, type Runtime } from '@legacy/vendor/runtime.js';
 import { checkLock, checkSite, readme, SOURCES, verify, vendorRuntimes } from '../../../scripts/vendor_runtime.mjs';
 import { ORT_FILES, ORT_PIN, ortBase } from '../src/backends/ort.js';
 
@@ -15,13 +15,13 @@ const hex = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const bytes = (s: string) => new Uint8Array(Buffer.from(s));
 const read = (p: string) => fs.readFileSync(new URL('../../../' + p, import.meta.url), 'utf8');
 
-describe('the pins in demo/vendor/runtime.js', () => {
+describe('the pins in packages/app/site/vendor/runtime.js', () => {
   it('give a size and a SHA-256 for every file, under a versioned directory', () => {
-    expect(RUNTIMES).toEqual([PYODIDE, ORT, ORT_ONNX]);
+    expect(RUNTIMES).toEqual([PYODIDE, ORT_ONNX]);
     for (const rt of RUNTIMES) {
       expect(rt.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(runtimeDir(rt)).toBe(`vendor/${rt.name}/${rt.version}/`);
-      expect(runtimeUrl(rt).endsWith('/demo/' + runtimeDir(rt))).toBe(true); // resolved next to runtime.js, which the site serves at vendor/
+      expect(runtimeUrl(rt).endsWith('/packages/app/site/' + runtimeDir(rt))).toBe(true); // resolved next to runtime.js, which the site serves at vendor/
       expect(SOURCES[rt.name]?.(rt.version)).toMatch(new RegExp(`^https://cdn\\.jsdelivr\\.net/.*${rt.version.replace(/\./g, '\\.')}.*/$`));
       for (const [name, [size, digest]] of Object.entries(rt.files)) {
         expect(Number.isInteger(size) && size > 0, name).toBe(true);
@@ -31,31 +31,21 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(Object.keys(PYODIDE.files)).toEqual(
       expect.arrayContaining(['pyodide.js', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip']),
     );
-    expect(Object.keys(ORT.files)).toEqual([
-      'ort.webgpu.min.mjs',
-      'ort-wasm-simd-threaded.asyncify.mjs',
-      'ort-wasm-simd-threaded.asyncify.wasm',
-    ]);
     expect(Object.keys(ORT_ONNX.files)).toEqual(['ort.webgpu.bundle.min.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']);
   });
 
-  it('serve both onnxruntime-web consumers, each version under its own directory (issue #135)', () => {
-    // the reference models (demo/nd/nd-seg.js) on 1.29.0, the exported networks (backends/ort.ts) on 1.31.1
-    expect([ORT.version, ORT_ONNX.version]).toEqual(['1.29.0', '1.31.1']);
-    expect(ORT.name).toBe(ORT_ONNX.name);
-    expect(runtimeDir(ORT)).not.toBe(runtimeDir(ORT_ONNX));
+  it('serve the onnxruntime-web build of the exported networks under its own versioned directory (issue #135)', () => {
+    expect(ORT_ONNX.version).toBe('1.31.1');
     expect(SOURCES[ORT_ONNX.name]?.(ORT_ONNX.version)).toBe('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/');
     // the runtime loads exactly the pinned pair from that directory
     expect(ORT_PIN.version).toBe(ORT_ONNX.version);
     expect(Object.values(ORT_FILES).sort()).toEqual(Object.keys(ORT_ONNX.files).sort());
     for (const f of Object.values(ORT_PIN.files)) expect([f.bytes, f.sha256]).toEqual(ORT_ONNX.files[f.name]);
     expect(ortBase('https://site.test/app/')).toBe('https://site.test/app/vendor/onnxruntime-web/1.31.1/');
-    expect(read('demo/nd/nd-seg.js')).toMatch(/^import \{ ORT, runtimeUrl \} from '\.\.\/vendor\/runtime\.js';/m);
   });
 
   it('match the digests the security review recorded from the CDN (REVIEW.md M4)', () => {
     expect(PYODIDE.files['pyodide.js']![1]).toBe('d4e1e0f06c29162eadf0c3f323c746884242b257d1faa94760442a4ac929e9a1');
-    expect(ORT.files['ort.webgpu.min.mjs']![1]).toBe('08272eb8dadd249a0eaa53e19f4e5b5d01bc8a121240719db29093cfb776bc27');
   });
 
   it('serve numpy and scipy, each with its lock entry, dependencies included', () => {
@@ -71,29 +61,24 @@ describe('the pins in demo/vendor/runtime.js', () => {
     expect(() => checkLock(JSON.stringify(upstream))).not.toThrow(); // the release lock has more packages; ours is a part of it
   });
 
-  it('name a license text for each runtime, committed in demo/vendor/ (the npm packages ship none)', () => {
-    expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web', 'LICENSE-onnxruntime-web-1.31.1']);
-    const pyodide = read('demo/vendor/LICENSE-pyodide');
+  it('name a license text for each runtime, committed in packages/app/site/vendor/ (the npm packages ship none)', () => {
+    expect(RUNTIMES.map((rt) => rt.licenseFile)).toEqual(['LICENSE-pyodide', 'LICENSE-onnxruntime-web-1.31.1']);
+    const pyodide = read('packages/app/site/vendor/LICENSE-pyodide');
     expect(pyodide).toContain('Pyodide 314.0.8');
     expect(pyodide).toContain('Mozilla Public License Version 2.0');
     expect(pyodide).toContain('Exhibit A - Source Code Form License Notice');
-    const ortLicense = read('demo/vendor/LICENSE-onnxruntime-web');
-    expect(ortLicense).toContain('onnxruntime-web 1.29.0');
-    expect(ortLicense).toMatch(/MIT License\n\nCopyright \(c\) Microsoft Corporation\n\nPermission is hereby granted, free of charge/);
-    const ortOnnx = read('demo/vendor/LICENSE-onnxruntime-web-1.31.1');
+    const ortOnnx = read('packages/app/site/vendor/LICENSE-onnxruntime-web-1.31.1');
     expect(ortOnnx).toContain('onnxruntime-web 1.31.1');
     expect(ortOnnx).toContain('https://github.com/microsoft/onnxruntime/blob/v1.31.1/LICENSE');
-    // the same MIT text at both release tags
-    const mit = (t: string) => t.slice(t.indexOf('MIT License\n'));
-    expect(mit(ortOnnx)).toBe(mit(ortLicense));
+    expect(ortOnnx).toMatch(/MIT License\n\nCopyright \(c\) Microsoft Corporation\n\nPermission is hereby granted, free of charge/);
   });
 
   it("serve CPython's license next to python_stdlib.zip: the release Pyodide is built from (#109)", () => {
-    expect(RUNTIMES.map((rt) => rt.notices ?? [])).toEqual([['LICENSE-cpython'], [], []]);
+    expect(RUNTIMES.map((rt) => rt.notices ?? [])).toEqual([['LICENSE-cpython'], []]);
     expect(PYODIDE.files['python_stdlib.zip']).toBeDefined();
     const py = PYODIDE.lock.info.python!;
     expect(py).toBe('3.14.2');
-    const cpython = read('demo/vendor/LICENSE-cpython');
+    const cpython = read('packages/app/site/vendor/LICENSE-cpython');
     expect(cpython).toContain(`CPython ${py}, inside Pyodide ${PYODIDE.version}`);
     expect(cpython).toContain(`https://github.com/python/cpython/blob/v${py}/LICENSE`);
     expect(cpython).toContain('PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2');
@@ -106,12 +91,11 @@ describe('the pins in demo/vendor/runtime.js', () => {
   });
 
   it('are what the pages use: the Pyodide loader checks pyodide.js and hands over the lock; onnxruntime-web comes from the site', () => {
-    const hook = read('demo/ng-hook.js');
+    const hook = read('packages/app/site/ng-hook.js');
     expect(hook).toMatch(/^const PYO = runtimeUrl\(PYODIDE\);/m);
     expect(hook).toContain("sc.integrity = sri(PYODIDE.files['pyodide.js'][1]);");
     expect(hook).toContain('lockFileContents: JSON.stringify(PYODIDE.lock), packageBaseUrl: PYO');
-    expect(read('demo/nd/nd-seg.js')).toMatch(/^const ORT_BASE = runtimeUrl\(ORT\);/m);
-    for (const f of ['demo/ng-hook.js', 'demo/nd/nd-seg.js']) expect(read(f), f).not.toMatch(/cdn\.jsdelivr\.net/);
+    expect(hook).not.toMatch(/cdn\.jsdelivr\.net/);
   });
 });
 

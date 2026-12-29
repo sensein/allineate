@@ -1,5 +1,5 @@
 // PNG and JPEG images: one file is one plane (several files: openSeries in image.ts).
-import type { DataType, Orientation } from '@hwseg/core';
+import type { DataType, Orientation } from '@allineate/core';
 import { checkPngKind, decodePng } from './png.js';
 import {
   asOrientation,

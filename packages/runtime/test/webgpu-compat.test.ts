@@ -1,4 +1,4 @@
-// demo/webgpu-compat.js: the WGSL rewrite for wgpu (Firefox) WebGPU, which inlines array aliases so the index types of
+// packages/app/site/webgpu-compat.js: the WGSL rewrite for wgpu (Firefox) WebGPU, which inlines array aliases so the index types of
 // rank > 4 tensors in ONNX Runtime's shaders stay one type in wgpu's Metal translation (gfx-rs/wgpu#10580).
 import fs from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';

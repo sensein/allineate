@@ -1,5 +1,7 @@
 # Zoom-aware labels: tissue, gray / white matter, depth bands (issue #209, stage 1)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Training labels for the existing 3-D U-Net at every zoom of the snapshot bank (levels 0-6, about 3-200 um per
 pixel), built on the #202 level-set pipeline ([LEVELSET-PIPELINE.md](LEVELSET-PIPELINE.md)). White matter and the
 depth structure of the cortex stay named classes. The #202 rule that named white matter by a per-stain intensity
@@ -7,9 +9,9 @@ sign is demoted to a reported check; the decision is made on **cell density**, w
 white matter whatever the stain makes bright. This stage makes and validates the labels; it trains nothing. A
 general multiscale model is out of scope (#206).
 
-Code: `src/hwseg/levelsets/density.py` (blob detector, density maps, profile segmentation), `zoomlabels.py`
+Code: `src/allineate/levelsets/density.py` (blob detector, density maps, profile segmentation), `zoomlabels.py`
 (coarse labels, fine context, depth bands, per-view labels and masks, provenance), `zoomlabels_eval.py` (phantom,
-myelin and bank-stack runs, figures, report), `phantom.density_phantom`; CLI `python -m hwseg.levelsets
+myelin and bank-stack runs, figures, report), `phantom.density_phantom`; CLI `python -m allineate.levelsets
 zoom-phantom | zoom-views | zoom-myelin | zoom-report`; tests in `tests/test_levelsets_zoomlabels.py`. NumPy and
 SciPy only.
 
@@ -238,8 +240,6 @@ corner, so read the F1 there.
 | held-out family (fundus), seed 200 excluded | density change points, true surfaces | 0.750 ± 0.322 | 0.709 ± 0.414 | 38 ± 32 | 0.56 ± 0.88 |
 | held-out family (fundus), seed 200 excluded | equal thickness, true K (oracle) | 0.604 ± 0.170 | 0.468 ± 0.198 | 132 ± 42 | 0.00 ± 0.00 |
 
-![held-out phantoms: image, large-cell density, truth, #202 default, new labels, true and found depth bands, depth profile](figures/levelsets/zoom-phantom.png)
-
 ### White matter vs same-sample myelin and axon stains (program truth: consistency)
 
 Two samples have a nuclear stain and myelin / axon stains in the same session and frame (subject mEhm; level 5,
@@ -273,9 +273,6 @@ bootstrap (1000 resamples) over whole planes and over 1 mm in-plane blocks.
 
 112O6R8: MBP vs SMI312 agreement BA 0.760, MCC 0.375 (107322 voxels).
 ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
-
-![112O6R8: new white matter (cyan) on YO, large-cell density, MBP and SMI312 splits (magenta)](figures/levelsets/zoom-myelin-112O6R8.png)
-![ADO6R8: same panels](figures/levelsets/zoom-myelin-ADO6R8.png)
 
 ### Bank zoom stacks (no truth: consistency)
 
@@ -330,9 +327,6 @@ unavailable: only background is a region target. Level 6 views are about 12% ins
 | 0032-sulci-0-L6 (a) | tissue (True) | background (True) | False | True |
 | 0032-cortex-0-L6 (b) | tissue (True) | background (False) | False | True |
 | 0032-cortex-0-L5 (c) | tissue (True) | tissue (True) | False | True |
-
-![0031 (NN): coarse labels, density maps, depth profile and the level 2 / 1 / 0 views](figures/levelsets/zoom-0031-white_matter-0.png)
-![0032 sulci (YO)](figures/levelsets/zoom-0032-sulci-0.png)
 
 ### Full generated tables
 
@@ -762,16 +756,16 @@ ADO6R8: MBP vs SMI agreement BA 0.568, MCC 0.126 (297954 voxels).
 ## Audit trail
 
 Every parameter and design change, with the data it was judged on, and the exceptions to the held-out rule, is in
-[runs/zoom-labels/LEDGER.md](runs/zoom-labels/LEDGER.md).
+the ledger of the runs, which is kept outside the repository ([runs/README.md](runs/README.md)).
 
 ## Reproduce
 
 ```bash
 # on ORCD, in sbatch (about 15 min and up to 96 GB per stack); M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets zoom-phantom --out $OUT/phantom    # 34 + 68 no-white-matter phantoms (--sets to split)
-python -m hwseg.levelsets zoom-myelin --out $OUT/myelin                      # streams YO / MBP / SMI312 from DANDI
-python -m hwseg.levelsets zoom-views --manifest $M --bank $B --out $OUT/views --index $I --of 6   # select_stacks
-python -m hwseg.levelsets zoom-report --phantom $OUT/phantom/zoom_phantom.json --myelin $OUT/myelin \
+python -m allineate.levelsets zoom-phantom --out $OUT/phantom    # 34 + 68 no-white-matter phantoms (--sets to split)
+python -m allineate.levelsets zoom-myelin --out $OUT/myelin                      # streams YO / MBP / SMI312 from DANDI
+python -m allineate.levelsets zoom-views --manifest $M --bank $B --out $OUT/views --index $I --of 6   # select_stacks
+python -m allineate.levelsets zoom-report --phantom $OUT/phantom/zoom_phantom.json --myelin $OUT/myelin \
     --views $OUT/views
 pytest tests/test_levelsets_zoomlabels.py
 ```

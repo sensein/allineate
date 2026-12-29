@@ -1,9 +1,12 @@
 // The views of a view set (view-set.ts, issue #306) for images that share one space, as the stains of a slab do: runs in the Neuroglancer
 // page. Each view is a layer group with its own images; Neuroglancer keeps place and zoom of the linked ones together. The images in the
-// views are layers of their own, made from the person's (ViewerCore.viewLayers): a stain alone as it is set but gray, and all stains in
-// colors. So the person's layers, links, exports and what models read stay as they are.
+// views are layers of their own, made from the person's (ViewerCore.viewLayers): a stain alone as it is set, and beside others in a color,
+// which it always has there. So the person's layers, links, exports and what models read stay as they are.
 import {
   cameraOf,
+  grayAuto,
+  type Auto,
+  type ColorLook,
   imageReady,
   lookFrom,
   slicePanels,
@@ -12,10 +15,11 @@ import {
   type NavigationLike,
   type SlicePanelLike,
   type ViewerCore,
-} from '@hwseg/core';
-import { CHANNEL_SHADER, channelControls, channelFromLayer, paletteColor, type ChannelDisplay } from '../channels.js';
+} from '@allineate/core';
+import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
+import { changedLook, photoAuto, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
 import type { Beside } from './slab-mri.js';
 import {
@@ -34,6 +38,7 @@ import {
   type Other,
   type Role,
   type SetLayout,
+  type SetView,
   type ViewSet,
 } from './view-set.js';
 import { HEAD } from './views.js';
@@ -42,6 +47,8 @@ import { HEAD } from './views.js';
 export interface StainLayer {
   stain: string;
   layer: string;
+  /** its color beside others, until one is given to it */
+  color?: string;
 }
 export interface SetInfo {
   on: boolean;
@@ -54,6 +61,29 @@ export interface SetInfo {
   /** a view is on its way to another image */
   loading: boolean;
 }
+/** the picture in the view that a person chose, as the panel shows its settings */
+export interface ViewPicture {
+  role: Role;
+  /** as the view names it */
+  name: string;
+  /** null: it is not there yet */
+  kind: PictureKind | null;
+  look: Look;
+  /** how it opened */
+  opened: Look;
+  /** the ends of the sliders of the two points */
+  track: [number, number];
+}
+/** a stain as the chosen view shows it */
+export interface ViewStain {
+  layer: string;
+  stain: string;
+  shown: boolean;
+  color: string;
+  fire: boolean;
+  /** the view has a range of its own for it, measured where several are combined */
+  range?: Range;
+}
 /** brightness range of a stain (as the channel shader has it) */
 export type Range = Pick<ChannelDisplay, 'lo' | 'hi' | 'gamma'>;
 export interface SetViewsOptions {
@@ -62,6 +92,10 @@ export interface SetViewsOptions {
   drawing(look?: boolean): boolean;
   /** a press draws now: a tool is chosen, and the press does not move the image (Space, the middle button). Tools work in the views of stains only */
   tool?(): boolean;
+  /** the picture beside the stains is open: a person can draw on it from now on (`drawOn` of Beside) */
+  opened?(b: Beside): void;
+  /** what is drawn over it (fill and outlines); null: one cannot draw on it */
+  shapesOn?(b: Beside): LayerSpec[] | null;
   /** the device had no more memory: that is why a picture does not come, not the archive */
   short?(): boolean;
 }
@@ -81,10 +115,12 @@ const ROUGH = 3.5;
 const ROUGH_FOR = 30_000;
 /** a press with a drawing tool in a picture beside the stains: the view says for so long where one can draw */
 const ANSWER = 2500;
-/** colors that stay apart where stains lie over each other */
-const COLORS: Record<string, string> = { NN: '#4be06b', YO: '#ff5be0', LEC: '#4aa8ff' };
 /** below this width of an image, one view is shown at a time */
 const NARROW = 330;
+/** what decides the layers of a view */
+type Drawn = Pick<SetView, 'show' | 'color'>;
+/** outlines on a picture beside the stains, as links keep them (packages/app/site/trace-ui.js) */
+const BESIDE = 'trace outlines: ';
 const alone = (stain: string) => `view: ${stain}`;
 const inColor = (stain: string) => `view: ${stain} in color`;
 const other = (role: string) => `view: ${role}, no stain`;
@@ -110,15 +146,19 @@ export function installSetViews(o: SetViewsOptions) {
   let told: () => void = () => {};
   let answers: (ms: number) => void = () => {};
   /** a view keeps showing the image before until the next one is there */
-  let going: { view: number; from: Role[]; slow: boolean } | null = null;
+  let going: { view: number; from: Drawn; slow: boolean } | null = null;
   /** since when the pictures beside the stains are coarse, while the stains load; 0: no longer */
   let rough = 0;
   /** what the page had before the views */
   let was: { layout: unknown; bar: boolean | undefined; scale: boolean | undefined; lines: boolean | undefined } | null = null;
-  /** the colors of the stains where all are combined, in their order */
-  let colors: { stain: string; color: string }[] = [];
+  /** the color of each stain beside others, and alone; empty: gray, or fire */
+  let colors: { stain: string; color: string; own: string }[] = [];
   /** the brightness range of each stain where several are combined; until it is known, that of the person's layer */
   let ranges = new Map<string, Range>();
+  /** stains whose range a person set: it holds in every view */
+  let owned = new Set<string>();
+  /** stains that a person made gray: they are gray beside others too */
+  let grays = new Set<string>();
   let match: ((stains: string[]) => void) | null = null;
   /** the sample (um) */
   let size = { width: 1, height: 1 };
@@ -131,6 +171,10 @@ export function installSetViews(o: SetViewsOptions) {
   /** what a view shows, by its name: another slab has one of its own */
   const nameOf = (show: readonly Role[]) => besideIn(show)?.name ?? viewText(show);
   const theName = (show: readonly Role[]) => (besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${viewText(show)}`);
+  const shortName = (show: readonly Role[]) => {
+    const name = besideIn(show) ? nameOf(show) : stainsIn(show, has()).join(' + ');
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  };
   /** the view waits for a person to read something */
   const asks = (show: readonly Role[]) => {
     const b = besideIn(show);
@@ -158,40 +202,55 @@ export function installSetViews(o: SetViewsOptions) {
     if (!set) return [];
     return enlarged !== null || tight() ? [set.active] : set.views.map((_, i) => i);
   }
+  /** shapes on a picture beside the stains; null: it cannot be drawn on */
+  const shapesOn = (b: Beside | undefined) => (b?.drawOn && b.layer && !asks([b.role]) ? (o.shapesOn?.(b) ?? null) : null);
+  /** the shapes over each picture, as they were made last */
+  let shapes = new Map<Role, string[]>();
   /** the layers a view draws */
-  function namesOf(show: readonly Role[]): string[] {
-    const b = besideIn(show);
-    if (b) return asks(show) ? [] : [other(b.role)];
-    const of = stainsIn(show, has());
-    return of.length === 1 ? [alone(of[0]!)] : of.map(inColor);
+  function namesOf(v: Drawn): string[] {
+    const b = besideIn(v.show);
+    if (b) return asks(v.show) ? [] : [other(b.role)];
+    const of = stainsIn(v.show, has());
+    return of.length === 1 && !v.color ? [alone(of[0]!)] : of.map(inColor);
   }
 
   // ------------------------------------------------------------ the images in the views
-  /** the color of a stain where all are combined: the one the person gave it, else one of the palette */
-  function color(l: LayerSpec, i: number): string {
-    const c = channelFromLayer(l);
-    return c.kind === 'channel' && c.color !== '#ffffff' ? c.color : (COLORS[stains[i]!.stain] ?? paletteColor(i));
+  /** a stain beside others: in the color it has, else in the one it gets there */
+  function lookBeside(l: LayerSpec, i: number): Pick<ChannelDisplay, 'color' | 'lut'> {
+    const { kind, color, lut } = channelFromLayer(l);
+    const own = kind === 'channel' && (!isWhite({ color, lut }) || grays.has(stains[i]!.stain));
+    return own ? { color, lut } : { color: stains[i]!.color ?? paletteColor(i), lut: 'color' };
   }
+  /** a link from before #549 has a stain alone in gray, whatever its color is */
+  const grayAlone = (stain: string) => !!set?.views.some((v) => v.color === false && stainsIn(v.show, has()).join() === stain);
+  /** a stain alone: in the color that was given to it, or gray */
+  function lookAlone(l: LayerSpec, i: number): Pick<ChannelDisplay, 'color' | 'lut'> {
+    const { color, lut } = channelFromLayer(l);
+    return grayAlone(stains[i]!.stain) ? { color: '#ffffff', lut: 'color' } : { color, lut };
+  }
+  const nameColor = (c: Pick<ChannelDisplay, 'color' | 'lut'>) => (c.lut === 'fire' || isWhite(c) ? '' : c.color);
+  const measured = (stain: string) => (owned.has(stain) ? undefined : ranges.get(stain));
   function make(list: readonly LayerSpec[]): LayerSpec[] {
-    const on = new Set([...seen().map((i) => set!.views[i]!.show), ...(going ? [going.from] : [])].flatMap(namesOf));
+    const on = new Set([...seen().map((i): Drawn => set!.views[i]!), ...(going ? [going.from] : [])].flatMap(namesOf));
     const out: LayerSpec[] = [];
+    shapes = new Map();
     const found = stains.flatMap((s, i) => {
       const l = list.find((x) => x.name === s.layer);
       return l ? [{ s, i, l }] : [];
     });
-    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: color(l, i) }));
+    colors = found.map(({ s, i, l }) => ({ stain: s.stain, color: nameColor(lookBeside(l, i)), own: nameColor(lookAlone(l, i)) }));
     const base = (l: LayerSpec) => ({ type: 'image', source: l.source });
     const hidden = (name: string) => (on.has(name) ? {} : { visible: false });
-    for (const { s, l } of found) {
+    for (const { s, i, l } of found) {
       const c = channelFromLayer(l);
       const look =
         c.kind === 'channel'
-          ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, color: '#ffffff', lut: 'color' }) }
+          ? { shader: CHANNEL_SHADER, shaderControls: channelControls({ ...c, ...lookAlone(l, i) }) }
           : { shader: l.shader, shaderControls: l.shaderControls ?? {} };
       out.push({ ...base(l), ...look, name: alone(s.stain), opacity: 1, blend: 'default', ...hidden(alone(s.stain)) } as LayerSpec);
     }
     for (const { s, i, l } of found) {
-      const c = { ...channelFromLayer(l), ...ranges.get(s.stain), color: color(l, i), lut: 'color' as const };
+      const c = { ...channelFromLayer(l), ...measured(s.stain), ...lookBeside(l, i) };
       out.push({
         ...base(l),
         name: inColor(s.stain),
@@ -205,8 +264,20 @@ export function installSetViews(o: SetViewsOptions) {
     // not there before a view shows it: a hidden layer reads its description
     for (const b of beside)
       if (on.has(other(b.role))) {
-        if (b.layer) out.push({ ...b.layer, ...(rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}), name: other(b.role) });
+        if (b.layer)
+          out.push({
+            ...withLook(b.layer, set!.looks?.[b.role]),
+            ...(rough && fine(b) ? { crossSectionRenderScale: ROUGH } : {}),
+            name: other(b.role),
+          });
         else bringIn(b);
+        opens(b);
+        const drawn = shapesOn(b) ?? [];
+        shapes.set(
+          b.role,
+          drawn.map((l) => l.name),
+        );
+        out.push(...drawn);
       }
     return out;
   }
@@ -225,6 +296,13 @@ export function installSetViews(o: SetViewsOptions) {
       if (target && fine(b)) target.value = fine(b)!;
     }
   }
+  const open = new WeakSet<Beside>();
+  /** says once that a view shows the picture, and that a person can draw on it; not while the layers are being made */
+  function opens(b: Beside): void {
+    if (!b.layer || !b.drawOn || open.has(b)) return;
+    open.add(b);
+    setTimeout(() => o.opened?.(b), 0);
+  }
   /** makes the layer of a picture that is opened when a view first shows it */
   function bringIn(b: Beside): void {
     const { load } = b;
@@ -232,7 +310,10 @@ export function installSetViews(o: SetViewsOptions) {
     delete b.load;
     const now = () => set && beside.includes(b) && changed();
     load().then(
-      (l) => ((b.layer = l), now()),
+      (l) => {
+        b.layer = l;
+        now();
+      },
       (e: unknown) => {
         // the page around this frame makes errors of its own kind
         b.text = `The ${viewText([b.role])} cannot be shown: ${(e as Error | null)?.message ?? String(e)}.`;
@@ -244,7 +325,9 @@ export function installSetViews(o: SetViewsOptions) {
   /** labels, results and shapes that view `i` draws over its image; another sample has none of them */
   function drawnIn(i: number, l: LayerLike): boolean {
     const v = set!.views[i]!;
+    if (l.name.startsWith(BESIDE)) return false; // made anew over its picture (shapes)
     if (v.show.some(isNear)) return false;
+    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (packages/app/site/trace-ui.js, #461)
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
     if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
     return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));
@@ -253,18 +336,26 @@ export function installSetViews(o: SetViewsOptions) {
     set ? list.filter((l) => l.type !== 'image' && !seen().some((i) => drawnIn(i, l))).map((l) => l.name) : [];
   function groups(all: readonly LayerSpec[]): string[][] {
     const names = all.map((l) => l.name);
-    const mine = new Set([...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]), ...beside.map((b) => other(b.role))]);
+    const mine = new Set([
+      ...stains.flatMap((s) => [alone(s.stain), inColor(s.stain)]),
+      ...beside.map((b) => other(b.role)),
+      ...[...shapes.values()].flat(),
+    ]);
     const own = all.filter((l) => !mine.has(l.name));
     const images = new Set(all.filter((l) => l.type === 'image').map((l) => l.name));
     const used = new Set<string>();
     const out = seen().map((i) => {
-      const next = namesOf(set!.views[i]!.show);
+      const next = namesOf(set!.views[i]!);
       const from = going?.view === i ? namesOf(going.from) : [];
       // one image alone covers what is below it, so the one before lies on top until the next is loaded; where stains are combined one
       // sees through them, so they lie below
       const here = [...new Set(from.length === 1 ? [...next, ...from] : [...from, ...next])].filter((n) => names.includes(n));
       for (const n of here) used.add(n);
-      return [...here, ...own.filter((l) => l.type !== 'image' && drawnIn(i, l)).map((l) => l.name)];
+      const b = besideIn(set!.views[i]!.show);
+      const over = set!.views[i]!.over;
+      const drawn = b && (!quick || !over || over.includes(LABELS)) ? (shapes.get(b.role) ?? []).filter((n) => names.includes(n)) : [];
+      for (const n of drawn) used.add(n);
+      return [...here, ...drawn, ...own.filter((l) => l.type !== 'image' && drawnIn(i, l)).map((l) => l.name)];
     });
     // layers that no view shows are hidden, and stand in the first group: Neuroglancer drops a layer without one
     const no = new Set(hides(own));
@@ -392,6 +483,8 @@ export function installSetViews(o: SetViewsOptions) {
     stains = [...of];
     beside = [...others];
     ranges = new Map();
+    owned = new Set();
+    grays = new Set();
     size = um;
     panels = [];
     measure();
@@ -460,7 +553,7 @@ export function installSetViews(o: SetViewsOptions) {
     if (!set || i === set.active || !set.views[i]) return;
     const one = seen().length === 1 && set.views.length > 1;
     if (one) keepPlaces();
-    const from = set.views[set.active]!.show;
+    const from = set.views[set.active]!;
     set.active = i;
     if (enlarged !== null) enlarged = i;
     if (one) {
@@ -476,13 +569,14 @@ export function installSetViews(o: SetViewsOptions) {
   async function show(i: number, next: readonly Role[]): Promise<void> {
     const v = set?.views[i];
     if (!set || !v || sameImages(v.show, next) || !(stainsIn(next, has()).length || besideIn(next)) || o.drawing()) return;
-    const before = v.show;
+    const before = { ...v };
+    if (stainsIn(v.show, has()).length > 1) v.color = true; // a stain that is alone next keeps the color it had here
     v.show = [...next];
     if (set.set !== 'flip' || next.length > 1 || next[0] === ALL) set.changed = true;
     if (seen().includes(i)) await arrive(i, before);
     else changed();
   }
-  async function arrive(i: number, before: Role[]): Promise<void> {
+  async function arrive(i: number, before: Drawn): Promise<void> {
     const mine: NonNullable<typeof going> = (going = { view: i, from: before, slow: false });
     changed();
     const from = performance.now();
@@ -497,16 +591,22 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     if (set) changed();
   }
-  function ready(i: number): boolean {
+  function ready(i: number, coarse = false): boolean {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
-    const names = new Set(namesOf(set.views[i]!.show));
+    const names = new Set(namesOf(set.views[i]!));
     if (!names.size || besideIn(set.views[i]!.show)?.lost) return true; // it asks something first, or cannot be shown
     const { managedLayers } = core.viewer.layerManager as unknown as {
       managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
     };
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
-    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l), coarse);
+  }
+  /** the person looks at stains in the colors that they have beside others */
+  function colored(): boolean {
+    const of = (v: SetView) => stainsIn(v.show, has()).length;
+    const v = set && [set.views[set.active]!, ...set.views].find(of);
+    return !!v && (of(v) > 1 || !!v.color);
   }
   /** the next image: of the view, or, where one view of several is on screen, the next view */
   async function flip(by: 1 | -1 = 1): Promise<void> {
@@ -518,7 +618,7 @@ export function installSetViews(o: SetViewsOptions) {
   function add(show_: readonly Role[]): void {
     if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
     enlarged = null;
-    set.views.push({ show: [...show_] });
+    set.views.push({ show: [...show_], ...(colored() ? { color: true } : {}) });
     set.active = set.views.length - 1;
     set.changed = true;
     changed();
@@ -622,13 +722,11 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** what is drawn over an image, when it is not everything */
   const overText = (over: readonly string[]) =>
-    over.length
-      ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^(allineate|hwseg) /, ''))).join(', ')}`
-      : 'image only';
+    over.length ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^allineate /, ''))).join(', ')}` : 'image only';
   /** what view `v` draws over its image, as its name says it */
   const overOf = (v: { over?: string[] }) =>
     v.over && !quick && !v.over.includes(LABELS) && (core.layers() as LayerLike[]).some(isLabel) ? [LABELS, ...v.over] : v.over;
-  const colorOf = (stain: string) => colors.find((c) => c.stain === stain)?.color ?? '#ffffff';
+  const colorOf = (stain: string) => colors.find((c) => c.stain === stain)?.color || '#ffffff';
   /** what a view can show; a box adds a stain in color */
   function menu(at: HTMLElement, i: number): void {
     const now = () => stainsIn(set?.views[i]?.show ?? [], has());
@@ -660,7 +758,7 @@ export function installSetViews(o: SetViewsOptions) {
       const layers = core.layers() as LayerLike[];
       const over: [string, string][] = [
         ...(layers.some(isLabel) ? [[LABELS, 'Labels']] : []),
-        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^(allineate|hwseg) /, '')]),
+        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^allineate /, '')]),
       ] as [string, string][];
       const drawn = () => set?.views[i]?.over ?? over.map(([k]) => k);
       const put = (next: string[]) => {
@@ -691,7 +789,11 @@ export function installSetViews(o: SetViewsOptions) {
     const v = set!.views[i]!;
     const of = stainsIn(v.show, has());
     const alone = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
-    const letters = of.length > 1 ? of.map((s) => ({ text: s, color: colorOf(s) })) : [{ text: alone, color: '' }];
+    const own = colors.find((c) => c.stain === of[0])?.own;
+    const letters =
+      of.length > 1
+        ? of.map((s) => ({ text: s, color: colorOf(s) }))
+        : [{ text: alone, color: v.color && of[0] ? colorOf(of[0]) : (own ?? '') }];
     const n = set!.views.length;
     const one = seen().length === 1;
     const drawn = overOf(v);
@@ -753,7 +855,7 @@ export function installSetViews(o: SetViewsOptions) {
         h.scale.replaceChildren(b.text, bar);
       }
       words(h, set!.views[i]!.show);
-      const wait = (going?.slow && going.view === i) || empty(set!.views[i]!.show);
+      const wait = (going?.slow && going.view === i) || empty(set!.views[i]!);
       const here = performance.now() < noDraw && i === set!.active && besideIn(set!.views[i]!.show);
       const lost = failed(set!.views[i]!.show);
       const slow = late(set!.views[i]!.show);
@@ -814,7 +916,7 @@ export function installSetViews(o: SetViewsOptions) {
     if (!b || b.lost || asks(show_)) return null; // one that is lost says so in its text
     const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(b.role)) as unknown as
       { layer?: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null } | undefined;
-    const drawn = l?.layer?.renderLayers.length && !empty(show_);
+    const drawn = l?.layer?.renderLayers.length && !empty({ show: [...show_] });
     const part = b.part?.();
     if (drawn) askedAt.delete(b.role);
     else if (!askedAt.has(b.role) || (part !== undefined && part !== parts.get(b.role))) askedAt.set(b.role, performance.now()); // more of it came
@@ -822,9 +924,9 @@ export function installSetViews(o: SetViewsOptions) {
     return drawn ? null : performance.now() - askedAt.get(b.role)! > LONG ? 'long' : 'soon';
   }
   /** no part of an image has come yet */
-  function empty(show_: readonly Role[]): boolean {
-    const names = new Set(namesOf(show_));
-    const b = besideIn(show_);
+  function empty(v: Drawn): boolean {
+    const names = new Set(namesOf(v));
+    const b = besideIn(v.show);
     if (b && names.size && !b.layer) return !b.lost;
     const { managedLayers } = core.viewer.layerManager as unknown as {
       managedLayers: { name: string; layer: { renderLayers: readonly { layerChunkProgressInfo?: Progress }[] } | null }[];
@@ -834,6 +936,35 @@ export function installSetViews(o: SetViewsOptions) {
       .flatMap((m) => m.layer?.renderLayers.map((r) => r.layerChunkProgressInfo) ?? []);
     const wanted = of.filter((q) => q?.numVisibleChunksNeeded);
     return wanted.length > 0 && wanted.every((q) => !q!.numVisibleChunksAvailable);
+  }
+  /**
+   * What a layer holds in the part of it that view `k` shows, one list per color: at up to 40,000 places, from the parts that the viewer has.
+   * The viewer knows the place of every picture, turned or cut, so this is the same for all of them.
+   */
+  function valuesIn(k: number, layer: string): number[][] {
+    const c = panels[k] && cameraOf(panels[k]!.nav);
+    const sp = steps();
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === layer) as unknown as
+      { layer?: { renderLayers: readonly { getValueAt?(at: Float32Array): unknown }[] } | null } | undefined;
+    const from = l?.layer?.renderLayers.find((r) => r.getValueAt);
+    if (!c || !sp || !from) return [];
+    const { clientWidth: w, clientHeight: h } = panels[k]!.panel.element;
+    const [ix, iy] = ['x', 'y'].map((d) => core.dimensionNames().indexOf(d)) as [number, number];
+    const px = c.zoom * sp.least;
+    const step = Math.max(1, Math.sqrt((w * h) / 40_000));
+    const out: number[][] = [];
+    for (let y = step / 2; y < h; y += step)
+      for (let x = step / 2; x < w; x += step) {
+        const at = Float32Array.from(c.position);
+        at[ix]! += ((x - w / 2) * px) / sp.x;
+        at[iy]! += ((y - h / 2) * px) / sp.y;
+        const v = from.getValueAt!(at);
+        if (v === null || v === undefined) continue;
+        (Array.isArray(v) || ArrayBuffer.isView(v) ? [...(v as unknown as Iterable<unknown>)] : [v]).forEach((q, i) =>
+          (out[i] ??= []).push(Number(q)),
+        );
+      }
+    return out;
   }
   /** where the place under the mouse is in another view, in pixels of its panel */
   function seenAt(m: NonNullable<typeof mouse>, i: number, sp: NonNullable<ReturnType<typeof steps>>): [number, number] | null {
@@ -848,6 +979,10 @@ export function installSetViews(o: SetViewsOptions) {
       return (um - b.position[n]! * sp[k]) / (b.zoom * sp.least) + half(f);
     }) as [number, number];
   }
+  const pictureAt = (t: EventTarget | null) => {
+    const k = set ? viewAt(t) : -1;
+    return k < 0 ? undefined : besideIn(set!.views[seen()[k]!]!.show);
+  };
   const viewAt = (t: EventTarget | null) => panels.findIndex((p) => p.panel.element.contains(t as Node | null));
   // A drag that moves the image goes on in the panel where it began. New panels in the middle of it would lose the rest of the drag, so
   // another grid waits until the button or the finger is up; the look twice a second makes it then. Until then the page is not measured
@@ -882,7 +1017,8 @@ export function installSetViews(o: SetViewsOptions) {
       const k = set ? viewAt(e.target) : -1;
       if (k < 0) return;
       if (many()) setActive(seen()[k]!);
-      if (e.button || !o.tool?.() || !besideIn(set!.views[seen()[k]!]!.show)) return;
+      const b = besideIn(set!.views[seen()[k]!]!.show);
+      if (e.button || !o.tool?.() || !b || shapesOn(b)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       noDraw = performance.now() + ANSWER;
@@ -990,8 +1126,18 @@ export function installSetViews(o: SetViewsOptions) {
     },
     /** in the view here no stain is drawn: a picture beside the stains, where shapes are not drawn or changed */
     noStain(target: EventTarget | null): boolean {
+      return !!pictureAt(target);
+    },
+    /** the view here shows shapes: not one of another slab, and in Explore not one without labels */
+    shapesIn(target: EventTarget | null): boolean {
       const k = set ? viewAt(target) : -1;
-      return k >= 0 && !!besideIn(set!.views[seen()[k]!]!.show);
+      const v = k < 0 ? null : set!.views[seen()[k]!]!;
+      return !v || (!v.show.some(isNear) && (!quick || !v.over || v.over.includes(LABELS)));
+    },
+    /** the picture beside the stains that the view here shows, when a person can draw on it: as the page names it */
+    imageIn(target: EventTarget | null): string | null {
+      const b = pictureAt(target);
+      return b && shapesOn(b) ? b.drawOn!.src.ids.join('+') : null;
     },
     start,
     /** one more picture that views can show */
@@ -1005,7 +1151,8 @@ export function installSetViews(o: SetViewsOptions) {
       going = null;
       enlarged = null;
       const here = linked() ? undefined : whereIs(0);
-      set = structuredClone(next);
+      const { looks } = set;
+      set = { ...structuredClone(next), ...(looks ? { looks } : {}) };
       if (here) for (const v of set.views) v.own = { ...here };
       changed();
       return true;
@@ -1022,6 +1169,98 @@ export function installSetViews(o: SetViewsOptions) {
     /** what the menu of a view does for its stains: a range for the part of the image on screen (the ranges of a whole slab are too wide at cell level) */
     onMatch(cb: (stains: string[]) => void) {
       match = cb;
+    },
+    /** the picture that the chosen view shows; null: it shows stains */
+    picture(): ViewPicture | null {
+      const b = set && besideIn(set.views[set.active]!.show);
+      if (!b) return null;
+      const show_ = set!.views[set!.active]!.show;
+      const name = nameOf(show_);
+      const l = asks(show_) ? undefined : b.layer;
+      const kind = l ? pictureKind(l) : null;
+      if (!l || !kind) return { role: b.role, name, kind: null, look: {}, opened: {}, track: [0, 1] };
+      const now = withLook(l, set!.looks?.[b.role]);
+      return { role: b.role, name, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
+    },
+    /** changes how a picture beside the stains is shown; null: as it opened. Gives all that is changed in it now */
+    setLook(role: Role, change: Look | null): Look | undefined {
+      const b = beside.find((q) => q.role === role);
+      if (!set || !b?.layer) return undefined;
+      const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
+      if (!looks[role]) delete looks[role];
+      if (Object.keys(looks).length) set.looks = looks;
+      else delete set.looks;
+      core.refreshViews();
+      told();
+      return looks[role];
+    },
+    /** another slab stands beside this one */
+    slabs: (): boolean => !!set?.views.some((v) => v.show.some(isNear)),
+    /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
+     * Stains by their layers, pictures by their roles with what was changed in them. */
+    lone(): { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } {
+      const out: { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } = { stains: [], pictures: [] };
+      if (this.slabs()) return out; // slabs beside each other open with the same range, so that one can compare how bright they are
+      for (const i of set ? seen() : []) {
+        const v = set!.views[i]!;
+        const b = besideIn(v.show);
+        const of = b ? [] : stainsIn(v.show, has());
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i, true)) continue;
+        if (b) out.pictures.push({ role: b.role, look: set!.looks?.[b.role] });
+        else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
+      }
+      return out;
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
+    autoLook(role: Role): Auto | ColorLook | null {
+      const b = beside.find((q) => q.role === role);
+      const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
+      const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
+      if (!b?.layer || k < 0) return null;
+      const kind = pictureKind(b.layer);
+      const v = valuesIn(k, other(role));
+      const n = v[0]?.length ?? 0;
+      if (!n) return null;
+      if (kind === 'color') {
+        return photoAuto(v.flat(), n, set!.looks?.[role]?.gray ?? 0);
+      }
+      if (kind === 'stain') {
+        const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));
+        return w && { black: w.lo, white: w.hi, gamma: w.gamma, of: w.of };
+      }
+      return grayAuto(v[0]!, v[0]!);
+    },
+    /** the stains as the chosen view shows them; null: it shows another picture */
+    stains(): ViewStain[] | null {
+      if (!set || besideIn(set.views[set.active]!.show)) return null;
+      const v = set.views[set.active]!;
+      const on = stainsIn(v.show, has());
+      const mixed = on.length > 1 || !!v.color;
+      const list = core.layers();
+      return stains.flatMap((s, i) => {
+        const l = list.find((x) => x.name === s.layer);
+        if (!l) return [];
+        const range = mixed ? measured(s.stain) : undefined;
+        const { color, lut } = (mixed ? lookBeside : lookAlone)(l, i);
+        return [{ layer: s.layer, stain: s.stain, shown: on.includes(s.stain), color, fire: lut === 'fire', ...(range ? { range } : {}) }];
+      });
+    },
+    /** the names of the views on screen, for a person who picks one */
+    names: () => (set ? seen().map((i) => ({ view: i, name: shortName(set!.views[i]!.show) })) : []),
+    /** the layers whose range a person set: where several are combined, too, it takes the place of the measured one; and those made gray */
+    setOwned(ranged: readonly string[], gray: readonly string[]): void {
+      const of = (layers: readonly string[]) => new Set(stains.filter((s) => layers.includes(s.layer)).map((s) => s.stain));
+      const same = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((s) => b.has(s));
+      const [r, g] = [of(ranged), of(gray)];
+      if (same(r, owned) && same(g, grays)) return;
+      owned = r;
+      grays = g;
+      if (set) core.refreshViews();
+    },
+    colored,
+    /** a person gave a stain a color: a set from an old link, where a stain alone is gray, shows it from now on */
+    recolored(): void {
+      if (set) for (const v of set.views) if (v.color === false) delete v.color;
     },
     /** each stain gets its own brightness range where several are combined (at one range for all they look alike) */
     setRanges(next: Record<string, Range | null>) {

@@ -12,19 +12,19 @@ the link less than half as long. It is not secret: anybody who has the link can 
 - the view: position, zoom, layout, panel orientation, layer settings (opacity, shader controls), the data and model choices
   (subject, stain, sample, model, depth) and the mode the page shows;
 - the image layers (from the DANDI archive);
-- for an image from **Open data**: the dandiset and the files, in their order, with the pixel size and what is known about each plane.
+- for an image opened by a link, a number, or from a list of files: the dandiset and the files, in their order, with the pixel size and what is known about each plane.
   One image is named by its path and asset id; a stack by the paths of its files, written short, so that a link to hundreds
   of slides stays a few thousand characters long. The page that opens the link asks the archive for the files again and checks that they are the same. When an
   OME-Zarr was changed on DANDI in the meantime, it still opens, and the page says so: check your outlines then. An image
   from your computer cannot be in a link: the page says so and offers a project file, which names the files and their folder;
-- every model layer with its run parameters (model, pyramid level, box, z planes, exposure window, image ids), so that whoever
+- every model layer with its run parameters (model, pyramid level, box, z planes, image ids), so that whoever
   opens the link recomputes it in their own browser;
 - **Python segmentation layers with their full code** (and the view the code ran on);
 - Python annotation layers with every point;
 - traced outlines with their label set, class and mode (the labels are filled again from them), and the **names that somebody typed** for
   single shapes. They are free text: **Share** says so first, once for each name, and you can cancel.
 
-It does not carry your name, the time, labels loaded from a file, or the hidden `hwseg detections` layer.
+It does not carry your name, the time, labels loaded from a file, or the hidden `allineate detections` layer.
 
 When the view has Python layers (code layers, or annotation layers made by Python), **Copy link** first shows what the link
 carries, naming each Python code layer with the number of lines of its code and each Python annotation layer with its number
@@ -45,7 +45,7 @@ has none. Whoever opens such a link reviews the code again before it runs.
 says what it could not read, for example "The link could not be read: it is not complete, or not a link of this page." The
 message is over the image, in every mode; **OK** closes it. You then see the slab the page starts with, or the one the link
 names, and can go on from there. Ask for the link again, or for a project file. A link holds up to about 1 MB of text
-(2 MB as the viewer gets it). A larger view is not copied, and the page says so.
+(2 MB as an address). A larger view is not copied, and the page says so: save the project and send the file, which has no such limit.
 
 **Where the link goes.** Browsers never send the part after `#` to a server: the site (GitHub Pages) and DANDI do not see it.
 But the whole link stays wherever you paste it: chat logs, email, browser history, bookmarks, link shorteners. Treat a link
@@ -95,22 +95,26 @@ or the full code of its shader. Characters that hide or reorder text are marked 
 Then choose **Export as "your name"**, **Omit my current name** or **Cancel**. The file name carries the export time as well.
 
 **Omit my current name** writes `anonymous` instead of the name you gave, in the records this export adds
-(your labels: their provenance, the author of each shape you drew under that name, and who edited a loaded shape, also in an earlier session, issue #254), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
+(your labels: their provenance, the author of each shape you drew under that name, and who edited or deleted a loaded shape, also in an earlier session, issues #254 and #451), and changes nothing else. It is not an anonymous or de-identified export. Records that came with labels
 loaded from a file pass through untouched, with every name in them. The notice lists each name still in the file, read from
 the very file **Omit my current name** writes, with its field. The fields are those a project saved without names changes
 ([../project/SCHEMA.md](../project/SCHEMA.md), "Names"):
 
 - `provenance[].annotator`: who made each loaded record (for a merged record, the author's pseudonymous id);
 - `provenance[].params.identity.display_name` and `.annotator`: the display name and the original annotator that a merge
-  (`hwseg.merge`, issue #63) records;
+  (`allineate.merge`, issue #63) records;
 - `provenance[].params.exported_annotator`: where earlier merge drafts put the original annotator;
 - `version.author` and `history[].author`: the authors of the document's versions;
 - `annotations[].author`: who drew each shape (a loaded file's shapes, and shapes drawn in this tab under another name);
-- `annotations[].properties.edited_by`: who edited a loaded shape last (issue #254), unless it is your current name;
+- `annotations[].properties.records[].by` and `records[].by`: who edited or deleted a shape (issue #451), unless it is your current name, and of an
+  edit `author` and `from.annotator`: who drew the shape, and who made what the edit replaced;
+- `annotations[].properties.edited_by`: who edited a loaded shape last, in a file from before (issue #254), unless it is your current name;
 - and, as free text that can hold a name, `provenance[].notes`.
 
 It also says what else is kept as written: version messages (not the one a project saved without names records), the
-pseudonymous author ids in merged label set names (`<task>__<id>`), and signing records.
+pseudonymous author ids of a merged file, and signing records. These ids are in the names of its label sets (`<task>__<id>`) and in
+the ids of its shapes (`<id>/<shape>`), and so also in a link that you copy while the file is open. For a shape that you draw in a
+merged file, the page makes the id from your name, unless you omit it.
 
 For example: you load a file by Alice that holds a merged record, trace as Bob, and omit your name. The file then has
 `anonymous` for your records, and still names Alice, her author id, her display name and her original annotator name. An

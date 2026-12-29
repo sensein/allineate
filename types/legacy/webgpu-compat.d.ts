@@ -1,4 +1,4 @@
-// Types for demo/webgpu-compat.js: the WGSL rewrite for wgpu (Firefox) WebGPU.
+// Types for packages/app/site/webgpu-compat.js: the WGSL rewrite for wgpu (Firefox) WebGPU.
 export function inlineArrayAliases(code: string): string;
 export function isWgpu(nav?: { userAgent?: string }): boolean;
 export interface CompatResult {

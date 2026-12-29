@@ -1,4 +1,4 @@
-// The record a runtime benchmark writes (scripts/bench_runtime.mjs): what ran and on which hardware, never on which host.
+// The record a runtime benchmark writes (scripts/bench_onnx.mjs, tests/browser/onnx_parity_test.mjs): what ran and on which hardware, never on which host.
 // Results are committed (docs/dev/bench/), so they name the GPU and CPU types and the WebGPU adapter, not node names or
 // paths (security review, issue #44). Tested in packages/runtime/test/bench-record.test.ts.
 
@@ -17,7 +17,7 @@ export function publicPartition(name) {
 /**
  * The hardware a benchmark ran on.
  * @param {{ env?: Record<string, string | undefined>, cpus?: { model: string }[], available?: number, device?: any }} o
- *   env: the process environment (GPU_NAME is set by scripts/run_bench_runtime.sh from nvidia-smi; SLURM_JOB_PARTITION by
+ *   env: the process environment (GPU_NAME, when it is set, is the name from nvidia-smi; SLURM_JOB_PARTITION by
  *   Slurm, kept as publicPartition gives it); cpus: os.cpus(); available: os.availableParallelism() (the CPUs this job may use); device: what the runtime
  *   reported (its WebGPU adapter)
  */

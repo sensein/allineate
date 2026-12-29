@@ -2,7 +2,7 @@
 // after the other with a cancellation check before each, reuse cached tiles (resume), report progress, and assemble the
 // result as label blocks for the segmentation volume (core SegmentationStore). The same function runs a fresh view and a
 // regeneration from a shared link: only the job description differs.
-import type { LabelBlock } from '@hwseg/core';
+import type { LabelBlock } from '@allineate/core';
 import { outputBytes, type Backend, type Detection, type PreparedJob, type TileOutput, type TileVariant } from './backend.js';
 import { ByteLru, canonicalJson } from './cache.js';
 import { raceCancel, throwIfCancelled } from './cancel.js';
@@ -19,7 +19,7 @@ export interface RunLimits {
   /** most tiles one run may use (time guard) */
   maxTiles: number;
 }
-/** Defaults: a result of up to 768 MiB of labels and 400 tiles (the pilot stopped at the 100 tiles nearest the centre). */
+/** Defaults: a result of up to 768 MiB of labels and 400 tiles. */
 export const DEFAULT_LIMITS: RunLimits = { maxResultBytes: 768 * 2 ** 20, maxTiles: 400 };
 
 export interface RunProgress {
@@ -85,7 +85,6 @@ export interface FloatBlock {
 export interface JobResult {
   blocks: LabelBlock[];
   comps: Detection[];
-  extra?: Record<string, Uint8Array>;
   /** what the backend reported with its last computed tile (TileOutput.info) */
   info?: Record<string, unknown>;
   /** what the tiles ran on (weights, execution provider, precision): prepare's, or the last computed tile's (TileVariant) */
@@ -223,7 +222,6 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   const blocks: LabelBlock[] = [];
   const comps: Detection[] = [];
   const tileMs: number[] = [];
-  let extra: Record<string, Uint8Array> | undefined;
   let info: Record<string, unknown> | undefined;
   let idBase = 0;
   let cached = 0;
@@ -285,7 +283,6 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
     } else if (out.blocks) blocks.push(...out.blocks);
     else blocks.push({ x0, x1, y0, y1, z0: out.z0, z1: out.z1, lab: offsetIds(out.lab, out.n ? idBase : 0) });
     for (const c of out.objs ?? []) comps.push({ ...c });
-    if (out.extra && prep.core === null) extra = out.extra;
     if (out.info) info = out.info;
     idBase += out.n;
     made += 4 * planes * boxArea(t.core);
@@ -304,7 +301,6 @@ async function runTiles(job: JobDescription, backend: Backend, o: RunOptions, ho
   return {
     blocks,
     comps,
-    ...(extra ? { extra } : {}),
     ...(info ? { info } : {}),
     ...(variant ? { variant } : {}),
     nTiles: tiles.length,

@@ -1,5 +1,7 @@
 # A level-set pipeline: normalization, features, region-based evolution (issue #188)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Follow-up to [LEVELSETS.md](LEVELSETS.md) (#156) and [CONTRAST.md](CONTRAST.md) (#180, #187). The earlier level
 sets were iso-intensity contours of raw log counts. The gray/white probability was a logistic around an Otsu split
 of smoothed raw intensity, and the evolution moved it only a little. So acquisition artifacts became boundaries:
@@ -16,7 +18,7 @@ This pipeline separates three stages, each visible and testable:
    optional geodesic active contour), initialized from the tissue mask, with a band next to the tissue edge kept out
    of class decisions, and white matter named only by a declared stain rule.
 
-Code: `src/hwseg/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
+Code: `src/allineate/levelsets/normalize.py`, `features.py`, `regions.py`, `pipeline.py` (stages, old-pipeline
 comparison, validation) and `pipeline_figs.py` (bank-view runs, figures, the MBP/SMI312 cross-check); phantoms
 with artifacts in `phantom.py` (`artifact_phantom`); tests in `tests/test_levelsets_pipeline.py`. NumPy and SciPy
 only; nothing here needs scikit-image.
@@ -257,8 +259,6 @@ minus no normalization -0.01 +- 0.09, better in 5 of 10.
 - **Missing data** inflates the boundary distances of all variants (900-1000 um): the no-data plane and corner add
   boundary that the truth does not have.
 
-![artifact phantoms, seed 1: fixed, held-out and shallow-WM geometry; log counts, normalized, truth, old, new (intensity only), new (feature stack)](figures/levelsets/pipeline-phantom.png)
-
 ### Bank views: stages, edge and seam shares
 
 YO views a-c of LEVELSETS.md (MITU01 slab 156; a and b at level 6, c at level 5 at the same center as b) plus one NN
@@ -315,16 +315,6 @@ The feature-stack variant (the default before the review), evolved stage only:
   steps of -0.55 and +0.27 log at y = 3 and y = 5 in views c and NN were removed; whether they are tile edges is
   unverified.
 - The measured edge falloff extends 0.49-1.2 mm into the tissue, with a deficit of 0.74-1.06 log in the first bin.
-
-![view a](figures/levelsets/pipeline-0032-sulci-0-L6.png)
-
-![view b](figures/levelsets/pipeline-0032-cortex-0-L6.png)
-
-![view c](figures/levelsets/pipeline-0032-cortex-0-L5.png)
-
-![NN view](figures/levelsets/pipeline-0031-white_matter-0-L5.png)
-
-![LEC view](figures/levelsets/pipeline-0030-white_matter-0-L6.png)
 
 ### The A/B check (one annotator's call)
 
@@ -397,8 +387,6 @@ sample, these intervals describe this sample only.
 - This cross-check is the one place on real data where the feature stack does better than intensity only, which is
   the opposite of the phantoms. One sample and 16 planes cannot settle which default is right.
 
-![cross-check: YO with the new in-tissue boundary (cyan) and the old white-matter boundary (yellow), MBP and SMI312 with their bright split (magenta)](figures/levelsets/pipeline-mbp-crosscheck.png)
-
 ## Limits
 
 - **No truth on real data.** The phantoms measure accuracy on synthetic images only. The A/B check is one
@@ -430,9 +418,9 @@ sample, these intervals describe this sample only.
 
 ## In the browser (issue #208)
 
-The Python panel's demo "Tissue, inner region and depth from level sets" (`demo/py/demos/06_levelsets.py`) runs this
+The Python panel's demo "Tissue, inner region and depth from level sets" (`packages/app/site/py/demos/06_levelsets.py`) runs this
 pipeline on any view, with no exported model. Pyodide has NumPy and SciPy but not this package, so the site ships a
-compact port, `demo/py/levelsets_lite.py`, which `demo/ng-hook.js` writes into Pyodide's file system the first time
+compact port, `packages/app/site/py/levelsets_lite.py`, which `packages/app/site/ng-hook.js` writes into Pyodide's file system the first time
 code imports it. The port has the same math as `normalize`, `features`, `regions` and `pipeline.run_view`, except: no
 strip-seam rows (the panel does not know the stitch geometry; data-found tile steps are still removed), no geodesic
 active contour, Otsu and ranks accumulated in float64 (Pyodide's NumPy is 32-bit), and a matrix form of the long
@@ -462,7 +450,7 @@ a downsampling factor of 1, labels are per block: blocks with data in at least h
 `ng.segmentation` writes 0 again on their no-data voxels), blocks with less are left out. `FEATURES` at the top of the
 demo chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the
 stain rule fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the
-end-to-end test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
+end-to-end test (`tests/browser/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
 itself takes about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the
 scales here (300 um band, 1.5 mm initial depth) were set for views of several mm.
 
@@ -475,18 +463,17 @@ scales here (300 um band, 1.5 mm initial depth) were set for views of several mm
 
 ## Audit trail
 
-Every parameter and design change, with the data it was judged on, is in
-[runs/levelset-pipeline/LEDGER.md](runs/levelset-pipeline/LEDGER.md) (a copy sits in the ORCD run directory next to
-the job logs). The held-out geometry phantoms were added after the review and run once with the final settings.
+Every parameter and design change, with the data it was judged on, is in the ledger of the runs, which is kept outside
+the repository ([runs/README.md](runs/README.md)). The held-out geometry phantoms were added after the review and run once with the final settings.
 
 ## Reproduce
 
 ```bash
 # on ORCD, in sbatch; M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
-python -m hwseg.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
-python -m hwseg.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
-python -m hwseg.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
+python -m allineate.levelsets pipeline-phantom --out $OUT/phantom              # old vs new, all phantom sets (about 40 min)
+python -m allineate.levelsets pipeline-views --manifest $M --bank $B --out $OUT/views   # YO a-c, NN, LEC; seams streamed
+python -m allineate.levelsets pipeline-crosscheck --out $OUT/crosscheck       # streams YO / MBP / SMI312 from DANDI
+python -m allineate.levelsets pipeline-report --phantom $OUT/phantom/pipeline_phantom.json \
     --views $OUT/views/pipeline_views.json --crosscheck $OUT/crosscheck/mbp_crosscheck.json
 pytest tests/test_levelsets_pipeline.py
 ```
