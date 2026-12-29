@@ -16,7 +16,7 @@ There is no dense ground truth for DANDI 000108, so most of what can be measured
    boundary error in micrometers (``boundary``: ASSD, HD95, boundary F-score) and ROC-AUC next to PR-AUC (``roc``).
 
 A model is anything that maps a (z, y, x) log(I+1) volume plus its voxel size in um to class probabilities or labels
-(``models.EvalModel``); adapters exist for hwseg.train torch modules and runs, ONNX files (when onnxruntime is
+(``models.EvalModel``); adapters exist for torch modules and training runs, ONNX files (when onnxruntime is
 installed) and a few built-in baselines. ``python -m hwseg.evaluate run ...`` writes
 ``report.json``, a self-contained ``report.html`` and ``card-section.md``; ``report.gate_content`` maps a report to the
 format of ``docs/models/gates/content.json`` so ``scripts/model_gates/report.py`` can gate a trained model.

@@ -23,7 +23,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
    waits for it any more. The `onnx` block is checked again in the worker (`checkSpec`): whole tile sizes with
    core + 2 halo <= 1024, bounded multiples and z context, and decode channels that index `outputs`.
 3. **Normalization**: `(log(I + 1) - center) / scale` with the source's acquisition reference, a port of
-   `hwseg.train.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
+   `hwseg.evaluate.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
    range of the tissue above it, scale at least 0.1), computed once per source on level 5 (or the coarsest level, or a
    finer one when level 5 has more than 16 M voxels). A run can carry its own `norm` instead (the parity test does).
 4. **Tiles**: each tile reads its 128 x 128 box on the whole slab, pads it at the high end by repeating edges to the
@@ -38,7 +38,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
 
 ### The instance decoder matches hwseg exactly
 
-`hwseg.train.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
+`hwseg.evaluate.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
 cost image: its arcs weigh the absolute difference of the costs of two neighbors (not the cost itself), its queue takes
 object markers before background markers and is last-in-first-out for objects, and its neighbors are flat offsets
 (+-1, +-width, +-plane) that wrap across rows and planes. The background is a marker of its own, so foreground voxels it
@@ -58,7 +58,7 @@ and sha256:
 | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.onnx` | 22322684 | `3f585d4a...` |
 | `https://huggingface.co/sensein/allineate/resolve/13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f/unet3d-inlog/unet3d.fp16.onnx` | 11249288 | `7b626931...` |
 
-The files were regenerated on 2026-12-20 (commit `97c49d6`, seed 12; provenance in the model card's Files section and the
+The files were regenerated on 2026-12-20 (commit `1aff8fd`, seed 12; provenance in the model card's Files section and the
 Hub README), so they differ from the run's original exports. The Hub also holds the `unet3d-a100pre` files (first
 recipe), which are not in the registry. The download is redirected to a `*.hf.co` CDN host; the policies of the
 Neuroglancer page and of its worker scripts allow `connect-src https://huggingface.co https://*.hf.co` for that (#71).
@@ -314,9 +314,9 @@ Needs the PyTorch references, `npm ci` (Playwright, ONNX Runtime Web) and Playwr
 registry's Hugging Face files; `WEIGHTS` (optional) points at local copies of them:
 
 ```bash
-# PyTorch references (CPU, a few minutes; a checkout with hwseg.train from issue #12 on PYTHONPATH). RUN_DIR holds the
+# PyTorch references (CPU, a few minutes). RUN_DIR holds the
 # run's config.yaml and checkpoints/, and onnx/unet3d.onnx.json for the files' hashes (the Hub's, for the hosted files)
-PYTHONPATH=<issue-12 checkout>/src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
+PYTHONPATH=src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
 export GOLDEN=<golden dir> WEIGHTS=<dir with the Hub's unet3d.onnx and unet3d.fp16.onnx> PLAYWRIGHT_BROWSERS_PATH=<browsers>
 # parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM); with SITE
 # (an assembled site) also onnx_csp_test.mjs on the PyTorch references (EPS=auto)

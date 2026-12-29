@@ -41,7 +41,6 @@ FIXTURES = {
     # made-up files, for the rule that says which changes need no browser test
     "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/design/mockups/annotate.html", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/hwseg/data.yaml",
                                        "tests/run.sh", "tests/test_new.py", "demo/README.md", "demo/note.md", "packages/core/README.md", "scripts/README.md"},
-    "tests/test_unet.py": {"train/configs/u.yaml"},              # a command line in a made-up run record
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
     "packages/runtime/test/remote-code.test.ts": {"demo/a.js"},  # an example module path for the remote-code check

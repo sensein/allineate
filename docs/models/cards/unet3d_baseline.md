@@ -15,18 +15,22 @@ view-level bootstrap intervals, tile consistency). The numbers here are from `ev
 otherwise. Where both files have a metric they agree within 0.001. `python -m hwseg.train.runrecord` made the copies,
 with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 
+**How the model was made.** The training code (`hwseg.train` and the folder `train/`) is no longer in the repository (#646, December
+2026). The last commit of `main` that has it is
+[`3b18b5e459f12ca9f1ed83040ce38a4848b44e91`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91).
+
 | field | value |
 |---|---|
 | task | tissue (semantic) and nuclei (semantic foreground + distance-to-boundary for instances); a view-level stratum head (`cls`) is trained along with them |
-| architecture | nnU-Net-style 3-D U-Net (`hwseg.train.model.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
+| architecture | nnU-Net-style 3-D U-Net (`hwseg.evaluate.unet.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
 | input | 1 channel (z, y, x), normalized per acquisition; see [Input](#input) |
 | outputs | `tissue_prob` (z, y, x); `nuclei_prob` (z, y, x); `nuclei_dist` (z, y, x); `cls_prob` (7) |
-| instances | `hwseg.train.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
+| instances | `hwseg.evaluate.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
 | trained zoom | snapshot-bank levels 0-6: in-plane voxels from 0.34 um (15x acquisitions) and about 2.3 um (3.6x) up to about 146 um |
 | nuclei range | YO and NN stains with in-plane voxels of 5.25 um or less (the rule's valid range). Elsewhere the nuclei output is untrained: ignore it |
 | training data | DANDI:000108 (CC-BY-4.0), snapshot bank v1, train split only (2940 views, 4 subjects, 15 stains); see [Training data](#training-data-and-labels) |
 | labels | rule-made weak labels only (source `program`, weight 0.1); no human labels |
-| model of this card | run `unet3d-inlog`: `train/configs/unet_baseline.yaml` (second recipe), seed 12, config hash `e11b00df5e04` |
+| model of this card | run `unet3d-inlog`: `configs/unet_baseline.yaml` in `train/` (second recipe), seed 12, config hash `e11b00df5e04` |
 | licence | weights: CC-BY-4.0 (the training data's licence, with attribution to the dataset), confirmed by the maintainers; see [Licence](#licence) |
 | files | ONNX on Hugging Face (`sensein/allineate`, commit-pinned); see [Files](#files) |
 
@@ -51,7 +55,7 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 - Shape: any multiple of (4, 16, 16) (the product of the strides per axis) that is twice that along at least one axis,
   because instance norm needs more than one bottleneck voxel. 8 x 16 x 16 is the smallest such input.
 - Intensity: `(log(I+1) - m) / s`, where `m` and `s` are the acquisition's tissue median and robust scale, computed
-  from its levels 5-6 (`hwseg.train.targets.acquisition_stats`). A browser runtime needs these two numbers per
+  from its levels 5-6 (`hwseg.evaluate.targets.acquisition_stats`). A browser runtime needs these two numbers per
   acquisition, computed from its coarse levels.
 - Instance norm normalizes each input tile by its own statistics, so a prediction depends on what else is in the
   tile. [Tile consistency](#tile-consistency) measures how much.
@@ -69,8 +73,8 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 
 | head | source | tool | weight | valid on |
 |---|---|---|---|---|
-| tissue | program | `hwseg.train.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
-| nuclei | program | `hwseg.train.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
+| tissue | program | `hwseg.evaluate.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
+| nuclei | program | `hwseg.evaluate.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
 | cls | program | the bank's tissue strata (`hwseg.snapshot.tissue_masks`) | unweighted | every view |
 
 The policy weights are relative. Each loss term is normalized by its summed weight, so with a single source the weight
@@ -324,7 +328,7 @@ Link them by commit, never by branch. The viewer's `unet3d_tissue` and `unet3d_n
 (`demo/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
 and check each file's size and SHA-256 before running it (#15).
 
-**Provenance.** Both runs were regenerated on 2026-12-20 from commit `97c49d6` on one H100, seed 12, 3000 steps, with
+**Provenance.** Both runs were regenerated on 2026-12-20 from commit `1aff8fd` on one H100, seed 12, 3000 steps, with
 this card's configs (hashes `e11b00df5e04` for `unet3d-inlog`, `bc6ab0a1ea05` for `unet3d-a100pre`). The snapshot bank
 shards matched `bank-manifests/v1/SHA256SUMS`. GPU training is not bit-for-bit reproducible, so these files replace the
 original exports listed below. Node doc strings and stack-trace metadata (absolute build paths) were stripped after
@@ -399,13 +403,15 @@ Apache 2.0 (`LICENSE`).
 
 ## Reproduce
 
+From a checkout of the commit named at the top of this card:
+
 ```bash
-export HWSEG_WORK=/path/to/scratch HWSEG_VENV=$HWSEG_WORK/venv-gpu PYTHONPATH=$PWD/src
+T=train; export HWSEG_WORK=/path/to/scratch HWSEG_VENV=$HWSEG_WORK/venv-gpu PYTHONPATH=$PWD/src
 # the run of this card (job 33365936 ran on an RTX PRO 6000). --gres=gpu:1 lets either partition take it: A100s are
 # in mit_preemptable only, mit_normal_gpu has L40S/H100/H200. On ORCD, also exclude the nodes the group's
 # allocation guard refuses (--exclude=...). augment_display=none: this model predates the display set (#181).
 sbatch -p mit_preemptable,mit_normal_gpu --gres=gpu:1 -c 16 --mem=64G -t 01:00:00 -o "$HWSEG_WORK/logs/%x-%j.out" \
-    train/slurm/train.sbatch configs/unet_baseline.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
+    $T/slurm/train.sbatch configs/unet_baseline.yaml data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS \
     run.id=inlog train.num_workers=14 augment_display=none
 python -m hwseg.train.export "$HWSEG_WORK/runs/unet3d-inlog"     # in a CPU job; needs onnx, onnxruntime, onnxscript
 python -m hwseg.train.reeval "$HWSEG_WORK/runs/unet3d-inlog"     # evaluation again, with the current code
@@ -414,4 +420,4 @@ python -m hwseg.train.runrecord "$HWSEG_WORK/runs/unet3d-inlog"  # copy the reco
 
 The first recipe is `configs/unet_baseline_v1.yaml` (`run.id=a100pre` was the first card's run) and the batch-norm
 variant is `configs/unet_baseline_bn.yaml`. On CPU only, add `train.amp=none` and run `python -m hwseg.train CONFIG ...`
-in a CPU job (train/README.md). That is about 50 minutes on 16 cores.
+in a CPU job (see the README in `train/`). That is about 50 minutes on 16 cores.

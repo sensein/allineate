@@ -477,16 +477,16 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 - `bank-manifests/v1/manifest.csv.gz` (3,234 views) has `subject`, `donor` and `sample` columns. The subject and sample
   codes are the ones DANDI 000108 publishes, and the donor codes group those subjects (`bank-manifests/v1/README.md:46-47`).
   Nothing new is disclosed; this is noted so nobody has to check again.
-- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (`train/README.md:10`); generic paths in
+- Fine as they are: placeholders such as `<pi>/<nnn>/<you>` (the training guide, line 10); generic paths in
   `bank-manifests/v1/README.md`, `docs/dev/ARCHITECTURE.md` and `scripts/snapshot_bank.sh`; the noreply address in
-  `ci.yml:122`; public partition names in `train/slurm/*.sbatch`. No home directories, login host names, Slurm accounts,
+  `ci.yml:122`; public partition names in the Slurm templates of the training. No home directories, login host names, Slurm accounts,
   tokens or keys were found, and the user name appears nowhere outside those paths.
 
 **Impact.** Low. The paths give a cluster user name and directory layout, and the node name an internal host name. That
 helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
 everyone else. Git history keeps all of this after the files change.
 
-**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as `train/README.md` does) and
+**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as the training guide did) and
 write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
 and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
 so a rewrite mostly limits future copies.
