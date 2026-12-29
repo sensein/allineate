@@ -147,6 +147,46 @@ describe('automatic black point, white point and gamma', () => {
       expect(r.white).toBeGreaterThan(0.98);
     }
   });
+  it('does not take a white border around dark field, or a narrow one around a photo, for glass', () => {
+    const slide = [...shades(7000, [4, 4, 5], 0.8), ...shades(3000, [20, 24, 36], 0.9)];
+    const alone = colorLook(pixels(...slide), 10000, 255)!;
+    expect(alone.ground).toBe(1);
+    expect(colorLook(pixels(...slide, [6000, [255, 255, 255]]), 16000, 255)).toEqual(alone);
+    const photo = [...shades(5000, [70, 72, 74], 0.8), ...shades(8000, [225, 205, 180], 0.85)];
+    expect(colorLook(pixels(...photo, [1000, [255, 255, 255]]), 14000, 255)!.of).toBe('stored');
+  });
+  it.each([2, 4, 6, 8])('knows glass with noise of %i', (sd) => {
+    // a bell curve of gray around 225
+    const noisy = Array.from({ length: 61 }, (_, i): [number, readonly [number, number, number]] => {
+      const d = (i - 30) / 10;
+      const v = Math.min(250, 225 + d * sd);
+      return [Math.max(1, Math.round(360 * Math.exp(-(d * d) / 2))), [v, v, v]];
+    });
+    const image = pixels(...noisy, ...shades(6000, [185, 170, 190], 0.95));
+    const r = colorLook(image, image.length / 3, 255)!;
+    expect(r).toMatchObject({ of: 'tissue', ground: 2 });
+    expect(Math.abs(r.white - lightnessOf([225 / 255, 225 / 255, 225 / 255]))).toBeLessThan(0.03);
+  });
+  it('knows glass with a tint, and under a dim lamp', () => {
+    const stained = (light: readonly [number, number, number]) => {
+      const by = (rgb: readonly [number, number, number]) => rgb.map((v, i) => (v * light[i]!) / 255) as [number, number, number];
+      return pixels(...shades(9000, by([230, 230, 230]), 0.985), ...shades(6000, by([190, 175, 200]), 0.95));
+    };
+    for (const light of [
+      [255, 240, 200],
+      [130, 130, 130],
+      [150, 140, 110],
+    ] as const) {
+      const r = colorLook(stained(light), 15000, 255)!;
+      expect(r).toMatchObject({ of: 'tissue', ground: 2 });
+      expect(1 / (r.white - r.black)).toBeGreaterThan(1.8);
+    }
+  });
+  it('does not make a stain with dark and pale parts black', () => {
+    const r = colorLook(pixels(...glass, ...shades(5000, [215, 200, 170], 0.9), ...shades(1000, [120, 80, 30], 0.8)), 15000, 255)!;
+    const dark = drawnColor([110 / 255, 73 / 255, 27 / 255], { ...COLOR_DEFAULT, ...r });
+    expect(lightnessOf(dark)).toBeGreaterThan(0.25);
+  });
   it('says nothing about a view of the dark ground, and does not make tissue of its noise', () => {
     const [ground, tissue] = [shades(7000, [4, 4, 5], 0.8), shades(3000, [16, 20, 34], 0.9)];
     const all = pixels(...ground, ...tissue);

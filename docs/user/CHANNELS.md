@@ -226,13 +226,15 @@ its hue stays. Lightness is that of OKLab, a color space made for how people see
 the colors stay calm:
 
 - **On glass** (Nissl, bright field) the glass becomes white, and the lightness of the tissue is stretched 2.9 times. Tissue that is far from the
-  glass already is stretched less, and a very faint stain up to 6 times.
+  glass already is stretched less, and a very faint stain up to 6 times. Its darkest
+  parts are not drawn black. The glass may have a tint, or be gray from a dim lamp.
 - **On a dark ground** (dark field) the tissue is lifted until it is clear of the ground. Bright fibers keep their color.
 - **A photo** of a slab, or another light image without glass, stays as stored, and the panel says so.
 - **Colors** get stronger with the root of the stretch, and with the lightness where a pixel gets brighter. A color that the screen cannot show gets
   weaker, and its hue does not change.
 
-The numbers come from the view of the dark-field section on the front page. The formulas are in `packages/core/src/lightness.ts` and `color.ts`. Black
+The rule reads only the colors of the image: no name of a file, a stain, or a dataset. Its strength comes from the view of the dark-field section on
+the front page, and it was checked on slides of other labs. The formulas are in `packages/core/src/lightness.ts` and `color.ts`. Black
 and white point are percent of lightness, so no stored value stands beside them. An image file can name the color space of its colors, but
 OME-Zarr has no place for that: colors count as sRGB, the usual one of screens.
 

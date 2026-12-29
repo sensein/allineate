@@ -65,6 +65,7 @@ describe('the ground around the tissue', () => {
     const [r, g, b] = drawnColor(fiber, { ...dim, ground: GROUND.dark });
     expect(r - b).toBeGreaterThan(0.15);
     expect(g - b).toBeGreaterThan(0.15);
+    for (const v of drawnColor([1, 1, 1], { ...dim, ground: GROUND.dark })) expect(v).toBeCloseTo(1, 3);
   });
   it('keeps what is much darker than the black point off black, on a light ground; glass is white', () => {
     const pale = { ...COLOR_DEFAULT, black: 0.52, white: 0.86, ground: GROUND.light };
@@ -73,7 +74,8 @@ describe('the ground around the tissue', () => {
       number,
     ];
     expect(ink).toBeGreaterThan(darker);
-    expect(darker).toBeGreaterThan(0.15);
+    expect(darker).toBeGreaterThan(0.05);
+    for (const v of drawnColor([0, 0, 0], pale)) expect(v).toBeCloseTo(0, 3);
     expect(drawnColor([0.85, 0.84, 0.84], pale)).toEqual([1, 1, 1]);
   });
   it('is saved only with settings that it acts on', () => {

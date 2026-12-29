@@ -189,35 +189,51 @@ const NEAR = 0.2;
 /** on a dark ground: where the ground is drawn, and how much lighter the tissue is than the ground */
 const DIM = 0.172;
 const STEP = 0.24;
-/** colors weaker than this are gray, as glass is */
+/** the darkest tissue on glass, a twentieth of it, is drawn no darker than this */
+const DEEP = 0.4;
+/** the ground of dark field is darker than this */
+const NIGHT = 0.3;
+/** a color this close to another is the same: of gray for glass, or of the light end for glass with a tint */
 const PALE = 0.02;
 const AS_IT_IS: ColorLook = { black: 0, white: 1, gamma: 1, of: 'stored', ground: GROUND.unknown };
 /** the ground is not stretched into noise */
 const DIMMEST = 8;
-/** the part of a plane that is white as stored: from the first on it may be clean glass, from the second on it is what lies around the tissue */
-const WHITE = [0.05, 0.2] as const;
+/** from this part of a plane on, what is white as stored is clean glass, unless a tenth of the rest is darker than any stain on glass: dark field */
+const WHITE = 0.2;
+const DARKEST = 0.2;
+type Lab = readonly [number, number, number];
 /** too few to tell from */
 const FEW = 100;
 
 /**
- * The lightness of glass: the most common one at the light end, where most is nearly gray. Pale tissue is a little darker than that. Null when
- * the light end is something else, such as the tissue of a slab that was photographed on a dark grid.
+ * The lightness of glass: the most common one at the light end, where most has one color. Pale tissue is a little darker than that. Glass is
+ * nearly gray; with another tint it has to stand out from what is darker. Null when the light end is something else, such as the tissue of a
+ * slab that was photographed on a dark grid. `white`: there is clean glass, white as stored, so a light end with a tint, or one that does not
+ * stand out, is tissue.
  */
-function glassOf(all: readonly (readonly [number, number])[]): number | null {
+function glassOf(all: readonly Lab[], white: boolean): number | null {
   const light = Float64Array.from(all, (p) => p[0]).sort()[Math.floor(0.97 * all.length)]! - 0.015;
+  const end = all.filter((p) => p[0] >= light);
+  const tints = [
+    [0, 0],
+    [middle(end.map((p) => p[1])), middle(end.map((p) => p[2]))],
+  ] as const;
+  const near = (p: Lab, k: number) => Math.hypot(p[1] - tints[k]![0]!, p[2] - tints[k]![1]!) < PALE;
+  const enough = (k: number) => end.filter((p) => near(p, k)).length >= Math.max(FEW, 0.5 * end.length);
+  const clean = white ? 1 : null;
+  const k = [0, 1].find(enough);
+  if (k === undefined || (k > 0 && white)) return clean;
   const n = new Float64Array(200);
-  let [gray, some] = [0, 0];
-  for (const [l, color] of all) {
-    if (l >= light) some++;
-    if (color >= PALE) continue;
-    if (l >= light) gray++;
-    n[Math.min(199, Math.floor(l * 200))]!++;
-  }
-  if (gray < Math.max(FEW, 0.5 * some)) return null;
+  for (const p of all) if (near(p, k)) n[Math.min(199, Math.floor(p[0] * 200))]!++;
   let peak = Math.floor(light * 200);
   for (let b = peak; b < 200; b++) if (n[b]! > n[peak]!) peak = b;
-  // glass is a peak of its own. Where there are more a little darker, this is only the end of the tissue
-  return n[Math.max(0, peak - 2)]! >= n[peak]! ? null : (peak + 0.5) / 200;
+  // where there are more a little darker, this is not the peak, but one side of it: of the tissue beside clean glass, or of uneven glass
+  const darker = (b: number) => [b - 1, b - 2].filter((q) => q >= 0 && n[q]! > n[b]!).sort((p, q) => n[q]! - n[p]!)[0];
+  const first = peak;
+  for (let b = darker(peak); b !== undefined; b = darker(peak)) peak = b;
+  const under = Math.min(...[2, 3, 4].map((d) => n[Math.max(0, peak - d)]!));
+  if ((white || k > 0) && (first - peak > 1 || under > n[peak]! / 2)) return clean;
+  return first - peak > 12 ? null : (peak + 0.5) / 200;
 }
 /** the lightness that parts dim from light pixels best (Otsu) */
 function partedAt(values: readonly number[]): number {
@@ -259,26 +275,25 @@ export function colorLook(
     const w = autoLook(here.map(value), all, { bright: isBright(all), next: true });
     return w && { ...w, white: Math.min(1, w.white), ground: GROUND.unknown };
   }
-  const all = everything.map((p) => {
-    const [l, a, b] = toLightness(p);
-    return [l, Math.hypot(a, b)] as const;
-  });
+  const all = everything.map(toLightness);
   const lights = all.map((p) => p[0]);
   const seen = here.map(lightnessOf);
-  const white = blankIn(plane.data, plane.n, most);
-  if (isBright(lights) || white >= WHITE[1]) {
-    const glass = glassOf(all) ?? (white >= WHITE[0] ? 1 : null);
+  const dark = Float64Array.from(lights).sort()[Math.floor(0.1 * lights.length)]! < DARKEST;
+  const white = !dark && blankIn(plane.data, plane.n, most) >= WHITE;
+  const edge = partedAt(lights);
+  const under = lights.filter((l) => l < edge);
+  if (isBright(lights) || white || (under.length >= FEW && middle(under) >= NIGHT)) {
+    const glass = glassOf(all, white);
     if (glass === null) return AS_IT_IS;
     const tissue = seen.filter((l) => l < glass - 0.02);
     if (tissue.length < FEW) return null;
     const top = glass - 0.008; // the noise of glass is white as well
     const away = Math.max(top - middle(tissue), 0.001);
-    const stretch = Math.max(1, Math.min(MOST, FAR / away, Math.max(STRETCH, NEAR / away)));
+    const deep = Math.max(top - Float64Array.from(tissue).sort()[Math.floor(0.05 * tissue.length)]!, 0.001);
+    const stretch = Math.max(1, Math.min(MOST, FAR / away, (1 - DEEP) / deep, Math.max(STRETCH, NEAR / away)));
     return { black: Math.max(0, top - 1 / stretch), white: top, gamma: 1, of: 'tissue', ground: GROUND.light };
   }
-  const edge = partedAt(lights);
-  const [under, over] = [lights.filter((l) => l < edge), lights.filter((l) => l >= edge)];
-  if (under.length < FEW || over.length < FEW) return null;
+  if (under.length < FEW || lights.length - under.length < FEW) return null;
   const lit = seen.filter((l) => l >= edge);
   if (lit.length < FEW) return null;
   const [ground, tissue] = [middle(under), middle(lit)];

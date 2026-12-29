@@ -5,10 +5,10 @@
 export type Triple = readonly [number, number, number];
 /** ColorDisplay.ground: what lies around the tissue. It says which end levels off, so that the last steps there stay apart and in color */
 export const GROUND = { unknown: 0, dark: 1, light: 2 } as const;
-/** on a dark ground, from this lightness on, up to so much more: bright fibers keep their color */
-const HIGH = [0.7, 0.22] as const;
-/** on a light ground, from this lightness down, by so much at most: dark tissue does not get black */
-const LOW = [0.35, 0.15] as const;
+/** on a dark ground, from this lightness on, what is brighter levels off up to white: bright fibers keep their color, and white stays white */
+const HIGH = 0.7;
+/** on a light ground, from this lightness down, what is darker levels off down to black */
+const LOW = 0.35;
 /** on a light ground, what is this close to white fades to it: glass has no color */
 const GLASS = 0.06;
 /** Darker than this, a color fades to gray: the last steps of 8 bits have colors by chance. */
@@ -67,11 +67,17 @@ export interface Tone {
   ground: number;
 }
 const isOff = (t: Tone) => t.black === 0 && t.white === 1 && t.brightness === 0 && t.contrast === 1 && t.gamma === 1 && t.saturation === 1;
+/** From 0 to `room`, starting as steep as 1, for `x` from 0 to `end`: nothing is cut off. */
+const levelled = (x: number, end: number, room: number) => {
+  const s = end / room;
+  return (x * s * room) / (end + (s - 1) * x);
+};
 /** where a lightness goes */
 function lightTo(l: number, t: Tone): number {
-  let x = ((l - t.black) / Math.max(t.white - t.black, 0.002) - 0.5) * t.contrast + 0.5 + t.brightness;
-  if (t.ground === GROUND.dark && x > HIGH[0]) x = HIGH[0] + HIGH[1] * (1 - Math.exp((HIGH[0] - x) / HIGH[1]));
-  if (t.ground === GROUND.light && x < LOW[0]) x = LOW[0] - LOW[1] * (1 - Math.exp((x - LOW[0]) / LOW[1]));
+  const to = (v: number) => ((v - t.black) / Math.max(t.white - t.black, 0.002) - 0.5) * t.contrast + 0.5 + t.brightness;
+  let x = to(l);
+  if (t.ground === GROUND.dark && x > HIGH && to(1) > 1) x = HIGH + levelled(x - HIGH, to(1) - HIGH, 1 - HIGH);
+  if (t.ground === GROUND.light && x < LOW && to(0) < 0) x = LOW - levelled(LOW - x, LOW - to(0), LOW);
   return cut(x) ** t.gamma;
 }
 /**
@@ -110,10 +116,12 @@ const num = (x: number) => (Number.isInteger(x) ? x.toFixed(1) : String(x));
 const vec = (v: Triple) => `vec3(${v.map(num).join(', ')})`;
 /** the rows stand as columns: `v * M` is then each row times v */
 const mat = (name: string, m: Rows) => `const mat3 ${name} = mat3(${m.map(vec).join(', ')});`;
-const [H, UP, L, DOWN] = [...HIGH, ...LOW].map(num) as [string, string, string, string];
+const [H, L] = [num(HIGH), num(LOW)];
 const LEVEL_OFF = [
-  `  if (ground == ${GROUND.dark} && light > ${H}) light = ${H} + ${UP} * (1.0 - exp((${H} - light) / ${UP}));`,
-  `  if (ground == ${GROUND.light} && light < ${L}) light = ${L} - ${DOWN} * (1.0 - exp((light - ${L}) / ${DOWN}));`,
+  '  float top = ((1.0 - black) / range - 0.5) * contrast + 0.5 + brightness;',
+  '  float low = (-black / range - 0.5) * contrast + 0.5 + brightness;',
+  `  if (ground == ${GROUND.dark} && light > ${H} && top > 1.0) light = ${H} + levelled(light - ${H}, top - ${H}, 1.0 - ${H});`,
+  `  if (ground == ${GROUND.light} && light < ${L} && low < 0.0) light = ${L} - levelled(${L} - light, ${L} - low, ${L});`,
 ];
 /** The same as toned(), for the shader: `vec3 toned(vec3 v, black, white, brightness, contrast, gamma, saturation, bool gray, int ground)`. */
 export const TONED_GLSL: readonly string[] = [
@@ -127,6 +135,7 @@ export const TONED_GLSL: readonly string[] = [
   '  return pow(max(v * CONES, 0.0), vec3(1.0 / 3.0)) * OK;',
   '}',
   'bool fits(vec3 v) { return min(v.r, min(v.g, v.b)) >= -0.0001 && max(v.r, max(v.g, v.b)) <= 1.0001; }',
+  'float levelled(float x, float end, float room) { float s = end / room; return x * s * room / (end + (s - 1.0) * x); }',
   'vec3 toned(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, bool gray, int ground) {',
   '  // what is at its default is left out, so the stored values stay as they are',
   '  if (black == 0.0 && white == 1.0 && brightness == 0.0 && contrast == 1.0 && gamma == 1.0 && saturation == 1.0) return v;',
