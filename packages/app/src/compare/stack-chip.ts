@@ -210,25 +210,27 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   function overStack(stack: Stack, l: StackSlabs, image: NonNullable<OnScreen['image']>, c: ViewerCore) {
     hear(c);
     look?.();
-    const pointed = o.opens() ? under : null;
-    const at = pointed ?? xyz(c, c.position());
+    const cross = xyz(c, c.position());
+    const over = o.opens() ? under : null;
     void stack.places().then((p) => {
-      if (!p || !at || busy || o.core() !== c) return;
-      const { scan, on } = pieceAt(l, image, c, p, at);
+      if (!p || !cross || busy || o.core() !== c) return;
+      // beside the tissue the bar goes on to name what is at the cross
+      const pointed = !!over && !!pieceAt(l, image, c, p, over).scan;
+      const { scan, on } = pieceAt(l, image, c, p, pointed ? over : cross);
       const piece = pieceIn(l);
       const Piece = piece[0]!.toUpperCase() + piece.slice(1);
-      if (!scan) return show(pointed ? 'none under' : 'none', pointed ? `No ${piece} here` : `No ${piece} at the cross`, '', null);
+      if (!scan) return show('none', `No ${piece} at the cross`, '', null);
       const warn = p.slabs[`${scan.sample} ${scan.session}`.trim()]?.warn ?? '';
       const lost =
         l.only_shown || known(p, scan, image.corrected) ? '' : `The same point is not known in this ${piece}: it opens in the middle.`;
       const other = on.length && !on.includes(scan.stain) ? ` in ${scan.stain}` : '';
       const first = pointed ? `${Piece} ${scan.sample}: click to open it${other}.` : `${Piece} ${scan.sample} at the cross.`;
       show(
-        [scan.sample, scan.session, scan.stain, !!pointed, lost].join('|'),
+        [scan.sample, scan.session, scan.stain, pointed, lost].join('|'),
         [first, warn, lost].filter(Boolean).join(' '),
         `Open ${piece} ${scan.sample}${other}`,
         // the cross can have moved since the bar last looked: its place now is the one to open
-        pointed ? null : async () => openAt(stack, l, image, c, xyz(c, c.position()) ?? at),
+        pointed ? null : async () => openAt(stack, l, image, c, xyz(c, c.position()) ?? cross),
       );
     });
   }

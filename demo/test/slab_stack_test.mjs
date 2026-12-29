@@ -61,6 +61,7 @@ await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
   check('tilted, no outline stays on screen', before && await canvases(0)); await p.screenshot({ path: path.join(SHOTS, 'slab-stack-tilted.png') });
   await p.evaluate((at) => { const n = document.getElementById('ng').contentWindow.viewer.navigationState; n.pose.orientation.reset(); n.position.value = Float32Array.from(at); }, place); check('and upright again, they are back', await canvases(3) && await drawn());
   // the tilt moved the cross, and the bar names the slab at it only at its next look
+  await p.mouse.move(700, 20);   // off the views: else the bar names what is under the pointer
   check('with the cross put back, the bar names the first slab again', await said(`^Slab ${sample} at the cross`), await chip());
 }
 // moved a little inside the slab and clicked at once, before the bar looks again: the point is the new one
