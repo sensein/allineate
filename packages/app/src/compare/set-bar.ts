@@ -237,9 +237,11 @@ export function installSetBar(o: SetBarOptions) {
     const mapButton = () => {
       const on = o.map?.on() ?? null;
       const piece = has?.piece ?? 'slab';
-      if (on === null && !(wide && offered.some((s) => s.set === 'mri') && o.map?.opens?.())) return [];
+      // before the reference is shown, and by its long name, only for sections: the row of a slab has no room to spare
+      const early = wide && !!has?.reference;
+      if (on === null && !(early && offered.some((s) => s.set === 'mri') && o.map?.opens?.())) return [];
       const beside = on === null ? `, beside the ${has?.reference?.toLowerCase() ?? 'MRI'}` : '';
-      const b = button(wide ? `Map of ${piece}s` : 'Map', 'set-map', `A map of all ${piece}s, to choose another one${beside}`, () => {
+      const b = button(early ? `Map of ${piece}s` : 'Map', 'set-map', `A map of all ${piece}s, to choose another one${beside}`, () => {
         if (on === null) choose('mri');
         o.map!.press(on === null ? true : undefined);
       });
