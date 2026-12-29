@@ -3,7 +3,7 @@
 Run parameters as the page writes them into the source URL of a segmentation layer (`virtual/seg/<id>`), one JSON object per
 file. `packages/runtime/test/run-params.test.ts` holds the writer to `onnx.json`. The tests of the check of shared state read the
 same files: `packages/core/test/runschema.test.ts`, `packages/annotate/test/project.test.ts`, and section R of
-`demo/test/state_guard_test.mjs`.
+`tests/browser/state_guard_test.mjs`.
 
 | File           | Case                                                                                                           |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |

@@ -43,7 +43,7 @@ export interface TileRule {
   halo: number;
 }
 
-/** The fields of a registry entry (demo/models/registry.json, @allineate/models ModelEntry) that run parameters are checked against. */
+/** The fields of a registry entry (packages/app/site/models/registry.json, @allineate/models ModelEntry) that run parameters are checked against. */
 export interface RunModelEntry {
   id: string;
   backend: string;

@@ -1,4 +1,4 @@
-// Policy check for the code the site serves (issue #70, docs/security/REVIEW.md M4). In demo/ (the tests excepted):
+// Policy check for the code the site serves (issue #70, docs/security/REVIEW.md M4). In packages/app/site/ (the tests excepted):
 //   - no module, worker or script is loaded from another host (import / export ... from, import(), importScripts,
 //     new Worker, <script src>, <link href> with an absolute URL): third-party code is bundled or served by the site;
 //   - no code is made from text at run time: eval, also as window.eval / globalThis['eval'], the Function constructor with or
@@ -26,7 +26,7 @@ export const ALLOWED_HOSTS = {
   'www.w3.org': 'the SVG XML namespace',
   'github.com': 'links shown to people',
   'www.npmjs.com': 'links shown to people (where a vendored runtime comes from)',
-  'neuroglancer-demo.appspot.com': 'placeholder text of the link field (demo/index.html)',
+  'neuroglancer-demo.appspot.com': 'placeholder text of the link field (packages/app/site/index.html)',
 };
 
 const ABS = String.raw`(?:https?:)?\/\/`; // an absolute or protocol-relative URL
@@ -90,18 +90,17 @@ export function scanText(file, text) {
   return findings.sort((a, b) => a.line - b.line);
 }
 
-/** The files the check covers: every .js, .mjs and .html under demo/, except demo/test/. */
+/** The files the check covers: every .js, .mjs and .html under packages/app/site/. */
 export function servedFiles(root = ROOT) {
   const out = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (path.relative(root, p) !== path.join('demo', 'test')) walk(p);
-      } else if (/\.(?:m?js|html)$/.test(e.name)) out.push(path.relative(root, p).split(path.sep).join('/'));
+      if (e.isDirectory()) walk(p);
+      else if (/\.(?:m?js|html)$/.test(e.name)) out.push(path.relative(root, p).split(path.sep).join('/'));
     }
   };
-  walk(path.join(root, 'demo'));
+  walk(path.join(root, 'packages/app/site'));
   return out.sort();
 }
 
@@ -113,6 +112,8 @@ export function scanTree(root = ROOT) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const findings = scanTree();
   for (const f of findings) console.error(`${f.file}:${f.line}: ${f.rule}: ${f.text}`);
-  console.log(findings.length ? `${findings.length} finding(s)` : `no remote code in ${servedFiles().length} files under demo/`);
+  console.log(
+    findings.length ? `${findings.length} finding(s)` : `no remote code in ${servedFiles().length} files under packages/app/site/`,
+  );
   process.exit(findings.length ? 1 : 0);
 }

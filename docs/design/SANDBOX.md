@@ -1,7 +1,7 @@
 # Python in an isolated sandbox (design, issue #66)
 
 Status: design proposal for review, 2026-12-17. No product code. It answers security review finding F1 (H1 in
-`docs/security/REVIEW.md`, PR #44). File and line references are to `main` at `b7d6536`; `demo/` there is identical to
+`docs/security/REVIEW.md`, PR #44). File and line references are to `main` at `b7d6536`; `packages/app/site/` there is identical to
 `c9dcdfb`, the commit the review cites. A throwaway spike, kept outside the repository, checks what the design rests on
 (section 14).
 
@@ -68,24 +68,24 @@ to write, and the questions left for the maintainers.
 
 ### 2.1 Where Python runs
 
-- Pyodide is loaded into the **main thread of the Neuroglancer page** (`demo/ng-hook.js:226-240`), from jsDelivr
+- Pyodide is loaded into the **main thread of the Neuroglancer page** (`packages/app/site/ng-hook.js:226-240`), from jsDelivr
   (`PYO = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/'`, a `<script>` tag without `integrity`). That page has the
-  site's origin and is a same-origin frame of the shell (`demo/index.html`, `demo/shell.js`).
-- Code runs with `runPythonAsync` in fresh globals that hold `ng` (`demo/ng-hook.js:292-300`). One job runs at a time
+  site's origin and is a same-origin frame of the shell (`packages/app/site/index.html`, `packages/app/site/shell.js`).
+- Code runs with `runPythonAsync` in fresh globals that hold `ng` (`packages/app/site/ng-hook.js:292-300`). One job runs at a time
   (`pyQ`).
-- The prelude `demo/py/ng_prelude.py` imports `js` (line 8) and reaches the page through `window.__hwPy`
-  (`read`, `segmentation`, `annotations`; `demo/ng-hook.js:266-291`).
+- The prelude `packages/app/site/py/ng_prelude.py` imports `js` (line 8) and reaches the page through `window.__hwPy`
+  (`read`, `segmentation`, `annotations`; `packages/app/site/ng-hook.js:266-291`).
 - The tracing tool (#42) uses the **same interpreter**: every stroke calls `ng.trace.fill_js`, label export calls
   `ng.trace.document_js`, and label import `ng.trace.load_js`, with `allineate.labels` written into Pyodide's file system
-  (`demo/trace-ui.js:49-60,217-229`).
+  (`packages/app/site/trace-ui.js:49-60,217-229`).
 
 ### 2.2 Where code comes from
 
 | Source | How it arrives | Gate today |
 |---|---|---|
-| The person's editor | typed or pasted; kept in `localStorage['hw-py-code']` (`demo/shell.js:151-152`) | none (own code) |
-| Built-in demos and the self-test | `demo/py/demos/*.py`, `demo/py/selftest.py`, served by the site | none (our code) |
-| A shared link | a `virtual/seg/<b64>` layer of kind `py` carries `code` and the saved view (`demo/ng-hook.js:58-74`) | approval: `pyApproved`, after `confirm()` (`demo/shell.js:200-206`) |
+| The person's editor | typed or pasted; kept in `localStorage['hw-py-code']` (`packages/app/site/shell.js:151-152`) | none (own code) |
+| Built-in demos and the self-test | `packages/app/site/py/demos/*.py`, `packages/app/site/py/selftest.py`, served by the site | none (our code) |
+| A shared link | a `virtual/seg/<b64>` layer of kind `py` carries `code` and the saved view (`packages/app/site/ng-hook.js:58-74`) | approval: `pyApproved`, after `confirm()` (`packages/app/site/shell.js:200-206`) |
 | A project file (#22) | `code/<sha256 prefix>.py` entries of `kind: "py"` runs, and the optional `code/editor.py` | approval per load and per code (`docs/project/SCHEMA.md` on PR #59) |
 | A peer (#24) | never: the rooms design sends no code and refuses `py` layer offers outright (S9 in `P2P-COLLAB.md`) | not applicable |
 
@@ -105,7 +105,7 @@ Python in the page can do anything the site's JavaScript can, through `js`:
 - `fetch` any host that allows CORS, and install any wheel with micropip;
 - stay resident: modules persist across runs. Approved code can replace `ng.util.fill_polygon`, `ng.trace.document` or
   `allineate.labels` for the rest of the page's life, so later strokes and label exports (the gold-set path, #10) change
-  without a visible sign. The `custom_fill` flag only notices a replaced `ng.trace.fill` (`demo/py/ng_prelude.py:300`);
+  without a visible sign. The `custom_fill` flag only notices a replaced `ng.trace.fill` (`packages/app/site/py/ng_prelude.py:300`);
 - freeze the tab: a loop that never ends blocks the Neuroglancer page's main thread, and there is no way to stop it short
   of closing the tab.
 
@@ -194,7 +194,7 @@ shell (index.html, site origin)
 
 | Piece | Where | What it does |
 |---|---|---|
-| `sandbox/py.html` | a static file of the site (`demo/sandbox/` today; built from `packages/runtime` later) | A `<meta>` CSP (section 9) and one script. It does nothing unless `self.origin === 'null'` and `window.parent !== window`: opened directly, or framed without the `sandbox` attribute, it would have the site's origin. |
+| `sandbox/py.html` | a static file of the site (`packages/app/site/sandbox/` today; built from `packages/runtime` later) | A `<meta>` CSP (section 9) and one script. It does nothing unless `self.origin === 'null'` and `window.parent !== window`: opened directly, or framed without the `sandbox` attribute, it would have the site's origin. |
 | `sandbox/py-frame.js` | the frame's only script | Takes the port from the first `init` message whose `source` is `parent`. Starts each worker from a `blob:` URL whose whole text is `importScripts('<site>/sandbox/py-worker.js')` plus a two-line shim (section 14.3). Relays messages of known types between the port and the workers, with their transferables, and terminates a worker on `stop`. It never evaluates what it receives. |
 | `sandbox/py-worker.js` | each worker | Loads Pyodide (section 8), runs `ng_prelude.py`, installs `self.__hwPy` (the three calls as messages, section 6), runs code on `run`. |
 | `SandboxHost` | the Neuroglancer page: the hook today, the `pyodide` backend of `packages/runtime` later (#4) | Creates the frame, owns the port, answers `read`, `segmentation` and `annotations` with the existing page code after the checks of section 6, enforces time limits, reports status. |
@@ -225,7 +225,7 @@ All Python runs in the sandbox, the person's own code and the demos included (R4
 - the stop button and the responsive page are wanted for one's own runaway loops as much as for anyone else's.
 
 What the person loses: their code can no longer reach the page through `js` (for example `js.viewer`). The demos and the
-self-test do not use it (checked: `demo/py/demos/*.py`, `demo/py/selftest.py`), and the spike runs them unchanged. If
+self-test do not use it (checked: `packages/app/site/py/demos/*.py`, `packages/app/site/py/selftest.py`), and the spike runs them unchanged. If
 direct access to the view is wanted, it should come as more capabilities (section 17, Q3), not as `js`.
 
 Interpreter state survives between runs (modules, `ng`, monkeypatches). So a worker serves **one source of code**:
@@ -248,7 +248,7 @@ The tracing tool (#42) runs the page's **own** Python with the page's own inputs
 - Step 1 (with the sandbox): tracing gets a worker `trace` in the same frame, loaded with the prelude and
   `allineate/labels.py` (written to Pyodide's file system as `withLabels` does today). No user code ever runs in it. Its
   results (a mask with its box, label JSON) are checked by the page like any other sandbox result.
-- Custom fill (`ng.trace.fill = my_fill` in the Python panel, `demo/py/ng_prelude.py:152-161`) stays a feature: when the
+- Custom fill (`ng.trace.fill = my_fill` in the Python panel, `packages/app/site/py/ng_prelude.py:152-161`) stays a feature: when the
   person's code sets it, the `own` worker tells the page, and the page sends strokes to `own` instead of `trace`. The mask
   is checked (inside the plane, `h * w` bytes of 0 or 1) and the stroke is flagged `custom_fill`, as today. Redefining
   `ng.util.fill_polygon` in `own` no longer changes the default fill silently.
@@ -297,7 +297,7 @@ message and resolves it with the `reply`. The spike runs the unchanged prelude t
 
 | `op` | Arguments | The page checks, before anything else | Result |
 |---|---|---|---|
-| `read` | `level` (`null` or an integer), `depth` (integer), `margin` (number) | numbers and ranges: `level` within the pyramid, `depth` 1-256, `margin` 0-1. The view is the live one for `own` runs and the saved one for regeneration (`pyCtx.forced` today). The crop stays within 8 M voxels as today (`demo/ng-hook.js:252`). | `{data: Float32Array, shape: [z, y, x], level, spacing, origin, plane, umPerPx}`; `data` is transferred |
+| `read` | `level` (`null` or an integer), `depth` (integer), `margin` (number) | numbers and ranges: `level` within the pyramid, `depth` 1-256, `margin` 0-1. The view is the live one for `own` runs and the saved one for regeneration (`pyCtx.forced` today). The crop stays within 8 M voxels as today (`packages/app/site/ng-hook.js:252`). | `{data: Float32Array, shape: [z, y, x], level, spacing, origin, plane, umPerPx}`; `data` is transferred |
 | `segmentation` | `labels` (`Uint32Array`, transferred), `shape`, `name` | `labels` is a `Uint32Array`; `shape` is three positive integers whose product is the length and equals the shape of the run's last `read`; at most 64 M voxels; `name` is 1-120 characters with no control, format or bidirectional characters; at most 8 layers per run | `{ok, labeled, maxId}` |
 | `annotations` | `points` (`Float32Array`, 3N), `radii` (`Float32Array`, N), `name` | lengths match; N at most 20,000 (the cap of `util.balls`); every value finite; points inside the last `read` box (one voxel of slack); radii in (0, 10^4) um; `name` as above | `{ok, n}` |
 
@@ -309,7 +309,7 @@ Rules for every call:
 - A call carries the `run` it belongs to; a call from a worker with no current run, or after `stop`, is refused.
 - Strings from the sandbox (names, output, errors) reach the DOM only through `textContent` (#74).
 - Layers written for a `link` or `project` run go to the `SegmentationStore` capture, as `pyCtx.capture` does today;
-  `annotations` from a regeneration are ignored, as today (`demo/ng-hook.js:279`).
+  `annotations` from a regeneration are ignored, as today (`packages/app/site/ng-hook.js:279`).
 
 What `import js` reaches after this change: the worker's global scope. That is `postMessage` to the frame (relayed only
 if the type is known, and checked by the page), timers, `performance`, `crypto.getRandomValues`, WebAssembly, and `fetch`,
@@ -321,11 +321,11 @@ The service worker does not control an opaque-origin frame (the MicroDraw spike,
 `navigator.serviceWorker` is refused), and it does not need to: the sandbox never fetches volumes. The page reads the crop
 as it does today and sends it.
 
-- **In.** The page crops (`demo/zarr.js`) into a fresh `Float32Array` and posts it over the port with its buffer in the
+- **In.** The page crops (`packages/app/site/zarr.js`) into a fresh `Float32Array` and posts it over the port with its buffer in the
   transfer list; the frame forwards it to the worker the same way. Python's `View` copies it into Pyodide's memory
-  (`r.data.to_py()`, `demo/py/ng_prelude.py:14`), as it does today.
+  (`r.data.to_py()`, `packages/app/site/py/ng_prelude.py:14`), as it does today.
 - **Out.** `ng.segmentation` passes the labels through `to_js`; the worker copies them out of Pyodide's memory (a
-  WebAssembly memory cannot be transferred, and today's `pyBlock` copies for the same reason, `demo/ng-hook.js:263`) and
+  WebAssembly memory cannot be transferred, and today's `pyBlock` copies for the same reason, `packages/app/site/ng-hook.js:263`) and
   transfers the copy to the page, which checks it and keeps it.
 - **Cost.** Transfers move ownership, not bytes, within one process. The spike measures each leg for a 64 x 512 x 512
   volume (section 14.4): in the sandbox the whole step costs about what it costs in the page today.
@@ -454,7 +454,7 @@ Until the choice is made, the policies stay as #92 has them: the Neuroglancer pa
   - a refused call: "ng.segmentation: labels shape (9, 256, 256) differs from the last ng.read() (5, 256, 256)."
 - The review panel (#67) says what approval means now: "If you run it, it runs in a sandbox: it can read the image under
   the view and add layers to this view. It cannot read this page, your saved code or name, or use the network." The
-  current text ("it can read the page and fetch from the network", `demo/shell.js:205`) becomes false and must change in
+  current text ("it can read the page and fetch from the network", `packages/app/site/shell.js:205`) becomes false and must change in
   the same release.
 - The README and the user guide (R11) get the same three sentences, plus: Python packages come from the pinned Pyodide
   release only; `micropip.install` from PyPI does not work; a stopped run loses its variables.
@@ -506,13 +506,13 @@ ways of starting a worker (section 14.3). Firefox and WebKit were not tested (se
 ### 14.1 Method
 
 - Two local static servers. "Our site" serves the test page, the frame document (`sandbox/frame.html`, carrying the
-  `<meta>` CSP of the scenario), the frame and worker scripts, and `demo/py/` from this branch, plus an `/echo-cookie`
+  `<meta>` CSP of the scenario), the frame and worker scripts, and `packages/app/site/py/` from this branch, plus an `/echo-cookie`
   route. An "other host" on another port stands in for an attacker's server and logs every request and websocket upgrade.
 - Pyodide 314.0.8 from the pinned jsDelivr path the site uses. The `pyodide.js` served there has the hash the review
   recorded.
 - The test page plays the host. It sets a cookie, a `localStorage` key, an IndexedDB record and a `BroadcastChannel`
   listener; it answers `read` with a synthetic 64 x 512 x 512 volume; it applies the checks of section 6 to every call.
-- Python in the worker runs the unchanged `demo/py/ng_prelude.py`, every demo, the self-test, a benchmark, and one probe
+- Python in the worker runs the unchanged `packages/app/site/py/ng_prelude.py`, every demo, the self-test, a benchmark, and one probe
   for each thing the sandbox must refuse.
 - Scenarios, by how Pyodide's files arrive and which policy the frame has:
   - `cdn`: P1 of section 8, with the P1 policy of section 9 (`connect-src` set to the pinned path);
@@ -673,9 +673,9 @@ Each step is one PR that leaves the site working. The demos, the self-test and `
 | Step | What lands | Who sees a difference |
 |---|---|---|
 | 0. Prerequisites | #67 (review panel, whose text step 2 changes), #69 (`sanitizeState()`), #74 (sandbox strings reach the DOM only as text). Q11 answered: where the frame lives (section 9.1), and, for (a), the Neuroglancer page's policy in #71 given its `frame-src`. For P2 only: #70's repo-pinned lock and core-file hashes. | nobody |
-| 1. The sandbox behind a flag | `demo/sandbox/py.html` (the `<meta>` CSP of section 9 and one script tag); the frame and worker scripts and `SandboxHost`, written in `packages/runtime/src/sandbox/` and built into `demo/sandbox/` and `demo/` by `scripts/build.mjs` like the other migrated modules (the worker script as a classic script, because it is loaded with `importScripts`); the protocol types and the checks of section 6 as plain functions with Vitest tests. The hook sends Python to the sandbox when the page URL has `?pysandbox=1`, and runs it in the page as today otherwise. P1 file loading. | testers who add the flag |
+| 1. The sandbox behind a flag | `packages/app/site/sandbox/py.html` (the `<meta>` CSP of section 9 and one script tag); the frame and worker scripts and `SandboxHost`, written in `packages/runtime/src/sandbox/` and built into `packages/app/site/sandbox/` and `packages/app/site/` by `scripts/build.mjs` like the other migrated modules (the worker script as a classic script, because it is loaded with `importScripts`); the protocol types and the checks of section 6 as plain functions with Vitest tests. The hook sends Python to the sandbox when the page URL has `?pysandbox=1`, and runs it in the page as today otherwise. P1 file loading. | testers who add the flag |
 | 2. On by default, for all code | Only once the end-to-end tests of section 16 pass in Firefox and WebKit as well as Chromium (Q8). The flag goes away, with no way to turn the sandbox off (an off switch in storage could be planted by any page on the shared origin, M2). The approval text of the #67 review panel, the README and the user guide change in the same PR, so in the same release (section 11, R11): the panel must not promise the old rights or the new limits before the code matches. | everyone: a Stop button, a page that never freezes. What people lose: `js.*` access to the page (code that used `js.document` or `js.viewer` gets the error of section 11), installs from PyPI (`micropip`), and the variables of a run that was stopped |
-| 3. Tracing moves out of the page | The `trace` worker and the custom-fill path (section 5.4). Pyodide is no longer loaded in the Neuroglancer page at all: the `<script>` tag, `pyBlock`, `pyQ` and `window.__hwPy` are removed from `demo/ng-hook.js`, so nothing in the page can run Python any more. | nobody, except that the first stroke after load waits for the `trace` worker (prewarmed when the tracing tool opens) |
+| 3. Tracing moves out of the page | The `trace` worker and the custom-fill path (section 5.4). Pyodide is no longer loaded in the Neuroglancer page at all: the `<script>` tag, `pyBlock`, `pyQ` and `window.__hwPy` are removed from `packages/app/site/ng-hook.js`, so nothing in the page can run Python any more. | nobody, except that the first stroke after load waits for the `trace` worker (prewarmed when the tracing tool opens) |
 | 4. P2 file loading | The page fetches and checks every Pyodide file (section 8); the frame's `connect-src` becomes `'none'`. Together with #70, and with #71's test that reads the policies of the frame and the pages. | nobody |
 | 5. Later | The fill moves to TypeScript and label export to the label writer of #22 (both wanted by #24); the `trace` worker goes away. | nobody |
 
@@ -704,7 +704,7 @@ Unit tests (Vitest, `packages/runtime`), for the checks of section 6, one case p
   the box, radius 0 and 10^4;
 - a call with no current run, after `stop`, or from the wrong worker.
 
-End-to-end (Playwright, `demo/test/py_sandbox_test.mjs`, in CI next to the existing tests):
+End-to-end (Playwright, `tests/browser/py_sandbox_test.mjs`, in CI next to the existing tests):
 
 - the frame's origin is `null`, and `py.html` opened directly or framed without `sandbox` does nothing;
 - each probe of section 14.2 is refused inside the sandbox: the page, its storage and globals, cookies, `fetch`,
@@ -722,7 +722,7 @@ End-to-end (Playwright, `demo/test/py_sandbox_test.mjs`, in CI next to the exist
   label file equal those of a fresh page, and `custom_fill` is false (`trace_test.mjs`);
 - a link worker cannot change the `own` worker: link code sets a module global; the person's next run does not see it.
 
-Policy tests (with #71): read the `<meta>` policy of `demo/sandbox/py.html` and fail on `'unsafe-eval'`, `'unsafe-inline'`,
+Policy tests (with #71): read the `<meta>` policy of `packages/app/site/sandbox/py.html` and fail on `'unsafe-eval'`, `'unsafe-inline'`,
 a missing `default-src 'none'`, a `connect-src` other than `'none'` (P2) or the pinned path (P1), or a `script-src` source
 other than the sandbox's own path (or `'self'`), `blob:` (P2), the pinned Pyodide path (P1) and `'wasm-unsafe-eval'`.
 

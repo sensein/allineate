@@ -86,7 +86,7 @@ export function imageOf(path: string): LabeledImage | null {
   return sub ? { path, sub, ...(sample ? { sample } : {}), ...(session ? { session } : {}) } : null;
 }
 
-/** what the list of datasets (demo/collections/index.json) says of the labels of a dataset; null: of the one whose slabs are put together from strips */
+/** what the list of datasets (datasets/collections/index.json) says of the labels of a dataset; null: of the one whose slabs are put together from strips */
 export function labelPlace(index: unknown, dandiset: string | null): LabelPlace | null {
   const all = obj(index).datasets;
   const d = Array.isArray(all) ? all.map(obj).find((q) => (dandiset === null ? obj(q.features).tiles : q.id === dandiset)) : null;

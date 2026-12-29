@@ -8,7 +8,7 @@ use the page is in the [user guide](../user/GUIDE.md#8-review).
 |---|---|
 | Reader, all checks, answers | `packages/app/src/structures/set.ts` |
 | Check a file | `node scripts/check_review_set.mjs FILE` (the checks of the page; names each problem with its place) |
-| Example | [demo/reviews/example.json](../../demo/reviews/example.json) |
+| Example | [packages/app/site/reviews/example.json](../../packages/app/site/reviews/example.json) |
 
 ## The set
 
@@ -40,7 +40,7 @@ Nobody changes a set after it was sent: the answers name the SHA-256 of its file
   voxel of level 0 (of the joined slab, for a slab). Axes are in the order z, y, x.
 - **`images`** have a `kind`:
   - `slab`: a slab of DANDI:000108, by the zarr ids of its strips per stain. `strip_places` says where the strips lay when the outlines
-    were made: `stated` (by the archive; also when it is missing), or `corrected` and the version (`places` in `demo/joins.json`, see
+    were made: `stated` (by the archive; also when it is missing), or `corrected` and the version (`places` in `packages/app/site/joins.json`, see
     [STRIPS.md](../models/STRIPS.md)).
   - `files`: an image of a public dandiset or a folder. `spec` is what a copied allineate link holds in `ui.image`. A section has
     `null` as the first `voxel` size when the distance between sections is not known.
@@ -73,7 +73,7 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 **Ways to give a set**
 - a file, opened in **Review** or dropped on the page;
 - a link, `#r=` and the packed set, when it is small (**More**, **Copy a link to this set**);
-- a file in `demo/reviews/`, for sets that belong to the site: `?review=example`.
+- a file in `packages/app/site/reviews/`, for sets that belong to the site: `?review=example`.
 
 ## The answers
 

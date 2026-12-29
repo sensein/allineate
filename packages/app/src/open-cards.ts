@@ -1,5 +1,5 @@
 // The first part of "Open an image" (#654): the datasets of the site as pictures, then a card for each sample of the chosen one. All of it
-// comes from the lists that Explore and the front page read (demo/collections, demo/catalog.json): a new dataset needs no code here.
+// comes from the lists that Explore and the front page read (datasets/collections, packages/app/site/catalog.json): a new dataset needs no code here.
 import { picture } from './front/cards.js';
 import { readFeatured, type Dataset as Card } from './front/featured.js';
 import { dandisetOf, parseEntries, parseIndex, type Dataset } from './entries.js';

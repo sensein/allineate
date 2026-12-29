@@ -161,7 +161,7 @@ The site lists what a deployment holds in `pr-previews.json`.
 (Dec 2026). `pr_previews.py place` compares each of them, byte for byte, with the live site of the same deployment. If all
 its files are the same, the preview has no copy and loads the live site's. If anything differs, the preview keeps its own,
 whole. So a preview never uses parts of two versions, and nothing from a pull request gets into the live site's files.
-- **How the page knows.** All addresses of runtimes come from `runtimeDir()` and `runtimeUrl()` in `demo/vendor/runtime.js`.
+- **How the page knows.** All addresses of runtimes come from `runtimeDir()` and `runtimeUrl()` in `packages/app/site/vendor/runtime.js`.
   In such a preview that file is renamed to `runtime.own.js`, and a small `runtime.js` before it gives the live site's
   address for what is shared. The versions, sizes and hashes the page checks stay the preview's own.
 - **When `main` changes a runtime,** the comparison is with the new live site in that very deployment, so every preview
@@ -234,7 +234,7 @@ own service worker, with scope `/allineate/pr-<n>/`. The production worker's sco
 previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
 page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
-link reloads once into its own worker. `demo/test/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
+link reloads once into its own worker. `tests/browser/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
 `/allineate/` and `/allineate/pr-1/` and checks both in one browser profile. `preview_runtimes_test.mjs` (shard 7) runs
 Python and a network in a preview that shares the runtimes and in one that changed Pyodide. Both put the previews in
 with the script that deploys.
@@ -267,7 +267,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 
 **The label.** Above the front page, and below the app in every mode, a preview says "Preview of pull request <n>", and the
 sandbox "Sandbox" with its commit (`version.json`), with a link to the live site (`packages/app/src/front/site-label.ts`). Both
-go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `demo/test/sandbox_test.mjs` (shard 3)
+go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `tests/browser/sandbox_test.mjs` (shard 3)
 checks the storage, the label, links and project files with one site at all three addresses.
 
 **Settings.** GitHub makes the environment `preview` at the first deployment. It needs no rules: no job runs in it. The previews need no settings beyond those above: the Pages source is "GitHub Actions", and the `github-pages`
@@ -284,7 +284,7 @@ For the sandbox, a person with admin rights sets this up once (#377, step 4):
 5. Make no tag with the name of a branch (`main`, `staging`): GitHub could take it for the branch.
 
 To try a preview locally, serve an assembled site under both paths:
-`SITE=/tmp/site node demo/test/preview_path_test.mjs`, or `PREVIEW_SITE=<other tree>` for a different preview.
+`SITE=/tmp/site node tests/browser/preview_path_test.mjs`, or `PREVIEW_SITE=<other tree>` for a different preview.
 
 ## Deploying by hand
 

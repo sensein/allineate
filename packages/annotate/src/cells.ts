@@ -7,7 +7,7 @@ import type { Vec3 } from './trace.js';
 export const RUN = 5;
 /** more runs than this are not taken: drawing and saving them would hold the page up */
 export const MAX_RUNS = 1_000_000;
-/** and more groups than this in one label set are not shown: the reader of the page (CELL_GROUPS, CELL_RUNS of demo/py/ng_prelude.py) has both limits */
+/** and more groups than this in one label set are not shown: the reader of the page (CELL_GROUPS, CELL_RUNS of packages/app/site/py/ng_prelude.py) has both limits */
 export const MAX_GROUPS = 50;
 /** The chunks that a new set of objects is stored in (z, y, x): few planes, so that a result of a few planes does not take room for 32 */
 export const CELL_CHUNKS: Vec3 = [4, 128, 128];

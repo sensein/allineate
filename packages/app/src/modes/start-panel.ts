@@ -1,6 +1,6 @@
 // What the page shows in place of the viewer while no image is open: how to open something, unsaved work that this browser kept, and the
-// featured datasets as on the front page (front/cards.ts, demo/collections/index.json). Nothing here reads image data. The shell says when
-// (`data-hw-start` on the body, demo/shell.js); the panel is made the first time it is needed.
+// featured datasets as on the front page (front/cards.ts, datasets/collections/index.json). Nothing here reads image data. The shell says when
+// (`data-hw-start` on the body, packages/app/site/shell.js); the panel is made the first time it is needed.
 import { card, waysIn } from '../front/cards.js';
 import { readFeatured } from '../front/featured.js';
 import { draftTime } from '../draft-time.js';

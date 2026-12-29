@@ -31,7 +31,7 @@ def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
     "src/allineate/merge.py",                           # project_edit_test.mjs merges files with it
     "src/other/a.py", "src/allineate/data.yaml", "tests/fixtures/deploy/2026-12-23.json", "tests/run.sh",
     "LICENSE", "CITATION.cff", "NEWS.md", "pyproject.toml", "uv.lock", "package.json", "package-lock.json", "tsconfig.json",
-    "demo/README.md", "demo/py/demos/02_tissue.py", "packages/core/README.md", ".github/README.md", "scripts/README.md",
+    "packages/app/site/README.md", "packages/app/site/py/demos/02_tissue.py", "packages/core/README.md", ".github/README.md", "scripts/README.md",
 ])
 def test_anything_else_is_not(name):
     assert not cb.is_safe(name)
@@ -53,7 +53,7 @@ def test_python_that_the_page_loads_is_named_as_the_script_copies_it():
 # ---- on a small repository, as a pull request's run checks it out: the merge into the base branch
 
 FILES = {"README.md": "a", "docs/dev/E2E.md": "a", "docs/dev/PINS.md": "a long text, so that git sees that it was moved\n" * 9, "docs/models/runs/stack/slabs.json": "{}",
-         "demo/shell.js": "a", "demo/note.md": "another long text, for the same reason\n" * 9, "src/allineate/labels.py": "a", "src/allineate/data.py": "a",
+         "packages/app/site/shell.js": "a", "packages/app/site/note.md": "another long text, for the same reason\n" * 9, "src/allineate/labels.py": "a", "src/allineate/data.py": "a",
          "scripts/ci_browser_tests.py": SCRIPT.read_text()}
 
 
@@ -101,19 +101,19 @@ def pull_request(tmp_path):
     ({"docs/dev/E2E.md": "b"}, True),
     ({"docs/dev/E2E.md": "b", "src/allineate/data.py": "b", "tests/test_new.py": "b"}, True),
     ({"docs/dev/E2E.md": None}, True),
-    ({"docs/dev/E2E.md": "b", "demo/shell.js": "b"}, False),                             # both kinds
+    ({"docs/dev/E2E.md": "b", "packages/app/site/shell.js": "b"}, False),                             # both kinds
     ({"docs/dev/E2E.md": "b", "docs/models/runs/stack/slabs.json": "[]"}, False),
     ({"docs/dev/E2E.md": "b", "docs/new.bin": "b"}, False),
     ({"src/allineate/labels.py": "b"}, False),
-    ({"demo/note.md": None, "docs/dev/note.md": FILES["demo/note.md"]}, False),        # moved out of the page
-    ({"docs/dev/PINS.md": None, "demo/README.md": FILES["docs/dev/PINS.md"]}, False),                 # and into it
+    ({"packages/app/site/note.md": None, "docs/dev/note.md": FILES["packages/app/site/note.md"]}, False),        # moved out of the page
+    ({"docs/dev/PINS.md": None, "packages/app/site/README.md": FILES["docs/dev/PINS.md"]}, False),                 # and into it
     ({"docs/\u00fc\nx.md": "b"}, True),                                             # a name that git quotes
     ({"scripts/ci_browser_tests.py": SCRIPT.read_text() + "#"}, False),
     ({}, False),
 ])
 def test_what_a_pull_request_changes(pull_request, files, untouched):
     """What changed on main meanwhile does not count: that is not the pull request's."""
-    code, out, log = pull_request(files, on_main={"demo/zarr.js": "b"})
+    code, out, log = pull_request(files, on_main={"packages/app/site/zarr.js": "b"})
     assert (code, out) == (0, f"untouched={str(untouched).lower()}\n"), log
     assert ("are skipped" in log) == untouched
 

@@ -3,7 +3,7 @@
 // outlines), the layer list a link is copied with (with or without its Python layers, code and points; layers whose code this page
 // may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
 // provenance).
-// The dialogs are share-dialog.ts; both build into demo/share.js.
+// The dialogs are share-dialog.ts; both build into packages/app/site/share.js.
 import { commentsIn, commentsText, earlierIn, earlierText, NO_NAME, type News } from '../../annotate/src/comments.js';
 import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@allineate/core';
 

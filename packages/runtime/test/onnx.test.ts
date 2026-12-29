@@ -188,7 +188,9 @@ describe('onnx helpers', () => {
 });
 
 describe('exported networks in the registry and the planner', () => {
-  const registry = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+  const registry = JSON.parse(
+    fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8'),
+  ) as RegistryLike;
   const tissue = registry.models.find((m) => m.id === 'unet3d_tissue') as RegistryEntryLike;
   const nuclei = registry.models.find((m) => m.id === 'unet3d_nuclei') as RegistryEntryLike;
   // DANDI 000108-like pyramid: 2.56 x 3.63 um in-plane at level 0, halving per level
@@ -233,7 +235,7 @@ describe('exported networks in the registry and the planner', () => {
       level: 1,
     });
   });
-  it('the ORT_ONNX pins (demo/vendor/runtime.js) match the installed onnxruntime-web: the Node tests run the build the site vendors', async () => {
+  it('the ORT_ONNX pins (packages/app/site/vendor/runtime.js) match the installed onnxruntime-web: the Node tests run the build the site vendors', async () => {
     const dir = new URL(`../../../node_modules/${ORT_PIN.package}/`, import.meta.url);
     expect(JSON.parse(fs.readFileSync(new URL('package.json', dir), 'utf8')).version).toBe(ORT_PIN.version);
     for (const f of Object.values(ORT_PIN.files)) {
@@ -576,7 +578,9 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
 });
 
 describe('onnx review fixes (#58): spec checks, capped and cancellable weight downloads', () => {
-  const registry = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+  const registry = JSON.parse(
+    fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8'),
+  ) as RegistryLike;
   const spec = (o: Record<string, unknown> = {}) => ({ ...(entry().onnx as Record<string, unknown>), ...o });
 
   it('checkSpec wants whole, bounded tiles and decode channels that index the outputs', () => {

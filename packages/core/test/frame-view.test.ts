@@ -1,4 +1,4 @@
-// How the app page gives a view to its frame of Neuroglancer (issue #366). The browser side: demo/test/link_restore_test.mjs.
+// How the app page gives a view to its frame of Neuroglancer (issue #366). The browser side: tests/browser/link_restore_test.mjs.
 import { describe, expect, it } from 'vitest';
 import { FRAME_HASH, frameHash, openFrame, skipLongAddresses, takeView, type ViewFrame } from '../src/index.js';
 

@@ -93,7 +93,7 @@ interface Loaded {
   ms: { fetch: number; create: number };
   /** why each provider tried before `ep` failed */
   failed: string[];
-  /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, demo/webgpu-compat.js) */
+  /** the Firefox WGSL rewrite's counts were reported (after the first WebGPU run, packages/app/site/webgpu-compat.js) */
   compatSaid?: boolean;
   /**
    * the checked weights, kept while a WebGPU session has not yet run (its shaders compile at the first run), so a run-time

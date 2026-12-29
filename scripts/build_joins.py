@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Where the strips of DANDI:000108 lie and meet, for the page (issue #295): demo/joins.json, read by packages/core/src/join.ts.
+"""Where the strips of DANDI:000108 lie and meet, for the page (issue #295): packages/app/site/joins.json, read by packages/core/src/join.ts.
 
 Input:
 - the list of corrected places (strip_corrections.tsv of the dataset's error list): one row per strip, from one fit of all stains of
@@ -13,7 +13,7 @@ For each acquisition, one stain whose stated places are in order gives the page'
 stated, up to one shift for the whole slab. All other stains follow by their true places. So tissue that the fit puts together lies together on the
 page (tests/test_strip_places.py checks it for every slab).
 
-    python3 scripts/build_joins.py --version 3.4 <list>/strip_corrections.tsv <measured>/part*.jsonl demo/joins.json
+    python3 scripts/build_joins.py --version 3.4 <list>/strip_corrections.tsv <measured>/part*.jsonl packages/app/site/joins.json
 """
 import collections
 import csv

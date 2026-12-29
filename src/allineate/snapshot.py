@@ -2,7 +2,7 @@
 
 Pipeline (driven by ``scripts/snapshot_bank.py``):
 
-1. ``plan``: pure bookkeeping over ``demo/assets.json`` (no network). Groups zarr strips into acquisitions keyed by
+1. ``plan``: pure bookkeeping over ``packages/app/site/assets.json`` (no network). Groups zarr strips into acquisitions keyed by
    subject + stain + sample + session (slab numbers repeat across subjects), reserves a held-out subject and a held-out slab
    (subject + sample, all stains) from the start, and picks acquisitions per stain with fixed seeds.
 2. ``sample``: one shard per acquisition. Opens the strips as a ``StreamedSlab`` (translations, re-acquired strip dedupe,

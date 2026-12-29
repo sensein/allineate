@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { mriFor, type Beside, type SlabPlaces } from '../src/compare/slab-mri.js';
 import { photoFor, type PhotoPlaces } from '../src/compare/slab-photo.js';
 
-const places = JSON.parse(fs.readFileSync(new URL('../../../demo/photo-places.json', import.meta.url), 'utf8')) as PhotoPlaces;
-const mri = JSON.parse(fs.readFileSync(new URL('../../../demo/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
+const places = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/photo-places.json', import.meta.url), 'utf8')) as PhotoPlaces;
+const mri = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
 const grid = { sp: [2.564, 3.625, 2.564], off: [-200, 1000, 20000] };
 const at = (sample: string, session: string, stain = 'NN') => ({ sample, session, stain, ...grid });
 const open = (asset: string) => {

@@ -2,7 +2,7 @@
 // source URL carries (core SegmentationStore): the hook builds them for a new run, and a shared link hands the same object to
 // whoever opens it. `describeJob` turns them into one normalized description (model, level, box, z planes, tiling), whatever
 // the model, so a fresh run and a regeneration from a link go through the same code.
-// Which backend runs a model comes from the model registry (demo/models/registry.json), not from per-model branches.
+// Which backend runs a model comes from the model registry (packages/app/site/models/registry.json), not from per-model branches.
 import { canonicalJson } from './cache.js';
 import type { OnnxFile, OnnxSpec } from './onnx.js';
 import { rawSpec, type RawSpec } from './raw.js';

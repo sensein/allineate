@@ -1,7 +1,8 @@
 // What is in the saved file after every order of steps (#539). Three rounds of review each found one more order that lost or doubled a shape, so
 // this goes through all of them: where the shapes come from, how the image is left and opened again, and what changes. It drives the page's own
-// state code (demo/trace-ui.js, demo/project-ui.js, saved-shapes.ts, again.ts, comments.ts). Not real here: Neuroglancer, Python (a label file
-// keeps each shape as it is) and demo/shell.js, whose few steps `Page` repeats. The browser tests are same_image_test and drafts_reload_test.
+// state code (packages/app/site/trace-ui.js, packages/app/site/project-ui.js, saved-shapes.ts, again.ts, comments.ts). Not real
+// here: Neuroglancer, Python (a label file
+// keeps each shape as it is) and packages/app/site/shell.js, whose few steps `Page` repeats. The browser tests are same_image_test and drafts_reload_test.
 //
 // The rule: each shape and comment is in the file once and in its newest state, or Save asks first and names what is missing.
 import { resolveObjectURL } from 'node:buffer';
@@ -188,7 +189,7 @@ afterEach(() => {
   g.fetch = real.fetch;
 });
 
-/** demo/shell.js around the viewer, as far as saved shapes go */
+/** packages/app/site/shell.js around the viewer, as far as saved shapes go */
 class Page {
   hook!: Hook;
   image = 'LEC';

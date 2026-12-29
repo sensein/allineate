@@ -3,7 +3,7 @@ CDN, no scripts: inline CSS and SVG) and ``card-section.md`` (a Markdown section
 card), plus :func:`gate_content`, which maps a report to the per-model format of ``docs/models/gates/content.json`` so
 ``scripts/model_gates/report.py`` can gate a trained model with the rules of the registry.
 
-Mapping to the registry gates (thresholds from ``demo/models/registry.json`` ``gates``):
+Mapping to the registry gates (thresholds from ``packages/app/site/models/registry.json`` ``gates``):
 
 | gate | harness source | pass when |
 |---|---|---|
@@ -806,7 +806,7 @@ def render_html(report) -> str:
 
 
 def load_gates(registry=None) -> dict:
-    path = registry or os.path.join(ROOT, "demo", "models", "registry.json")
+    path = registry or os.path.join(ROOT, "packages", "app", "site", "models", "registry.json")
     with open(path) as f:
         return json.load(f)["gates"]
 

@@ -220,12 +220,13 @@ describe('what a view of placed images costs', () => {
   });
 });
 
-// The page draws the MRI and the photo of a section beside a slab without asking what they cost (demo/slab-places.json, photo-places.json).
+// The page draws the MRI and the photo of a section beside a slab without asking what they cost (packages/app/site/slab-places.json, photo-places.json).
 describe('the pictures beside a slab', () => {
   type Rows = readonly (readonly number[])[];
   type Fits = { slab_from_mri_um?: Rows; slab_from_px_um?: Rows; photo?: string };
   type Slabs = Record<string, { stains: Record<string, Fits>; page?: Fits }>;
-  const read = <T>(name: string) => JSON.parse(fs.readFileSync(new URL(`../../../demo/${name}`, import.meta.url), 'utf8')) as T;
+  const read = <T>(name: string) =>
+    JSON.parse(fs.readFileSync(new URL(`../../../packages/app/site/${name}`, import.meta.url), 'utf8')) as T;
   const fits = (slabs: Slabs) => Object.values(slabs).flatMap((s) => [...Object.values(s.stains), ...(s.page ? [s.page] : [])]);
   const [mri, photos] = [
     read<{ slabs: Slabs }>('slab-places.json'),

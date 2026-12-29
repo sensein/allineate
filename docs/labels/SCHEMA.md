@@ -223,7 +223,7 @@ be renamed, recolored and deleted. A color is the color of a label: the viewer g
 a shape that only took its label's new color records nothing. Annotations nobody edited are written unchanged, in the
 order of the file.
 
-To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
+To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, packages/app/site/py/ng_prelude.py): it fills every
 filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
 nothing), and paints them in the order they were drawn (`created`; shapes without it in the order of the file) over the
 voxels no shape covers. Only when that gives the set back exactly, labels and provenance, are a shape's own voxels known;

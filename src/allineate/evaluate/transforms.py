@@ -2,7 +2,7 @@
 
 Intensity maps act on the *raw* intensity I = exp(logI) - 1 and are re-quantized to uint16, as a different exposure
 would be; the names and definitions match ``gates.intensity.transforms`` in
-``demo/models/registry.json``, so the harness numbers can feed the registry's intensity gate. Voxels
+``packages/app/site/models/registry.json``, so the harness numbers can feed the registry's intensity gate. Voxels
 with no data (0) stay 0 and voxels with data stay data (raw value at least 1), because 0 means "no data" in the bank:
 a dimmer exposure makes values small, not missing.
 

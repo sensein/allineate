@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ORT_ONNX, runtimeDir } from '../demo/vendor/runtime.js';
+import { ORT_ONNX, runtimeDir } from '../packages/app/site/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,7 +21,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * The onnxruntime-web builds the site must serve: one entry per consumer and version. `js` lists the files the consumer loads,
  * the module it imports first; `wasm` is the binary they load; `pins` holds [bytes, sha256] for each of them; `notice` is the
  * license file served in the same directory and the committed text it must equal.
- * Now there is one: the exported U-Nets (#15), pinned in demo/vendor/runtime.js (ORT_ONNX) and vendored by
+ * Now there is one: the exported U-Nets (#15), pinned in packages/app/site/vendor/runtime.js (ORT_ONNX) and vendored by
  * scripts/vendor_runtime.mjs. A second version would be one more entry.
  */
 export const ORT_PAIRS = [
@@ -31,7 +31,7 @@ export const ORT_PAIRS = [
     js: ['ort.webgpu.bundle.min.mjs'],
     wasm: 'ort-wasm-simd-threaded.asyncify.wasm',
     pins: ORT_ONNX.files,
-    notice: { file: 'LICENSE', text: `demo/vendor/${ORT_ONNX.licenseFile}` },
+    notice: { file: 'LICENSE', text: `packages/app/site/vendor/${ORT_ONNX.licenseFile}` },
   },
 ];
 

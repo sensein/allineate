@@ -782,7 +782,7 @@ await ng.segmentation(mask, view=v, name="bright")   # with layers as the result
 ```
 
 Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The examples
-and `demo/py/ng_prelude.py` show the rest of the `ng` module.
+and `packages/app/site/py/ng_prelude.py` show the rest of the `ng` module.
 
 ## 10. Share a link
 

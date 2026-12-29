@@ -1,4 +1,4 @@
-// The record a runtime benchmark writes (scripts/bench_onnx.mjs, demo/test/onnx_parity_test.mjs): what ran and on which hardware, never on which host.
+// The record a runtime benchmark writes (scripts/bench_onnx.mjs, tests/browser/onnx_parity_test.mjs): what ran and on which hardware, never on which host.
 // Results are committed (docs/dev/bench/), so they name the GPU and CPU types and the WebGPU adapter, not node names or
 // paths (security review, issue #44). Tested in packages/runtime/test/bench-record.test.ts.
 

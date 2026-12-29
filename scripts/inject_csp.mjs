@@ -1,11 +1,11 @@
 // Put the Content Security Policy and referrer <meta> elements (issue #71) first in the <head> of an HTML file, before any
-// script or style: scripts/assemble_pages.sh runs it on Neuroglancer's ng/index.html. The policy comes from demo/csp.js
+// script or style: scripts/assemble_pages.sh runs it on Neuroglancer's ng/index.html. The policy comes from packages/app/site/csp.js
 // (generated from packages/core/src/csp.ts). Idempotent: an existing policy <meta> of ours is replaced.
 //   node scripts/inject_csp.mjs <file.html> <shell|ng>
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { metaTags, NG, SHELL } from '../demo/csp.js';
+import { metaTags, NG, SHELL } from '../packages/app/site/csp.js';
 
 const POLICIES = { shell: SHELL, ng: NG };
 

@@ -136,15 +136,15 @@ def test_reports_cards_status_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "demo" / "registry.js").exists(),
+@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "packages" / "app" / "site" / "registry.js").exists(),
                     reason="needs node and a build (npm run build); CI runs the same test in its job for JavaScript")
 def test_node_registry_tests():
-    r = subprocess.run(["node", str(ROOT / "demo/test/registry_test.mjs")], capture_output=True, text=True)
+    r = subprocess.run(["node", str(ROOT / "tests/browser/registry_test.mjs")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_validator_parity_edge_cases(reg):
-    """Same answers as demo/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
+    """Same answers as packages/app/site/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
     assert validate({"type": "integer", "enum": [1]}, 1.0) == []
     assert validate({"enum": [1]}, True)
     r = copy.deepcopy(reg)

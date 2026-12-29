@@ -21,10 +21,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from './bench_record.mjs';
 import { routeWeights } from './weights_route.mjs';
-import { ORT_ONNX } from '../demo/vendor/runtime.js';
+import { ORT_ONNX } from '../packages/app/site/vendor/runtime.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SITE = path.resolve(process.env.SITE || path.join(ROOT, 'demo'));
+const SITE = path.resolve(process.env.SITE || path.join(ROOT, 'packages/app/site'));
 const WEIGHTS = process.env.WEIGHTS || '';
 const { chromium } = await import(path.join(process.env.PW_DIR || ROOT, 'node_modules/playwright/index.mjs'));
 const argv = process.argv.slice(2);
@@ -45,7 +45,7 @@ const opts = {
   model: flag('--model', 'unet3d_tissue'),
 };
 if (WEIGHTS && !fs.existsSync(path.join(WEIGHTS, 'unet3d.onnx'))) throw new Error(`WEIGHTS=${WEIGHTS}: no unet3d.onnx`);
-const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
+const PIN = ORT_ONNX;                                                              // the build the site vendors (packages/app/site/vendor/runtime.js)
 const ortDir = path.join(ROOT, 'node_modules/onnxruntime-web/dist');
 const ortPrefix = `/vendor/onnxruntime-web/${PIN.version}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.wasm': 'application/wasm' };
@@ -56,7 +56,7 @@ const under = (root, rel) => {
 const srv = http.createServer((q, r) => {
   const u = decodeURIComponent(q.url.split('?')[0]);
   let f;
-  if (u === '/test/blank.html') f = path.join(ROOT, 'demo/test/blank.html');
+  if (u === '/test/blank.html') f = path.join(ROOT, 'tests/browser/blank.html');
   else f = under(SITE, u) ?? (u.startsWith(ortPrefix) ? under(ortDir, '/' + u.slice(ortPrefix.length)) : null);
   if (!f) {
     r.writeHead(404);

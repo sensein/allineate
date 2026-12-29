@@ -1,10 +1,10 @@
-// UI modes (issues #19, #176): the DOM side, the page's only layout (demo/shell.js always loads this module). A mode is a
+// UI modes (issues #19, #176): the DOM side, the page's only layout (packages/app/site/shell.js always loads this module). A mode is a
 // layout of the same page (UI-MODES.md section 6): switching changes CSS grid areas, which existing controls are shown
 // where, Neuroglancer's layout and chrome, and some layer visibility. It never reloads or moves the Neuroglancer frame
 // (moving an iframe in the DOM reloads it), so the view, the layers, the traced labels with their undo history and the
 // Python runtime survive a switch.
 //
-// The existing controls keep their ids and handlers (demo/shell.js): this module moves them into the mode panels once, at
+// The existing controls keep their ids and handlers (packages/app/site/shell.js): this module moves them into the mode panels once, at
 // start, before the Neuroglancer frame loads, and drives them by setting their value and dispatching `change`.
 import type { LayerSpec } from '../../../core/src/layers.js';
 import { cutAxis, type ViewState } from '../../../core/src/view.js';
@@ -109,7 +109,7 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   undo?(): boolean;
   redo?(): boolean;
   clear?(): void;
-  /** how many image planes one label plane takes in (demo/trace-ui.js) */
+  /** how many image planes one label plane takes in (packages/app/site/trace-ui.js) */
   thickness?(axis: string): Promise<Thickness>;
   info?(): { drawing?: boolean };
   /** true while a shape is drawn: the plane stays, and the person is told why */
@@ -161,7 +161,7 @@ interface HookLike extends Omit<RunHook, 'ready' | 'trace'> {
   /** the model run on screen when it covered only part of its view (#421), in tiles */
   partial?(): { used: number; tiles: number } | null;
 }
-/** The slab on screen (demo/shell.js sets it together with the layers) */
+/** The slab on screen (packages/app/site/shell.js sets it together with the layers) */
 export interface SlabName {
   sub: string;
   stain: string;
@@ -177,7 +177,7 @@ export interface ShellLike extends ExploreShell {
   regions?: { mark?(e: PointerAt | null): RegionAt | null };
   openImage?(spec: unknown): Promise<unknown>;
   hook(): HookLike | null | undefined;
-  /** the label of new shapes, and how to choose another (demo/shell.js) */
+  /** the label of new shapes, and how to choose another (packages/app/site/shell.js) */
   currentLabel?(): Label;
   /** the label of a class of the label set in use, as it is stored */
   classLabel?(cls: number): Label;
@@ -186,7 +186,7 @@ export interface ShellLike extends ExploreShell {
   dropPicked?(): void;
   stainOf?(r: PanelRegion): string;
   goToShape?(r: PanelRegion): void;
-  /** the page's question before unsaved work goes (demo/shell.js): true when the person goes on without it */
+  /** the page's question before unsaved work goes (packages/app/site/shell.js): true when the person goes on without it */
   askReview?(decisions: number): Promise<boolean | null>;
   askShape?(): Promise<boolean | null>;
   /** changes that a project file would hold and none does yet */
@@ -195,7 +195,7 @@ export interface ShellLike extends ExploreShell {
   keepNow?(): Promise<boolean>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
-  /** the fill of the annotations on screen, on or off (demo/fill-ui.js) */
+  /** the fill of the annotations on screen, on or off (packages/app/site/fill-ui.js) */
   toggleFill?(): void;
   /** images of a stack are side by side (#280): the page places the views itself, in every mode */
   readonly ownsLayout?: boolean;
@@ -386,7 +386,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const banner = byId('banner');
   if (banner) status.append(banner);
   const copy = byId<HTMLButtonElement>('copy');
-  // the project file (#22): its controls (demo/index.html #projpanel, wired by demo/project-ui.js, which also loads a file
+  // the project file (#22): its controls (packages/app/site/index.html #projpanel, wired by packages/app/site/project-ui.js, which also loads a file
   // dropped on the page) move into a panel under the top bar's "Project" button
   const projPanel = byId<HTMLDetailsElement>('projpanel');
   const projPop = h('div', { id: 'hw-projpop', hidden: true, role: 'dialog', 'aria-label': 'Project file' });
@@ -497,7 +497,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     return p;
   };
 
-  // The settings of the image (demo/color-ui.js, in <details id="chanpanel">) are one panel in one place in every mode: it opens over the
+  // The settings of the image (packages/app/site/color-ui.js, in <details id="chanpanel">) are one panel in one place in every mode: it opens over the
   // image, from its button at the lower left, and stays open until the person closes it (#374).
   const chan = byId<HTMLDetailsElement>('chanpanel');
   if (chan) {
@@ -534,7 +534,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
         : cur.at;
     },
     // the page says "Opening …" for a slab or image that is not on screen yet, and takes it away when that cannot be opened. While a
-    // list waits for its first image, the page says that no image is open (demo/shell.js, clearView)
+    // list waits for its first image, the page says that no image is open (packages/app/site/shell.js, clearView)
     openingElsewhere: () =>
       !shell.current &&
       !document.body.dataset.hwExploreOpening &&
@@ -871,7 +871,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   );
   /**
    * A comment is being written. On a tablet the keyboard then covers the lower part of the page: the page ends above it, and what is
-   * not needed for writing goes, so that the image, its scale bar and the comments are in sight together (demo/modes.css)
+   * not needed for writing goes, so that the image, its scale bar and the comments are in sight together (packages/app/site/modes.css)
    */
   let writing = false;
   function setWriting(on: boolean) {
@@ -1788,7 +1788,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function fillSelected() {
     const x = chosenShape();
     const run = x && shell.hook()?.trace?.edit?.(x.id, x.closed ? { op: 'fill', fill: !x.fill } : { op: 'close', fill: true });
-    run?.catch(() => undefined); // the page says what went wrong (demo/trace-ui.js)
+    run?.catch(() => undefined); // the page says what went wrong (packages/app/site/trace-ui.js)
   }
   function setTool(t: string) {
     currentTool = t;
@@ -2043,7 +2043,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     }
   }
 
-  // The first shape fixes how thick the label planes are, from the zoom (demo/trace-ui.js). Zoomed out, one of them takes in many
+  // The first shape fixes how thick the label planes are, from the zoom (packages/app/site/trace-ui.js). Zoomed out, one of them takes in many
   // planes of the image, and shapes on planes nearby fall together: said on the image before the first shape, and while it is so.
   let coarseOk = 0; // the thickness the person has accepted, for this tab
   try {

@@ -61,7 +61,7 @@ const STAIN: Record<string, string> = Object.fromEntries([...YO.map((z) => [z, '
 const stainOf = (l: LayerSpec) => STAIN[zarrIdsOf(l)[0] ?? ''];
 const sp = [3.625, 2.56, 2.56];
 
-/** the single-stain view the shell opens (demo/ng-state.js), then an NN channel next to it */
+/** the single-stain view the shell opens (packages/app/site/ng-state.js), then an NN channel next to it */
 const single = () => ngStateVirtual(YO, { sp }, { cx: 5000, cy: 4000, z: 30, p: 12 }, false, 'http://h/').layers[0]!;
 const nnLayer = (): ImageLayerSpec => ({
   type: 'image',

@@ -221,7 +221,7 @@ def parser():
                    help="connected components for predicted instances, and for truth instances and positives without ids")
     r.add_argument("--n-boot", type=int, default=1000)
     r.add_argument("--seed", type=int, default=0)
-    r.add_argument("--registry", help="registry.json for gate thresholds (default demo/models/registry.json)")
+    r.add_argument("--registry", help="registry.json for gate thresholds (default packages/app/site/models/registry.json)")
     r.add_argument("--gate-content", help="also write the gate mapping into this content.json")
     r.add_argument("--gate-model-id")
     r.add_argument("--out", required=True)

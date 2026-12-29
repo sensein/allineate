@@ -31,7 +31,7 @@ NAME = "zy" + "xwq"                                                             
 
 def test_tracked_files_have_no_personal_paths_or_node_names():
     files = C.tracked_files(ROOT)
-    assert {"README.md", "demo/models/registry.json", "scripts/check_no_personal_paths.py", "tests/test_no_personal_paths.py"} <= set(files)
+    assert {"README.md", "packages/app/site/models/registry.json", "scripts/check_no_personal_paths.py", "tests/test_no_personal_paths.py"} <= set(files)
     scanned, findings = C.scan_files(files, ROOT)
     assert scanned > 100
     assert not findings, "personal paths or node names in committed files:\n" + "\n".join(findings)

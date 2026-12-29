@@ -1,5 +1,5 @@
 // ONNX Runtime Web in the browser (issue #15), loaded with integrity checks. The site serves the pinned build (ORT_ONNX in
-// demo/vendor/runtime.js: onnxruntime-web 1.31.1) under
+// packages/app/site/vendor/runtime.js: onnxruntime-web 1.31.1) under
 // vendor/onnxruntime-web/1.31.1/; scripts/vendor_runtime.mjs puts it there and refuses files that do not match the pins.
 // Here both files are fetched and checked against the same pins (size and SHA-256) before anything runs. The module is then
 // imported from its own same-origin URL, which the page and worker policies allow (script-src 'self', #71 and #94); a blob:
@@ -21,7 +21,7 @@ export interface OrtPinFile {
 export const ORT_FILES = { module: 'ort.webgpu.bundle.min.mjs', wasm: 'ort-wasm-simd-threaded.asyncify.wasm' } as const;
 const pinned = (name: string): OrtPinFile => {
   const p = ORT_ONNX.files[name];
-  if (!p) throw new Error(`demo/vendor/runtime.js: ORT_ONNX pins no ${name}`);
+  if (!p) throw new Error(`packages/app/site/vendor/runtime.js: ORT_ONNX pins no ${name}`);
   return { name, bytes: p[0], sha256: p[1] };
 };
 /** The ONNX Runtime Web build the runtime accepts: version and the size and SHA-256 of its two files (from ORT_ONNX). */
@@ -85,7 +85,7 @@ export async function loadOrt(o: OrtLoadOptions): Promise<OrtLike> {
   // the checked module from its same-origin URL (ONNX Runtime also starts any WASM threads from it)
   const url = new URL(ORT_PIN.files.module.name, base).href;
   const imp = o.importFn ?? ((u: string) => import(/* @vite-ignore */ u));
-  installWebGpuCompat(); // Firefox (wgpu): inline WGSL array aliases before ONNX Runtime compiles shaders (demo/webgpu-compat.js)
+  installWebGpuCompat(); // Firefox (wgpu): inline WGSL array aliases before ONNX Runtime compiles shaders (packages/app/site/webgpu-compat.js)
   const ort = (await imp(url)) as OrtLike & { env: OrtEnvWeb };
   const got = ort.env?.versions?.web;
   if (got !== undefined && got !== v) throw new Error(`ONNX Runtime Web: ${url} reports version ${got}, ${v} is pinned`);
