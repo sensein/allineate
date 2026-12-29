@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Auto runs once when an image opens (issue #545)
+
+An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
+before. **Auto for every image** in **Display** switches this off and on. Several slabs side by side open without it.
+
 ### Auto keeps the colors of photos and stained sections
 
 Black point, white point, gamma and **Auto** now change only how light a color image is, and its hue stays: Nissl no longer turns bright violet,
@@ -62,7 +67,7 @@ While code or a model runs, the tab shows the time and the step. See [the guide]
 
 **Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
 possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
-beside each other. Nothing changes until you press it. See [CHANNELS.md](user/CHANNELS.md#auto).
+beside each other. See [CHANNELS.md](user/CHANNELS.md#auto).
 
 ### Fewer edges between the strips of a slab
 

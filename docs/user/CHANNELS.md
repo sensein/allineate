@@ -337,7 +337,7 @@ is `packages/app/src/channels.ts` with unit tests; the viewer core applies displ
 
 ## Not built yet
 
-- **Auto** does not run by itself, also not when a channel is added.
+- **Auto** runs by itself only [when an image opens](#auto), not when a channel is added.
 - Models and Python read one stain (the first channel); no model uses two stains.
 - Look-up tables: a color or fire. No other maps, no inverted look-up tables.
 - Stains of different acquisitions (other sessions or samples) cannot be channels of one view: that needs registration.
