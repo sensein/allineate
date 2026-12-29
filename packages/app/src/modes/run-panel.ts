@@ -514,16 +514,17 @@ export function runPanel(d: RunDeps): RunPanel {
   const foundHead = h('strong', {});
   const all = (what: string, title: string, id: string, f: () => unknown) =>
     h('button', { type: 'button', id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
+  const foundAll = h(
+    'div',
+    { className: 'hw-found-all' },
+    all('Keep all', 'They become annotations: outlines without a fill', 'hw-found-keep', () => d.hook()?.trace?.keep?.()),
+    all('Remove all', 'Run again to get them back', 'hw-found-drop', () => d.hook()?.trace?.discard?.()),
+  );
   const found = h(
     'section',
     { id: 'hw-found', 'aria-label': 'Found by a model', hidden: true },
     h('p', {}, foundHead, h('br'), 'Not saved until you keep them.'),
-    h(
-      'div',
-      { className: 'hw-found-all' },
-      all('Keep all', 'They become annotations: outlines without a fill', 'hw-found-keep', () => d.hook()?.trace?.keep?.()),
-      all('Remove all', 'Run again to get them back', 'hw-found-drop', () => d.hook()?.trace?.discard?.()),
-    ),
+    foundAll,
     rows,
   );
   function renderFound() {
@@ -534,6 +535,7 @@ export function runPanel(d: RunDeps): RunPanel {
     foundSig = sig;
     found.hidden = !list.length;
     const shapes = list.filter((p) => p.objects === undefined).length;
+    foundAll.hidden = !shapes; // the row of a group has the same two buttons
     foundHead.textContent = `${shapes ? s(shapes, 'shape') : list[0]?.name} found by a model`;
     const at = document.activeElement as HTMLElement | null;
     const held = at && rows.contains(at) ? [at.closest('li')?.dataset.id, at.className] : null;
@@ -560,7 +562,7 @@ export function runPanel(d: RunDeps): RunPanel {
           );
         const li = h(
           'li',
-          { dataset: { id: p.id } },
+          { className: p.objects === undefined ? '' : 'hw-found-cells', dataset: { id: p.id } },
           h(
             'button',
             {

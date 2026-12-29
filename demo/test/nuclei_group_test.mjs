@@ -11,9 +11,9 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 600) : '')); };
 
-// ---- a strip with four bright pieces; the model finds single objects
+// ---- a strip with rows of small bright discs; the model finds single objects
 const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), ID = 'e4500000-0000-4000-8000-000000000450', MODEL = 'tiny';
-const bright = (y, x) => [[50, 60], [50, 150], [130, 70], [130, 190]].some(([a, b]) => Math.hypot(y - a, x - b) < 18);
+const bright = (y, x) => Math.hypot((y % 16) - 8, (x % 16) - 8) < 4 + (Math.floor(x / 16) % 3);
 const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, um('z'), um('y'), um('x')], shape: [1, 1, 8, 192, 256], chunk: [1, 1, 8, 64, 64],
   scale: [1, 1, 5, 20, 20], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
@@ -95,6 +95,14 @@ await other.hover('.region-cells'); await other.click('.region-cells .region-del
 check('deleted, the next file does not have them, and has the shape', !Object.keys((without.label_sets.cells || { instances: {} }).instances).length && !!without.label_sets.regions && without.annotations.length === 1, JSON.stringify(without.label_sets.cells)); await T('t.undo()', other);
 await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = true; b.dispatchEvent(new Event('change')); }); check('labeling blind: neither the entry nor the nuclei are shown', await rowsAre(0, other) && !(await names(other)).includes('trace: cells'), (await names(other)).join());
 await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); }); check('... and they come back after it', await rowsAre(1, other) && (await names(other)).includes('trace: cells'));
+
+// ---- a shape drawn on the whole slab first: the labels are coarser than the result, and the nuclei go onto that grid
+await T('t.clear()'); const zoom = (k) => p.evaluate((f) => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= f; }, k); await zoom(5); await p.waitForTimeout(500);
+await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), m = h.core.dimensionNames(), at = (y, x) => { const g = [...c]; g[m.indexOf('y')] = y; g[m.indexOf('x')] = x; return g; };
+  await h.trace.trace([at(20, 20), at(20, 120), at(120, 120), at(120, 20)], 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }); }); await zoom(1 / 5); await p.waitForTimeout(500);
+const coarse = (await T('t.info()')).grid.level; await p.keyboard.press('r'); if (!(await p.isVisible('#hw-run-panel'))) await p.keyboard.press('r'); await run(); const many = (await found())[0].objects; await p.click('#hw-run-see'); await p.click('#hw-found li .hw-found-keep'); await rowsAre(1); [g] = await groups();
+const onCoarse = JSON.parse(await T('t.exportJson()')), kept = onCoarse.provenance.find((x) => x.source === 'pseudo').params;
+check('on coarser labels they are kept too, and what has no room there is counted and said', coarse > 0 && onCoarse.volume.level === coarse && g.n === Object.keys(onCoarse.label_sets.cells.instances).length && g.n > many / 2 && g.n + (kept.objects_left_out || 0) === many && (g.n === many || /Left out: \d+/.test(await tell())), JSON.stringify([coarse, many, g.n, kept.objects_left_out, await tell()]));
 
 for (const q of [p, other]) check('no page errors', !q.errs.length, q.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);

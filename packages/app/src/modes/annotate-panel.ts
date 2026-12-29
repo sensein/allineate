@@ -651,8 +651,9 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       }),
     ]);
     const lines = [
-      ...shapeLines,
+      // above the labels: under one of them, it would look like one of its shapes
       ...seen.map((g) => ({ key: `cells ${g.id}`, from: JSON.stringify({ ...g, here: 0 }), draw: () => cellsRow(g, g.id === fresh) })),
+      ...shapeLines,
     ];
     const waits = d.waiting?.() ?? 0;
     const now = [...lines.map((l) => l.from), total, unsaved, filter, waits].join('\n');

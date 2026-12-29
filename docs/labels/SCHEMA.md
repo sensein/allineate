@@ -68,6 +68,10 @@ longer names (issue #130).
   Every labelled voxel has a provenance id, and unlabelled voxels have none (checked by `validate_deep`).
 - **Instance** sets: `labels` is a uint32 array of instance ids; an *instance table* maps each id to
   `{"class": name, "prov": id}`. Background, unknown and ignore regions in instance sets are instances of those classes.
+  The nuclei that a model found and a person kept as a whole in Annotate (issue #681) are instances of the task `cells` with one provenance record:
+  source `pseudo`, tool `allineate.run`, the model as the version, and in `params` what a shape's `properties.params.run` has (below), with `objects` (how many),
+  `covered_mm2` (the area of the image that the model looked at), `planes`, and `objects_left_out` when some were not kept. The page shows all instances of one record and one class as
+  one entry. It has no entry of its own in the file, so the format is as before, and each nucleus has a number by which it can be corrected later.
 
 ## Ignore regions
 
