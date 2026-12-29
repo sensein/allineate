@@ -13,6 +13,19 @@ with its stains. A link or a dandiset number, and a folder on your computer, are
 The list of files shows the section and the stain in words, and the small pictures of the site. When you pick several images, the page asks how you want
 to see them: on each other, one after the other, or side by side.
 
+### Auto runs once when an image opens (issue #545)
+
+An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
+before. **Auto for every image** in **Display** switches this off and on. Several slabs side by side open without it.
+
+### Auto keeps the colors of photos and stained sections calm
+
+Black point, white point, gamma and **Auto** now change only how light a color image is, and its hue stays: Nissl no longer turns bright violet,
+bright field no longer turns orange, and the fibers in dark field stay yellow. See [CHANNELS.md](user/CHANNELS.md#color-mapping). In a link or
+project file with a color image that was saved before, the image keeps its old look, but the page asks before it uses the old drawing code, and
+Display does not change it. Open the image again and share a new link. The photo beside a slab can look a little different in such a link. Labels
+and what a model reads do not change.
+
 ### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
 
 **Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
@@ -61,7 +74,7 @@ While code or a model runs, the tab shows the time and the step. See [the guide]
 
 **Auto** in the **Display** panel now sets black point, white point and gamma so that the tissue in view fills the range from black to white as evenly as
 possible, with one rule for every image. It says in words what it did. With several stains together it sets the ranges that were measured for them
-beside each other. Nothing changes until you press it. See [CHANNELS.md](user/CHANNELS.md#auto).
+beside each other. See [CHANNELS.md](user/CHANNELS.md#auto).
 
 ### Fewer edges between the strips of a slab
 
