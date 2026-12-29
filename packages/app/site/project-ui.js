@@ -10,7 +10,7 @@
 // the first), and those of images that stand beside it (#461). Saving keeps every document of the loaded project under its own name and
 // replaces only those with what the tracing module holds now (byte for byte the same while it is unchanged). Leaving any of them out needs the person's OK (issue #128).
 import { askChoice, newsLines } from './share.js';
-import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shapeCodes, shownText, sniffProject, writeProject } from './project.js';
+import { checkLabelFileSize, describeProject, PROJECT_LIMITS, PROJECT_SUFFIX, readAnnotateSettings, readProject, resolveView, shapeCodes, shownText, sniffProject, wontOpen, writeProject } from './project.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // While the page starts (shell.js), a project file waits: the start's own view would replace one that came earlier (#387).
@@ -171,8 +171,9 @@ export function installProject({ $, images = null, codes = null, sources = () =>
     done(); written(then); wrong.clear();
     const docs = said.length ? ` Label documents: ${said.join(', ')}.` : '', pairs = marking() ? 'The marked pairs are not in the file until you press Done.' : '';
     const begun = (modes() && modes().unsentComments) || 0, unsent = begun ? `${begun === 1 ? 'A comment that you began is' : `${begun} comments that you began are`} not in the file. Send ${begun === 1 ? 'it' : 'them'} and save again.` : '';
-    if (pairs || unsent) tell([pairs, unsent].filter(Boolean).join(' '));                                                        // Save in the top bar: the panel with the text below is closed
-    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). ${pairs && pairs + ' '}It contains: ${report.contains.join('; ')}.${docs}${unsent && ' ' + unsent}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
+    const big = wontOpen({ labelBytes: report.labelBytes, json: report.json, file: bytes.length }) || '';                         // saved all the same: it is the person's work
+    if (pairs || unsent || big) tell([big && `The file is saved. ${big}`, pairs, unsent].filter(Boolean).join(' '));                                                        // Save in the top bar: the panel with the text below is closed
+    say(`saved ${name} (${(bytes.length / 1024).toFixed(0)} KB). ${pairs && pairs + ' '}${big && big + ' '}It contains: ${report.contains.join('; ')}.${docs}${unsent && ' ' + unsent}${h.trace && h.trace.info().drawing ? ' The shape that you are drawing is not in it: finish it and save again.' : ''}`);
     return { name, bytes, report };
   }
 
@@ -213,7 +214,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
       try { r = await inViewer(h, besideFile(h, file).then((d) => d || h.trace.loadFile(file))); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
     }
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
-    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`); wrong.delete(NOT_OPENED);
+    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.nuclei ? `, ${r.nuclei}` : ''}${r.merged || ''}`); wrong.delete(NOT_OPENED);
   }
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
@@ -237,7 +238,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
     const r = await inViewer(h, h.trace.loadJson(text, true));
-    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`;
+    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.nuclei ? `, ${r.nuclei}` : ''}${r.merged || ''}`;
   }
 
   async function load(file) {
@@ -284,7 +285,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
       // all in one pass, with one rebuild of the layers; the note counts those that are there
       const hide = readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || [];
       if (hide.length) h.trace.setHiddenAll(hide, true);
-      const hid = hide.length ? h.trace.regions().filter((r) => r.hidden).length : 0;
+      const hid = hide.length ? [...h.trace.regions(), ...h.trace.groups()].filter((r) => r.hidden).length : 0;
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, beside: [], docs, id: new Set(docs.map((d) => d.name)) }); await openBeside(h);

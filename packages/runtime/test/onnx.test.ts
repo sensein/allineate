@@ -26,6 +26,7 @@ import {
   chooseProviders,
   cropLow,
   decodeInstances,
+  decodeChannels,
   decodeThreshold,
   effectivePrecision,
   fileUrl,
@@ -520,7 +521,7 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     for (let i = 0; i < alone.float!.length; i++) expect(rb.float![i]!.data[0]).toEqual(alone.float![i]!.data[0]);
   });
 
-  it('fp16 weights, instance decoding with ids unique across cores, and objects inside the slab', async () => {
+  it('fp16 weights, instances joined across cores as one decoding of the blend would have them, and objects inside the slab', async () => {
     const b = new OnnxBackend(host());
     const e = entry({
       outputs: ['nuclei_prob', 'nuclei_dist'],
@@ -529,12 +530,23 @@ describe('OnnxBackend (tiny network, onnxruntime-web WASM in node)', () => {
     const r = await runJob(resolveJob(params({ precision: 'fp16' }), reg(e)), b, { keepFloat: true });
     expect(r.prep.info).toMatchObject({ precision: 'fp16', weights: { sha256: TINY16.sha256 } });
     expect(r.channels).toEqual(['nuclei_prob', 'nuclei_dist']);
-    const ids = new Set<number>();
-    for (const blk of r.blocks) {
-      const own = new Set([...blk.lab].filter((v) => v));
-      for (const v of own) expect(ids.has(v)).toBe(false);
-      for (const v of own) ids.add(v);
-    }
+    const ids = new Set(r.blocks.flatMap((blk) => [...blk.lab].filter((v) => v)));
+    expect(Math.max(...ids)).toBe(ids.size); // 1, 2, …
+    // the blended outputs over the whole box, decoded at once
+    const [y0, y1, x0, x1] = r.float!.reduce(
+      (q, f) => [Math.min(q[0]!, f.y0), Math.max(q[1]!, f.y1), Math.min(q[2]!, f.x0), Math.max(q[3]!, f.x1)],
+      [Infinity, 0, Infinity, 0],
+    ) as [number, number, number, number];
+    const nz = r.float![0]!.z1 - r.float![0]!.z0;
+    const all = [0, 1].map(() => new Float32Array(nz * (y1 - y0) * (x1 - x0)));
+    for (const f of r.float!)
+      for (let z = 0; z < nz; z++)
+        for (let y = f.y0; y < f.y1; y++) {
+          const from = (z * (f.y1 - f.y0) + y - f.y0) * (f.x1 - f.x0);
+          for (const c of [0, 1])
+            all[c]!.set(f.data[c]!.subarray(from, from + f.x1 - f.x0), (z * (y1 - y0) + y - y0) * (x1 - x0) + f.x0 - x0);
+        }
+    expect(ids.size).toBe(decodeChannels(r.prep.decode!, all, [nz, y1 - y0, x1 - x0]).n);
     expect(ids.size).toBeGreaterThan(0);
     for (const c of r.comps) {
       expect(c.z).toBeGreaterThanOrEqual(4 - 0.5);

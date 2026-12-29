@@ -19,7 +19,7 @@
 ## Limits
 
 - nuclei are valid only for YO and NN with in-plane voxels of 5.25 um or less (where they were trained): elsewhere the output is untrained
-- instances are decoded per tile core (an object crossing a core boundary gets two ids); instance F1 against the rule was 0.25-0.34 (issue #12)
+- instances over a border of the tiles are decoded whole (packages/runtime/src/join.ts); instance F1 against the rule was 0.25-0.34 (issue #12)
 - a draft, not a labeler: trained only on rule-made weak labels, so its output agrees with those rules (consistency), not with human truth; use it as a draft to correct in Annotate mode (full card of the network: docs/models/cards/unet3d_baseline.md, issue #12)
 - weights: run unet3d-inlog on Hugging Face (sensein/allineate, pinned to commit 13fc406c), fetched at run time and checked against the size and sha256 above before ONNX Runtime sees them
 - instance normalization over each 128 x 128 tile: predictions depend on the tile's content; overlapping tiles are feather-blended over a 16-voxel halo

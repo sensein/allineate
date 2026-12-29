@@ -539,6 +539,25 @@ function tooManyLabels(bytes: number, cap: number, docs: readonly LabelDocJson[]
 }
 
 /**
+ * Why this page would not open a file with these label documents again, or null. The file is good all the same, and allineate reads it offline:
+ * a save is never refused for it, and the person is told. `json`: the length of the largest JSON in it; `file`: that of the file.
+ */
+export function wontOpen(o: { labelBytes: number; json?: number; file?: number }, limits: Partial<ProjectLimits> = {}): string | null {
+  const L = { ...PROJECT_LIMITS, ...limits };
+  const mb = (n: number): number => Math.ceil(n / 2 ** 20);
+  const over = ([what, n, cap]: readonly [string, number, number]) =>
+    n > cap ? [`${what} ${mb(n)} MB, and this page opens up to ${Math.floor(cap / 2 ** 20)} MB`] : [];
+  const why = [
+    ...over(['its labels take', o.labelBytes, L.labelBytes]),
+    ...over(['its label document has', o.json ?? 0, L.jsonBytes]),
+    ...over(['it has', o.file ?? 0, L.fileBytes]),
+  ];
+  return why.length
+    ? `This page cannot open the file again: ${why[0]}. allineate in Python can. For a file that opens here, delete some annotations and save again.`
+    : null;
+}
+
+/**
  * A label file's size, before it is read ("Load labels", a label file dropped on the page): at most `jsonBytes`, the cap of
  * every JSON document the readers take. Throws ProjectError saying why.
  */
@@ -721,6 +740,9 @@ export interface ProjectReport {
   kept: string[];
   /** plain-language list: "Python code (2 layers)", "names (file author, annotators, display names)", ... */
   contains: string[];
+  /** what decides whether this page opens the file again (wontOpen): decoded label bytes, and the length of the largest label document */
+  labelBytes: number;
+  json: number;
 }
 
 export interface LabelSummary {
@@ -1073,6 +1095,8 @@ export async function buildProject(
   const summaries: LabelSummary[] = [];
   const kept: string[] = [];
   let namedDocs = false;
+  let labelBytes = 0;
+  let json = 0;
   let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
@@ -1083,9 +1107,11 @@ export async function buildProject(
     } catch (e) {
       throw new ProjectError(`label document ${name}: ${(e as Error).message}`);
     }
-    const errs = validateLabelDoc(JSON.parse(text), name, 'inline');
+    const parsed: unknown = JSON.parse(text);
+    const errs = validateLabelDoc(parsed, name, 'inline');
     if (!NAME.test(name)) errs.unshift(`label document name ${JSON.stringify(name)}: ${NAME_RULE} required`);
     if (errs.length) throw new ProjectError(errs);
+    labelBytes += labelDocBytes(parsed as LabelDocJson);
     if (!includeNames) await anonymize(tree, created);
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const file = chunkEntry(name, set, an, k);
@@ -1096,7 +1122,9 @@ export async function buildProject(
     for (const a of labelArrays(tree)) setMember(a, 'encoding', { t: 'str', v: 'zlib' }); // also arrays without chunks, as Python writes
     const entry = `labels/${name}/document.json`;
     const out = stringifyJsonText(tree);
-    entries.push({ name: entry, data: enc.encode(out) });
+    const data = enc.encode(out);
+    json = Math.max(json, data.length);
+    entries.push({ name: entry, data });
     labels.push({ name, entry });
     const saved = JSON.parse(out) as LabelDocJson;
     summaries.push(summarizeLabels(name, saved));
@@ -1169,7 +1197,18 @@ export async function buildProject(
   return {
     manifest,
     entries,
-    report: { runs: runs.length, pythonRuns, strippedLayers: stripped, labels: summaries, editorCode: !!editor, names, kept, contains },
+    report: {
+      runs: runs.length,
+      pythonRuns,
+      strippedLayers: stripped,
+      labels: summaries,
+      editorCode: !!editor,
+      names,
+      kept,
+      contains,
+      labelBytes,
+      json,
+    },
   };
 }
 
