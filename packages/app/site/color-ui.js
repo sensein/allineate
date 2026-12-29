@@ -132,19 +132,23 @@ export function installColor(o) {
   }
   function look() {
     const h = hook(), { im, beside } = aim(), sets = !im && h && h.sets && h.sets.on ? h.sets : null, pic = sets && sets.picture(), key = im ? im.id : pic ? `${slab.key} ${pic.role}` : slab.key; view = null; waits = ''; if (key !== opened) { opened = key; said.textContent = ''; before = null; channel = null; choosing = false; } if (!h) return; if (pic) return lookPicture(h, pic, key); if (!im) return lookSlab(h, sets);
+    view = ofFile(h, im, beside);
+  }
+  /** an opened image with the settings of its layers; null: nothing to set yet, or drawn in a way of its own */
+  function ofFile(h, im, beside) {
     const layers = new Map(h.core.layers().filter((l) => l.type === 'image').map((l) => [l.name, l])), layerOf = (c) => layers.get(beside < 0 ? apartName(c) : besideName(beside, c)), z = Math.max(0, Math.min(im.size[0] - 1, o.plane()));
     if (im.rgb && !im.apart) {
-      const l = layerOf(0); if (!l || !isColorShader(l.shader)) return;
+      const l = layerOf(0); if (!l || !isColorShader(l.shader)) return null;
       const at = isColorStack(im) ? z : 0, slot = colorSetOf(im, at), named = contrastsOf(im).length > 1, r = { layer: l.name, shown: l.visible !== false, controls: l.shaderControls || {}, name: named ? colorSetName(im, slot) : plainName(im), of: named ? 'all images of this contrast' : isColorStack(im) ? 'all images' : '' };
-      view = { h, im, beside, z: at, set: slot, rows: [r], row: r }; return;
+      return { h, im, beside, z: at, set: slot, rows: [r], row: r };
     }
-    if (h.openedAs(beside) === undefined) return;                                // its brightness is being read
+    if (h.openedAs(beside) === undefined) return null;                           // its brightness is being read
     const n = Math.min(im.channels.length, FILE_CHANNELS_MAX), all = im.channels.slice(0, n).flatMap((c, i) => {
       const l = layerOf(im.apart ? i : 0); if (!l || !isGrayShader(l.shader)) return [];
       const at = im.apart ? { channel: 0, channels: 1 } : { channel: i, channels: n }, controls = l.shaderControls || {}, display = grayDisplay(controls, at, im.dtype);
       return [{ channel: i, layer: l.name, at, controls, display, track: grayTrack(controls, at, im.dtype), shown: l.visible !== false && display.show, name: n > 1 ? c.name : plainName(im), of: '' }];
     });
-    if (all.length) view = { h, im, beside, z, rows: all, row: all.find((r) => r.channel === channel) || all[0] };
+    return all.length ? { h, im, beside, z, rows: all, row: all.find((r) => r.channel === channel) || all[0] } : null;
   }
   /** a picture beside the stains; the set of views keeps its settings (picture-look.ts) */
   function lookPicture(h, pic, key) {
@@ -264,26 +268,30 @@ export function installColor(o) {
   function lone(h) {
     if (h.sets && h.sets.on) {
       const { stains, pictures } = h.sets.lone();
-      return [...stains.map(stainAt), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
+      return [...(!o.image() ? stains.map(stainAt) : stains.length ? ownImage(h) : []), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
         run() {
           if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { of, ...found } = w;
           given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, ...found }))); return w;
         } }))];
     }
     if (!view || h.imageState() !== 'shown') return [];
-    const { im, z, rows: rs } = view; if (view.slab) { const on = rs.filter((r) => r.shown); return on.length === 1 && on[0].own.kind !== 'custom' ? [stainAt(on[0].layer)] : []; }
-    if (im.beside && im.beside.length || view.beside >= 0) return [];
-    const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma });
-    if (isColor(view)) {                                                        // a stack has settings for each contrast: each one once, when it is first on screen
-      const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
-      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w), ground: w.ground }, slot); return w; } }; });
+    if (view.slab) { const on = view.rows.filter((r) => r.shown); return on.length === 1 && on[0].own.kind !== 'custom' ? [stainAt(on[0].layer)] : []; }
+    return view.im.beside && view.im.beside.length || view.beside >= 0 ? [] : ownImage(h);
+  }
+  /** the opened image, alone on the page or in a view beside others: its settings are those of its layers, whatever the panel is about */
+  function ownImage(h) {
+    const im = o.image(), now = () => (o.image() === im && hook() === h ? ofFile(h, im, -1) : null), v = now(); if (!v) return [];
+    const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma }), write = (layer, shaderControls) => { h.core.patchLayer(layer, { shaderControls }); look(); render(); };
+    if (isColor(v)) {                                                           // a stack has settings for each contrast: each one once, when it is first on screen
+      const q = h.views && h.views.on ? h.views.info() : null, planes = q && q.on ? [v.z, ...q.views.map((p) => p.plane)] : [v.z];
+      return planes.map((p) => { const slot = colorSetOf(im, p), key = `contrast ${slot}`, open = (t) => isAsStored(colorDisplay(t.row.controls, slot)); return { key, open: open(v), async run() { const w = await h.colorLook({ plane: p, whole: true }), t = now(); if (!w || !t || !open(t) || start.done.has(key)) return w; write(t.row.layer, withColorDisplay(t.row.controls, { ...NEUTRAL, ...range(w), ground: w.ground }, slot)); return w; } }; });
     }
-    const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
-    const { channel: c, at, layer } = on[0]; if (!was) return [{ key: `channel ${c}`, open: false }];   // a link or a file set it
+    const on = v.rows.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
+    const { channel: c, at } = on[0], key = `channel ${c}`; if (!was) return [{ key, open: false }];   // a link or a file set it
     const first = grayDisplay(was[im.apart ? c : 0], at, im.dtype), open = (d) => ['black', 'white', 'gamma', 'brightness', 'contrast'].every((k) => d[k] === first[k]);
-    return [{ key: `channel ${c}`, open: open(on[0].display), async run() {
-      const w = await h.grayLook({ plane: z, channel: c, whole: true }); look(); const r = view && view.im === im && view.rows.find((q) => q.channel === c); if (!w || !r || !open(r.display) || start.done.has(`channel ${c}`)) return w;
-      patch(layer, { shaderControls: withGrayDisplay(r.controls, { ...NEUTRAL, ...range(w) }, at, im.dtype) }); return w; } }];
+    return [{ key, open: open(on[0].display), async run() {
+      const w = await h.grayLook({ plane: v.z, channel: c, whole: true }), t = now(), r = t && t.rows.find((q) => q.channel === c); if (!w || !r || !open(r.display) || start.done.has(key)) return w;
+      write(r.layer, withGrayDisplay(r.controls, { ...NEUTRAL, ...range(w) }, at, im.dtype)); return w; } }];
   }
   const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), auto: slab.isAuto(layer), run: () => slab.autoOpening(layer, () => !start.done.has(`stain ${layer}`)) });
   function begin() { const id = o.number(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, asked: false, done: new Set(), gave: new Set(), since: {}, empty: {}, tries: 0 }); return id; }
