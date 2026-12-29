@@ -9,7 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
-import { openData } from './controls.mjs';
+import { arrangeBy, arranged, openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -80,7 +80,7 @@ const visible = (p, s) => p.evaluate((q) => { const e = document.querySelector(q
 const shows = (p, n) => until(p, (a) => { const c = window.__shell && window.__shell.current; return !!(c && c.image && c.drawn && c.image.files[0].dandi.asset === a); }, id(n));
 
 // 1. the link of a featured dataset: its list, with what it is and how to cite it
-const p = await fresh(listLink({ group: ['contrast'], filter: { dataset: '000001' } }));
+const p = await fresh(listLink({ by: ['contrast', 'position'], filter: { dataset: '000001' } }));
 check('a link with a dataset opens the list of that dataset', await until(p, () => document.querySelectorAll('#hw-ex-list > li').length === 7) && (await cards(p)).filter((k) => k[0] !== '#').every((k) => k.startsWith('000001:')) && await p.inputValue('#hw-ex-set') === '000001' && await visible(p, '#hw-ex-list'), (await cards(p)).join(' | '));
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
 check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
@@ -96,18 +96,19 @@ const line = () => p.evaluate(() => getComputedStyle(document.getElementById('hw
 check('the order says that the data state it', (await p.textContent('#hw-ex-order-note')) === 'As the data state it for M1.', await p.textContent('#hw-ex-order-note'));
 check('a list that cannot be read is left out, and the page says so', /The list of Broken list could not be read/.test(await p.textContent('#hw-ex-said')), await p.textContent('#hw-ex-said'));
 
-check('the filters of the link are named while the panel is closed', !(await visible(p, '#hw-ex-set')) && (await p.textContent('#hw-ex-active')) === 'Made-up sections · by stain · along the brain', await p.textContent('#hw-ex-active')); await p.click('#hw-ex-filter');
+check('the filters of the link are named while the panel is closed', !(await visible(p, '#hw-ex-set')) && (await p.textContent('#hw-ex-active')) === 'Made-up sections', await p.textContent('#hw-ex-active')); await p.click('#hw-ex-filter');
 
 // 2. what only Neuroglancer opens
 const ng = await p.$$eval('#hw-ex-list .hw-ex-card[data-stain="DAPI"]', (l) => l.map((e) => ({ thumb: e.querySelector('a.hw-ex-thumb')?.href, link: e.querySelector('.hw-ex-out a')?.href, rel: e.querySelector('.hw-ex-out a')?.rel, text: e.querySelector('.hw-ex-out')?.textContent, open: !!e.querySelector('.hw-ex-open') })));
 check('an image that this page cannot open yet has a link instead of a button, and says why', ng.length === 2 && ng.every((x) => x.thumb === NG && x.link === NG && /noopener/.test(x.rel) && x.text === 'Opens in Neuroglancer ↗ It has 40 channels.' && !x.open), JSON.stringify(ng[0])); await p.screenshot({ path: path.join(SHOTS, 'explore_datasets.png') });
-await p.selectOption('#hw-ex-group', ''); check('ungrouped: one card for the stains of a section, opened with the stain that can be', (await p.$$eval('#hw-ex-list > li', (l) => l.map((e) => `${e.dataset.sample} ${e.dataset.stain}`))).join() === '1 Nissl,2 Nissl,3 Nissl,4 DAPI');
+check('only what tells the images apart is offered: one subject is no choice', await p.click('#hw-ex-by .arr-add').then(() => p.$$eval('#hw-ex-by .arr-menu button', (l) => l.map((e) => e.textContent).join())) === 'Section'); await p.keyboard.press('Escape');
+await arrangeBy(p, 'contrast', 'Remove'); check('without headings: one card for the stains of a section, opened with the stain that can be', (await p.$$eval('#hw-ex-list > li', (l) => l.map((e) => `${e.dataset.sample} ${e.dataset.stain}`))).join() === '1 Nissl,2 Nissl,3 Nissl,4 DAPI');
 
 // 3. two datasets with a subject of the same name
-await p.selectOption('#hw-ex-set', ''); await p.selectOption('#hw-ex-group', 'subject'); await p.fill('#hw-ex-text', 'M1 1'); const two = await cards(p);
+await p.selectOption('#hw-ex-set', ''); await arrangeBy(p, '', 'Subject'); await p.fill('#hw-ex-text', 'M1 1'); const two = await cards(p);
 check('the same subject name in two datasets: two groups, named by their dataset', two.join() === '# M1 (Made-up sections) 1 sample,000001:M1/1,# M1 (Other sections) 1 sample,000002:M1/1', two.join(' | '));
-await p.selectOption('#hw-ex-group', 'dataset'); await p.fill('#hw-ex-text', ''); check('datasets as groups, the built-in one first', (await cards(p)).filter((k) => k[0] === '#').map((k) => k.replace(/ \d+ samples?$/, '')).join() === '# Light sheet imaging of the human brain,# Made-up sections,# Other sections');
-await p.selectOption('#hw-ex-group', ''); await p.selectOption('#hw-ex-set', '000001');
+await p.fill('#hw-ex-text', ''); await arrangeBy(p, 'subject', 'Change to: Dataset'); check('datasets as groups, the built-in one first', (await cards(p)).filter((k) => k[0] === '#').map((k) => k.replace(/ \d+ samples?$/, '')).join() === '# Light sheet imaging of the human brain,# Made-up sections,# Other sections');
+await arrangeBy(p, 'dataset', 'Remove'); await p.selectOption('#hw-ex-set', '000001');
 
 // 4. open one, and step on
 await p.click('#hw-ex-list .hw-ex-card[data-sample="1"] .hw-ex-open');
@@ -138,16 +139,16 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
 
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
 const link = await p.evaluate(() => window.__shell.shareUrl()), carried = viewIn(link).ui.explore;
-check('the link carries the filter', JSON.stringify(carried) === '{"group":[],"order":"position","filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
+check('the link carries the filter', JSON.stringify(carried) === '{"by":["position"],"filter":{"dataset":"000001"}}', JSON.stringify(carried)); await p.context().close();
 const q = await fresh(link);
 check('... and opens the image with the thumbnails of that dataset beside it, the current one marked', await shows(q, 3) && await q.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwList === 'thumbs') && await until(q, () => document.querySelectorAll('#hw-ex-list > li').length === 4 && document.querySelector('#hw-ex-list [aria-current]')?.dataset.key === '000001:M1/3', null, 30000), await q.evaluate(() => JSON.stringify([document.body.dataset.hwMode, document.body.dataset.hwList, document.querySelectorAll('#hw-ex-list > li').length])));
 check('what the list says about the image is not taken for a change by the link', !(await visible(q, '#imagenote')));
 check('the width that the person chose is not changed by it', await q.evaluate(() => localStorage.getItem('hw-explore-panel')) === null); await q.screenshot({ path: path.join(SHOTS, 'explore_datasets_link.png') }); await q.context().close();
 
 // 6. a filter that the list does not have
-const o = await fresh(listLink({ filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
+const o = await fresh(listLink({ group: ['contrast'], order: 'date', filter: { dataset: '000001', contrast: 'Golgi' } })); await until(o, () => document.querySelectorAll('#hw-ex-stain option').length > 2);
 check('a stain that the list does not have: said, and it can be taken off', await o.evaluate(() => document.getElementById('hw-ex-stain').selectedOptions[0].textContent) === 'Golgi (not in this list)' && (await cards(o)).length === 0 && await o.isEnabled('#hw-ex-clear'), await o.textContent('#hw-ex-count'));
-await o.click('#hw-ex-clear'); await until(o, () => document.querySelectorAll('#hw-ex-list > li').length > 170);   // the slabs are listed only now
+check('a link of the form before #269 opens with the order that the list starts with', (await arranged(o)) === 'Along the brain', await arranged(o)); await o.click('#hw-ex-clear'); await until(o, () => document.querySelectorAll('#hw-ex-list > li').length > 170);   // the slabs are listed only now
 check('Clear shows every sample of every dataset', (await cards(o)).length > 170 && (await cards(o)).includes('000002:M1/1')); await o.context().close();
 // 7. the photo of a slab: an image of the same sample, upright, with its scale, and annotated like any other
 { const h = await fresh(listLink({ filter: { dataset: '000108', text: 'MITU01 90' } })); await until(h, () => !!document.querySelector('#hw-ex-list .hw-ex-stain[data-stain="photo"]'));

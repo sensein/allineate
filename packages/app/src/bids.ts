@@ -1,5 +1,5 @@
 // What BIDS names and side files say about an image (issue #269), as the properties of a collection (core collection.ts). Pure.
-import type { Properties, PropertyInfo } from '@allineate/core';
+import type { PropertyInfo } from '@allineate/core';
 
 export const IMAGE_PROPERTIES: readonly PropertyInfo[] = [
   { key: 'subject', label: 'Subject', type: 'text' },
@@ -101,15 +101,3 @@ export function inheritedFrom(image: string, files: readonly string[]): string[]
 /** natural order: "s2" before "s10" */
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 export const byName = (a: string, b: string): number => natural.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
-/** items in the order of a property, then by path; items without it come last */
-export function ordered<T extends { path: string; props: Properties }>(items: readonly T[], key: string | null): T[] {
-  const v = (t: T) => (key ? t.props[key] : undefined);
-  return [...items].sort((a, b) => {
-    const x = v(a);
-    const y = v(b);
-    if (x !== undefined && y !== undefined && x !== y)
-      return typeof x === 'number' && typeof y === 'number' ? x - y : byName(String(x), String(y));
-    if ((x === undefined) !== (y === undefined)) return x === undefined ? 1 : -1;
-    return byName(a.path, b.path);
-  });
-}

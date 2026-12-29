@@ -1,7 +1,7 @@
 // What a stack of sections needs to know about each image (issue #269): which section it shows, in which contrast, and where along the
 // cut. Read from names where they say it, from a pattern the person gives, or typed. Pure.
 import type { PlaneInfo } from '@allineate/core';
-import { byName, stemOf } from './bids.js';
+import { stemOf } from './bids.js';
 
 export interface Facts {
   section?: string | undefined;
@@ -165,26 +165,6 @@ export function positionsFrom(sections: readonly (string | undefined)[], um: num
   if (!n.length || n.some(Number.isNaN)) return null;
   const first = n.reduce((a, b) => Math.min(a, b));
   return n.map((v) => +((v - first) * um).toFixed(6));
-}
-
-/** Order for a stack: by position (where the data state an order: by that), section or contrast, and within the same one by the other two, then by path. */
-const TIES: Record<string, readonly (FactKey | 'order')[]> = {
-  position: ['order', 'position', 'section', 'contrast'],
-  section: ['section', 'position', 'contrast'],
-  contrast: ['contrast', 'position', 'section'],
-};
-export function inStackOrder<T extends { path: string; facts: Facts }>(items: readonly T[], key: string): T[] {
-  const keys = TIES[key] ?? [];
-  return [...items].sort((a, b) => {
-    for (const k of keys) {
-      const [x, y] = [a.facts[k], b.facts[k]];
-      if (x === y) continue;
-      if (x === undefined || y === undefined) return x === undefined ? 1 : -1;
-      const d = typeof x === 'number' && typeof y === 'number' ? x - y : byName(String(x), String(y));
-      if (d) return d;
-    }
-    return byName(a.path, b.path);
-  });
 }
 
 /** The planes of a stack with what the person said about them; an empty answer takes away what a name said. */
