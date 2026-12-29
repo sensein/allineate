@@ -88,14 +88,17 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     if (!to || heard === to) return;
     heard = to;
     let from: [number, number] | null = null;
-    const moved = (e: PointerEvent) => !!from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > STILL;
+    const moved = (e: MouseEvent) => !!from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > STILL;
     // moved away once, it stays a drag when it comes back
     to.addEventListener('pointermove', (e: PointerEvent) => void (moved(e) && (from = null)), { capture: true, passive: true });
     to.addEventListener('pointercancel', () => void (from = null), true);
-    const over = () => {
-      const m = o.core()?.viewer.mouseState;
+    const over = (atOnce = false) => {
       const now = o.core();
-      return m?.active && now ? xyz(now, m.position) : null;
+      const m = now?.viewer.mouseState;
+      if (atOnce) m?.updateUnconditionally?.();
+      if (!now || !m?.active) return null;
+      const exact = m.unsnappedPosition;
+      return xyz(now, exact?.length === m.position.length ? exact : m.position);
     };
     to.addEventListener('pointermove', () => ((look = () => (under = over())), requestAnimationFrame(refresh)), {
       capture: true,
@@ -114,12 +117,12 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       true,
     );
     to.addEventListener(
-      'pointerup',
-      (e: PointerEvent) => {
+      'click', // after the viewer heard of the last move
+      (e: MouseEvent) => {
         const still = from && !moved(e);
         from = null;
         const s = still && !busy && o.opens() ? o.now() : null;
-        const at = s?.image && over();
+        const at = s?.image && over(true);
         const it = s?.image && stackOf(s.image.paths);
         const core = o.core();
         if (at && it && core) void openAt(it.stack, it.list, s.image!, core, at);
