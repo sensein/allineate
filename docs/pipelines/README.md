@@ -58,7 +58,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | **3. Prepare** | | | | |
 | 3a Strips: cut and brightness | A `seams/measure.py`, `build_joins.py`, `seams/light.py` | strips, list of places → `joins.json` | Settings | address, chunk size, number type, held-out list. The list of places comes from 4a |
 | 3b Images lost inside a strip | L `scenes/gaps.py`, `runs.py`, `accept.py` | strips → place of each run of images | Trials | second version (`runs.py`) counts. The first (`gaps.py`) put many gaps in the wrong place |
-| 3c Even light | A `src/hwseg/illumination.py`, `illumination_fields.py` | slab → small field, for viewing only | Settings | address, held-out list, exceptions set by eye |
+| 3c Even light | A `src/allineate/illumination.py`, `illumination_fields.py` | slab → small field, for viewing only | Settings | address, held-out list, exceptions set by eye |
 | 3d Tissue masks and pieces | M `atlas/reduce.py`, `masks.py`, `pieces.py`, `bf2df.py`, `bf_pieces.py` | sections → masks | Settings | section numbers; three scripts for single sections |
 | **4. Register** | | | | |
 | 4a Strip to strip | L | strips → `strip_corrections.tsv` | Trials | the page uses list 3.4 |
@@ -72,7 +72,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | 5c Gray and white matter from the image | A `pipelines/levelsets/` | slab → surfaces | Trials | not used for any final label |
 | **6. Overview and links** | | | | |
 | 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md), `stack_volume.py` | slabs, matrices → volume | Trials | the public volumes were made with earlier versions of `pieces.py` and `stack_volume.py`, which now have settings. `pieces.py` needs two tables that are not public yet |
-| 6b Point in a slab ↔ in the MRI | A `src/hwseg/section_transform.py`, `places.py` | matrix, point → point | General | library |
+| 6b Point in a slab ↔ in the MRI | A `src/allineate/section_transform.py`, `places.py` | matrix, point → point | General | library |
 | 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `demo/stack-slabs.json` |
 | 6d Volume of all sections | M `atlas/vol3d.py` | sections → volume for the fit | Settings | left-out section; not published |
 | **7. BIDS and DANDI** | | | | |

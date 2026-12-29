@@ -4,8 +4,8 @@
   python scripts/model_gates/report.py --apply    # also write the decided statuses into demo/models/registry.json
   python scripts/model_gates/report.py --check    # exit 1 if any generated file (or a registry status) is out of date (used by pytest)
 
-Input: docs/models/gates/content.json, written by the evaluation harness (python -m hwseg.evaluate run ... --gate-content docs/models/gates/content.json
---gate-model-id ID; mapping in src/hwseg/evaluate/report.py). It is not there until a model has been through the gates. docs/models/eval/<id>/card-section.md,
+Input: docs/models/gates/content.json, written by the evaluation harness (python -m allineate.evaluate run ... --gate-content docs/models/gates/content.json
+--gate-model-id ID; mapping in src/allineate/evaluate/report.py). It is not there until a model has been through the gates. docs/models/eval/<id>/card-section.md,
 when present, is appended to the card.
 Decision rule (issue #6): every gate passes -> stable; anything else (a failing or unmeasured gate) -> experimental. The gates coverage and time have no
 tool now: theirs measured the programs that were taken out (issue #646). They stay "not run", so no model becomes stable before they are measured again."""
@@ -16,12 +16,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from hwseg.registry import check_registry  # noqa: E402
+from allineate.registry import check_registry  # noqa: E402
 
 GATES = ROOT / "docs/models/gates"
 CARDS = ROOT / "docs/models/cards"
 STATUS = ROOT / "docs/models/STATUS.md"
-EVAL = ROOT / "docs/models/eval"            # <id>/card-section.md written by python -m hwseg.evaluate (issue #16)
+EVAL = ROOT / "docs/models/eval"            # <id>/card-section.md written by python -m allineate.evaluate (issue #16)
 REG = ROOT / "demo/models/registry.json"
 GATE_NAMES = ("coverage", "detects_something", "empty", "intensity", "levels", "time")
 
@@ -108,7 +108,7 @@ def status_md(reg, reps):
           "- the Neurodesk reference models `nd_cellpose`, `nd_stardist`, `nd_cellfinder`, and `nd_vesselboost`: the page ran at most 36 tiles of a view that needs",
           "  several hundred.", "",
           "## What the gates measure", "",
-          "- **detects something / empty / intensity / levels**: `python -m hwseg.evaluate`, see [EVALUATION.md](EVALUATION.md)."
+          "- **detects something / empty / intensity / levels**: `python -m allineate.evaluate`, see [EVALUATION.md](EVALUATION.md)."
           f" Empty views ({', '.join(G['empty'].get('views', []))}): foreground fraction <= {G['empty']['max_foreground_fraction']}."
           f" Intensity ({', '.join(G['intensity'].get('transforms', []))}): IoU >= {G['intensity']['min_iou']} and density ratio in {G['intensity']['density_ratio']}."
           f" Levels: the same physical region at two adjacent pyramid levels, density ratio in {G['levels']['density_ratio']}.",

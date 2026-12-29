@@ -5,7 +5,7 @@
 // writer breaks this test.
 // After a deliberate change, rewrite the file with WRITE_RUN_PARAM_FIXTURES=1 (then prettier) and say so in the pull request.
 import fs from 'node:fs';
-import { imageSource, SegmentationStore, type LayerSpec } from '@hwseg/core';
+import { imageSource, SegmentationStore, type LayerSpec } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
   boxAt,

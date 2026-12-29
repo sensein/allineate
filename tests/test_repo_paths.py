@@ -14,6 +14,9 @@ PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|
                   r"\.(?:json|mjs|js|py|sh|md|ts|yaml|yml|html|npz|csv\.gz))(?![\w/])")
 # named on purpose although absent: outputs a script writes, and files of planned work that docs announce
 NOT_FILES = {
+    # the Python package until December 2026 (#646), named where a record says which file of an older commit made it
+    "src/hwseg/labels.py", "src/hwseg/illumination.py", "src/hwseg/section_transform.py",
+    "src/hwseg/train/context.py",
     "demo/channels-ui.js",                           # in PR #52 (issue #18), cited by docs/design/UI-MODES.md
     "packages/app/src/modes.ts",                     # step 1 of docs/design/UI-MODES.md
     "scripts/deploy_pages.sh",                       # the retired branch deploy (#72), named by REVIEW, DEPLOY and its absence test
@@ -22,13 +25,13 @@ NOT_FILES = {
     # taken out with the programs with hand-written weights (#646), named by the dated docs/security/REVIEW.md and docs/hierarchical/SPEC.md
     "demo/hier.js", "demo/test/golden_hier.json", "docs/models/gates/coverage.json", "docs/models/gates/gpu_time.json",
     "scripts/model_gates/gpu_time.mjs", "tests/test_hier.py",
-    "docs/models/gates/content.json",                # written by the evaluation harness (hwseg.evaluate --gate-content), none yet
+    "docs/models/gates/content.json",                # written by the evaluation harness (allineate.evaluate --gate-content), none yet
     # planned files named by the design proposals in docs/design/ (merged as proposals, not built yet)
     "docs/project/SCHEMA.md",                        # docs/design/SANDBOX.md (#66)
     "demo/sandbox/py.html",                          # docs/design/SANDBOX.md (#66)
     "demo/test/py_sandbox_test.mjs",                 # docs/design/SANDBOX.md (#66)
     "tests/test_merge_gold.py",                      # docs/design/ANNOTATION-MERGE.md (#25)
-    "src/hwseg/merge.py",                            # docs/design/ANNOTATION-MERGE.md (#25; PR #63)
+    "src/allineate/merge.py",                            # docs/design/ANNOTATION-MERGE.md (#25; PR #63)
     "docs/signaling.md",                             # docs/design/P2P-COLLAB.md (#24)
     "docs/identity.md",                              # docs/design/P2P-COLLAB.md (#24)
     "docs/roles.md",                                 # docs/design/P2P-COLLAB.md (#24)
@@ -39,7 +42,7 @@ FIXTURES = {
     "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
     "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
     # made-up files, for the rule that says which changes need no browser test
-    "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/design/mockups/annotate.html", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/hwseg/data.yaml",
+    "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/design/mockups/annotate.html", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/allineate/data.yaml",
                                        "tests/run.sh", "tests/test_new.py", "demo/README.md", "demo/note.md", "packages/core/README.md", "scripts/README.md"},
     "demo/test/watchdog_test.mjs": {"demo/test/hang_test.mjs", "demo/test/quick_test.mjs", "demo/test/hang.mjs",
                                     "scripts/hang_test.mjs"},    # child scripts written into a temporary directory
@@ -52,7 +55,7 @@ FIXTURES = {
 def built():
     """What `npm run build` and scripts/sync_browser_py.sh write into demo/. It is not in the repository (issue #646)."""
     names = re.findall(r"'(demo/[\w./-]+)'", (ROOT / "scripts/build.mjs").read_text())
-    return {n for n in names if n.endswith(".js")} | {"demo/collections/index.json", "demo/py/hwseg/labels.py", "demo/py/hwseg/__init__.py"}
+    return {n for n in names if n.endswith(".js")} | {"demo/collections/index.json", "demo/py/allineate/labels.py", "demo/py/allineate/__init__.py"}
 
 
 def external(ref):
@@ -106,13 +109,13 @@ def test_the_exemptions_stay_narrow():
             assert not (ROOT / ref).exists(), f"{ref} is a real file now: drop it from FIXTURES"
     assert not list((ROOT / "src").rglob("*.ts")), "TypeScript under src/: external() can no longer tell Neuroglancer paths apart"
     assert not list((ROOT / "src").rglob("*.js")), "JavaScript under src/: external() can no longer tell Neuroglancer paths apart"
-    assert external("src/ui/voxel_editing.ts") and not external("src/hwseg/labels.py")
+    assert external("src/ui/voxel_editing.ts") and not external("src/allineate/labels.py")
     assert not external("packages/core/src/viewer.ts") and not external("scripts/src/x.ts")
 
 
 def test_the_path_scan_sees_the_references_it_checks():
     """Guards the scan itself: a known reference is found, and a stale one would be reported."""
-    assert "src/hwseg/labels.py" in PATH.findall((ROOT / "scripts/ci_browser_tests.py").read_text())
+    assert "src/allineate/labels.py" in PATH.findall((ROOT / "scripts/ci_browser_tests.py").read_text())
     assert PATH.findall("see scripts/regions_levels.py, weights/fable/make_blobs.py and docs/neurodesk/COMPARE.md.") == [
         "scripts/regions_levels.py", "weights/fable/make_blobs.py", "docs/neurodesk/COMPARE.md"]
     assert not (ROOT / "scripts/regions_levels.py").exists() and not (ROOT / "weights/fable").exists()

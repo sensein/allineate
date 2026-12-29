@@ -1,18 +1,18 @@
 // The project file (issue #22): one downloadable ZIP that holds a session's view, model runs, painted labels, traced shapes
 // (lines, polygons, freehand regions: label schema 1.2 annotations) and provenance, and reloads into the viewer. Pure: no
 // DOM, no Neuroglancer, no Pyodide. The page glue is demo/project-ui.js; the Python reader and writer is
-// src/hwseg/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
+// src/allineate/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
 //
 // Layout of the ZIP (entries stored, not compressed again):
-//   project.json                                 the manifest (schema hwseg.project, version 1.x)
-//   labels/<name>/document.json                  a label document (hwseg.labels, docs/labels/SCHEMA.md), its chunks moved out:
+//   project.json                                 the manifest (schema allineate.project, version 1.x)
+//   labels/<name>/document.json                  a label document (allineate.labels, docs/labels/SCHEMA.md), its chunks moved out:
 //   labels/<name>/chunks/<set>/<array>/<i.j.k>   one zlib stream per non-empty chunk (the bytes base64 holds in the JSON form)
 //   code/<sha256 prefix>.py, code/editor.py      Python code, each with its SHA-256 in the manifest; never run on load
 //
 // The Neuroglancer state is stored without the tracing module's own layers (its labels are the label document) and with
 // every model-run layer's source replaced by `run:<n>`, an index into `model_runs`: the run parameters live in one place,
 // and Python code is never inside the view state. Loading rebuilds the layer URLs from the runs (resolveView).
-import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@hwseg/core';
+import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@allineate/core';
 import { commentsIn, commentsText, earlierIn, earlierText } from './comments.js';
 import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText, toJsonNode, type JsonNode } from './jsontext.js';
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
@@ -20,13 +20,13 @@ import { sanitizeLabel, type ShapeLabel } from './trace.js';
 
 export { writeZip } from './zip.js';
 
-export const PROJECT_SCHEMA = 'hwseg.project';
+export const PROJECT_SCHEMA = 'allineate.project';
 export const PROJECT_VERSION = '1.1.0';
-export const LABELS_SCHEMA = 'hwseg.labels';
-/** the newest label schema that this page reads (hwseg.labels SCHEMA_VERSION; a test compares them) */
+export const LABELS_SCHEMA = 'allineate.labels';
+/** the newest label schema that this page reads (allineate.labels SCHEMA_VERSION; a test compares them) */
 export const LABELS_VERSION = '1.6.0';
 /**
- * the oldest label schema that this page opens (hwseg.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
+ * the oldest label schema that this page opens (allineate.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
  * and separate pieces), and there is no release before it, so an older file is refused with a message and left as it is
  */
 export const LABELS_OLDEST = '1.4.0';
@@ -37,7 +37,7 @@ export const PROJECT_SUFFIX = '.allineate.zip';
 /**
  * Caps the page's reader enforces (security review #26: total size, entry count, compression ratio, code size). The
  * label-document caps (label sets to points per outline) also apply to label files ("Load labels", issue #77) and are the
- * numbers of hwseg.labels.LIMITS in Python, except labelBytes: 256 MiB in the page, 2 GiB in hwseg offline.
+ * numbers of allineate.labels.LIMITS in Python, except labelBytes: 256 MiB in the page, 2 GiB in allineate offline.
  * docs/project/SCHEMA.md lists them all.
  */
 export const PROJECT_LIMITS = {
@@ -56,12 +56,12 @@ export const PROJECT_LIMITS = {
   /**
    * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
    * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
-   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   * otherwise ask it for gigabytes. allineate reads up to 2 GiB offline (allineate.labels.LIMITS).
    */
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 200000,
-  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as hwseg.labels LIMITS.records */
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as allineate.labels LIMITS.records */
   goneRecords: 200000,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
@@ -186,7 +186,7 @@ export interface ArrayJson {
 
 /**
  * A project read from a file: the manifest, its label documents in JSON form (chunks inline again; `text` is the document as
- * written, numbers exactly as the file has them, ready for hwseg.labels; `doc` the same parsed) and its code.
+ * written, numbers exactly as the file has them, ready for allineate.labels; `doc` the same parsed) and its code.
  */
 export interface Project {
   manifest: ProjectManifest;
@@ -211,8 +211,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Longest name of a label set or label document: letters, digits, `_` and `-`, 1 to SET_NAME_MAX characters. Set names
- * are path segments of chunk entries. hwseg.labels.SET_NAME_MAX is the same limit: the Python reader and writer
- * (hwseg.project) and the merge, whose `<task>__<author>` names must fit (hwseg.merge, issue #130), use it.
+ * are path segments of chunk entries. allineate.labels.SET_NAME_MAX is the same limit: the Python reader and writer
+ * (allineate.project) and the merge, whose `<task>__<author>` names must fit (allineate.merge, issue #130), use it.
  */
 export const SET_NAME_MAX = 64;
 const NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
@@ -405,10 +405,10 @@ export function validateManifest(m: unknown): string[] {
 }
 
 /**
- * Structural checks of label document `docName` (hwseg.labels, LABELS_OLDEST to LABELS_VERSION) in a project file or a
+ * Structural checks of label document `docName` (allineate.labels, LABELS_OLDEST to LABELS_VERSION) in a project file or a
  * label file; `form` says whether chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
  * sets, chunks, chunk shape, provenance records, annotations, points per outline). The deep checks (classes per task,
- * provenance of every voxel) are hwseg.labels'.
+ * provenance of every voxel) are allineate.labels'.
  */
 export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | 'entries', limits: Partial<ProjectLimits> = {}): string[] {
   const L = { ...PROJECT_LIMITS, ...limits };
@@ -550,10 +550,10 @@ export function checkLabelFileSize(bytes: number, name = 'the file', limits: Par
 }
 
 /**
- * A parsed label file, before anything decodes it: an hwseg.labels document in JSON form, or a 0.x JSON project holding one
+ * A parsed label file, before anything decodes it: an allineate.labels document in JSON form, or a 0.x JSON project holding one
  * as `labels`. Checks its nesting (jsonDepth, as for every JSON of a project), its structure and the caps of PROJECT_LIMITS
  * (validateLabelDoc), and the bytes its chunks decode to, from the declared shapes; returns the document. Each chunk is
- * then decompressed to exactly its size by hwseg.labels (Python, in the page), which also runs the deep checks. Throws
+ * then decompressed to exactly its size by allineate.labels (Python, in the page), which also runs the deep checks. Throws
  * ProjectError listing what is wrong.
  */
 export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}): LabelDocJson {
@@ -568,7 +568,7 @@ export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}):
 }
 
 const chunkEntry = (doc: string, set: string, array: string, key: string): string => `labels/${doc}/chunks/${set}/${array}/${key}`;
-/** Bytes of chunk `key` of an array, clipped to the array bounds (chunks are stored clipped, as hwseg.labels does). */
+/** Bytes of chunk `key` of an array, clipped to the array bounds (chunks are stored clipped, as allineate.labels does). */
 function chunkBytes(a: ArrayJson, key: string): number {
   const idx = key.split('.').map(Number);
   let n = BYTES[a.dtype] ?? 1;
@@ -673,7 +673,7 @@ export interface ProjectInput {
   /** the page's controls and the mode shown, as links store them (`ui`) */
   ui?: Record<string, unknown>;
   /**
-   * label documents in JSON form (the tracing module's export is named 'trace'). Prefer `text` (the JSON as hwseg.labels
+   * label documents in JSON form (the tracing module's export is named 'trace'). Prefer `text` (the JSON as allineate.labels
    * wrote it): its numbers are kept exactly, so the document's content hash still holds; `doc` goes through JSON.stringify.
    */
   labels?: ({ name: string; text: string } | { name: string; doc: LabelDocJson })[];
@@ -779,9 +779,9 @@ export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
 }
 
 /**
- * hwseg.labels' content hash of a label document (tree, chunks inline): SHA-256 of its canonical JSON without `version`
- * and `history`. Equal to `LabelDocument.content_hash()` for a document as hwseg.labels writes it (every document the
- * page exports); for a document hwseg.labels would normalize first (keys it drops, numbers it rewrites) the two differ.
+ * allineate.labels' content hash of a label document (tree, chunks inline): SHA-256 of its canonical JSON without `version`
+ * and `history`. Equal to `LabelDocument.content_hash()` for a document as allineate.labels writes it (every document the
+ * page exports); for a document allineate.labels would normalize first (keys it drops, numbers it rewrites) the two differ.
  */
 export async function labelContentHash(tree: JsonNode): Promise<string> {
   if (tree.t !== 'obj') throw new ProjectError('a label document must be an object');
@@ -789,19 +789,19 @@ export async function labelContentHash(tree: JsonNode): Promise<string> {
 }
 
 /**
- * The author of the version hwseg.labels records when it reads a document whose stored version held in another form (a
- * newer patch version of the label schema, say; issue #261; `REREAD_AUTHOR` in hwseg.labels). It names the library, not a person: a save
+ * The author of the version allineate.labels records when it reads a document whose stored version held in another form (a
+ * newer patch version of the label schema, say; issue #261; `REREAD_AUTHOR` in allineate.labels). It names the library, not a person: a save
  * without names keeps it, and it counts as no name.
  */
 export const REREAD_AUTHOR = LABELS_SCHEMA;
-/** The message of that version, as hwseg.labels writes it: the library's words, not free text. */
+/** The message of that version, as allineate.labels writes it: the library's words, not free text. */
 const REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
 
 /**
- * hwseg.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
+ * allineate.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
  * of the document with its own schema_version) and the history chain is unbroken: each version names the previous one's
  * hash as its parent and numbers one more, and the first has no parent. A version's hash covers the document as it was
- * written, so a document of another label schema version verifies here as it is; what hwseg.labels writes after reading it carries
+ * written, so a document of another label schema version verifies here as it is; what allineate.labels writes after reading it carries
  * the version recording that change (docs/labels/SCHEMA.md, "Versions and diffs").
  */
 export async function labelVersionHolds(tree: JsonNode): Promise<boolean> {
@@ -829,11 +829,11 @@ const ANON = 'anonymous';
 export const ANONYMIZED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
 /**
  * Provenance `params` keys that hold names (docs/project/SCHEMA.md, "Names"): `identity` holds the display name and the
- * original annotator that hwseg.merge records for an author layer (issue #129); `exported_annotator` is where earlier
+ * original annotator that allineate.merge records for an author layer (issue #129); `exported_annotator` is where earlier
  * drafts of the merge put the original annotator.
  */
 export const NAME_PARAMS: readonly string[] = ['identity', 'exported_annotator'];
-/** Provenance `params` keys of signed author logs (hwseg.merge, design #25 8.2): kept, so signatures still verify. */
+/** Provenance `params` keys of signed author logs (allineate.merge, design #25 8.2): kept, so signatures still verify. */
 export const SIGNING_PARAMS: readonly string[] = ['key', 'sig', 'log', 'head'];
 const MERGE_SEP = '__';
 const CANDIDATE_SET = 'candidate';
@@ -843,9 +843,9 @@ const CANDIDATE_SET = 'candidate';
  * (who drew a shape, label schema 1.1) and `properties.edited_by` (who edited a loaded shape, #254), the names in the records of a shape
  * (`by`; of its history also `author` and `from.annotator`, #451) and in the document's own `records` (label schema 1.5.0), the version author and
  * the history authors become "anonymous" (but REREAD_AUTHOR, the library), and the NAME_PARAMS keys leave provenance `params`
- * (a `params` left empty goes too, as hwseg.labels writes it). What stays is listed by keptIdentifiers. Names are content,
+ * (a `params` left empty goes too, as allineate.labels writes it). What stays is listed by keptIdentifiers. Names are content,
  * so the document's hash changes: when its version held before
- * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
+ * (allineate.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
 async function anonymize(tree: JsonNode, date: string): Promise<void> {
@@ -1200,7 +1200,7 @@ export function sniffProject(bytes: Uint8Array): 'zip' | 'project-json' | 'label
 }
 
 /**
- * A project 0.x (the draft single-JSON form of hwseg.labels.to_project: `neuroglancer_state`, `model_runs`, `labels`,
+ * A project 0.x (the draft single-JSON form of allineate.labels.to_project: `neuroglancer_state`, `model_runs`, `labels`,
  * `sources`) -> the inputs of a 1.0 project. Raw `virtual/seg` layers become model runs; free-form 0.x runs are kept as
  * runs without a layer.
  */
@@ -1252,7 +1252,7 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
   if (bytes.length > L.fileBytes) throw new ProjectError(`the file has ${bytes.length} bytes (limit ${L.fileBytes})`);
   const kind = sniffProject(bytes);
   if (kind === 'labels-json')
-    throw new ProjectError('this is a label file (hwseg.labels), not a project: load it with "Load labels" under Trace regions');
+    throw new ProjectError('this is a label file (allineate.labels), not a project: load it with "Load labels" under Trace regions');
   if (kind === 'project-json') {
     if (bytes.length > L.jsonBytes) throw new ProjectError(`the JSON project has ${bytes.length} bytes (limit ${L.jsonBytes})`);
     const text = strictUtf8(bytes);

@@ -1,5 +1,5 @@
 // What BIDS names and side files say about an image (issue #269), as the properties of a collection (core collection.ts). Pure.
-import type { Properties, PropertyInfo } from '@hwseg/core';
+import type { Properties, PropertyInfo } from '@allineate/core';
 
 export const IMAGE_PROPERTIES: readonly PropertyInfo[] = [
   { key: 'subject', label: 'Subject', type: 'text' },

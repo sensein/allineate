@@ -76,7 +76,7 @@ to write, and the questions left for the maintainers.
 - The prelude `demo/py/ng_prelude.py` imports `js` (line 8) and reaches the page through `window.__hwPy`
   (`read`, `segmentation`, `annotations`; `demo/ng-hook.js:266-291`).
 - The tracing tool (#42) uses the **same interpreter**: every stroke calls `ng.trace.fill_js`, label export calls
-  `ng.trace.document_js`, and label import `ng.trace.load_js`, with `hwseg.labels` written into Pyodide's file system
+  `ng.trace.document_js`, and label import `ng.trace.load_js`, with `allineate.labels` written into Pyodide's file system
   (`demo/trace-ui.js:49-60,217-229`).
 
 ### 2.2 Where code comes from
@@ -104,7 +104,7 @@ Python in the page can do anything the site's JavaScript can, through `js`:
   any source, any shader);
 - `fetch` any host that allows CORS, and install any wheel with micropip;
 - stay resident: modules persist across runs. Approved code can replace `ng.util.fill_polygon`, `ng.trace.document` or
-  `hwseg.labels` for the rest of the page's life, so later strokes and label exports (the gold-set path, #10) change
+  `allineate.labels` for the rest of the page's life, so later strokes and label exports (the gold-set path, #10) change
   without a visible sign. The `custom_fill` flag only notices a replaced `ng.trace.fill` (`demo/py/ng_prelude.py:300`);
 - freeze the tab: a loop that never ends blocks the Neuroglancer page's main thread, and there is no way to stop it short
   of closing the tab.
@@ -246,7 +246,7 @@ The tracing tool (#42) runs the page's **own** Python with the page's own inputs
 (section 2.3), and it should not depend on the person's code either, except through the documented custom fill.
 
 - Step 1 (with the sandbox): tracing gets a worker `trace` in the same frame, loaded with the prelude and
-  `hwseg/labels.py` (written to Pyodide's file system as `withLabels` does today). No user code ever runs in it. Its
+  `allineate/labels.py` (written to Pyodide's file system as `withLabels` does today). No user code ever runs in it. Its
   results (a mask with its box, label JSON) are checked by the page like any other sandbox result.
 - Custom fill (`ng.trace.fill = my_fill` in the Python panel, `demo/py/ng_prelude.py:152-161`) stays a feature: when the
   person's code sets it, the `own` worker tells the page, and the page sends strokes to `own` instead of `trace`. The mask
@@ -271,7 +271,7 @@ unknown type never reaches the page).
 
 | `t` | Fields | Meaning |
 |---|---|---|
-| `boot` | `worker`, `files` (section 8), `prelude`, `modules: {path: text}` (for example `hwseg/labels.py`), `limits` | start a worker |
+| `boot` | `worker`, `files` (section 8), `prelude`, `modules: {path: text}` (for example `allineate/labels.py`), `limits` | start a worker |
 | `run` | `worker`, `id`, `code`, `source: 'own' \| 'demo' \| 'link' \| 'project'`, `view?` (the saved view, for regeneration) | run code |
 | `reply` | `cid`, `ok`, `result` or `error` | answer to a `call` |
 | `file-reply` | `id`, `ok`, `bytes` or `error` | a Pyodide file or wheel (section 8) |

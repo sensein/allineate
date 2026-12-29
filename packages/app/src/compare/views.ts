@@ -16,7 +16,7 @@ import {
   type SlicePanelLike,
   type ViewerCore,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import {
   apply,
   compose,

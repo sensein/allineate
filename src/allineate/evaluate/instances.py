@@ -1,7 +1,7 @@
 """Instance detection against truth: one-to-one matching, precision / recall / F1 at a threshold, average precision
 over IoU thresholds, splits and merges, and counts per unit area or volume.
 
-Instances are integer label maps (0 = no instance), one id per object, as in ``hwseg.labels`` instance sets; a
+Instances are integer label maps (0 = no instance), one id per object, as in ``allineate.labels`` instance sets; a
 model's instances are the connected components of its predicted class (:func:`components`).
 
 - **Matching by IoU** (masks, :func:`match_iou`): a true and a predicted instance can be paired when their IoU is at
@@ -9,7 +9,7 @@ model's instances are the connected components of its predicted class (:func:`co
   of their IoUs. For thresholds of 0.5 and above, greedy matching by decreasing IoU is that optimum: instances within
   one label map are disjoint, so an instance overlaps at most one other with IoU > 0.5, and at IoU exactly 0.5 only
   as a star (two halves inside one instance) whose pairs all have IoU 0.5. Greedy then gives the same pairs and
-  numbers as ``hwseg.labels.instance_agreement``, which the training of the U-Net and the reference-agreement family
+  numbers as ``allineate.labels.instance_agreement``, which the training of the U-Net and the reference-agreement family
   use (tested). Below 0.5 the optimum comes from the Hungarian algorithm (``scipy.optimize.linear_sum_assignment``),
   run per connected group of candidate pairs.
 - **Matching by centroid distance** (point-like objects such as cells at coarse levels, :func:`match_points`):

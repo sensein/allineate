@@ -365,7 +365,7 @@ def test_gpu_bench_stops_when_the_guard_refuses(layout, tmp_path):
     guard = tmp_path / "guard.py"
     guard.write_text("import sys\nprint('GPU 1 is not in this job')\nsys.exit(1)\n")
     logs = tmp_path / "logs"
-    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "HWSEG_ALLOC_GUARD": str(guard)}
+    env = {**os.environ, "E2E_REPO": str(root), "E2E_LOG_DIR": str(logs), "SLURM_JOB_ID": "77", "ALLINEATE_ALLOC_GUARD": str(guard)}
     r = subprocess.run(["bash", str(ROOT / "scripts/slurm/gpu_bench.sbatch")], check=False, capture_output=True, text=True, env=env)
     log = _log_text(logs / "gpu-bench-77.log", "nothing was run")
     assert r.returncode == 1 and "refused this node: nothing was run" in log and "== the page" not in log

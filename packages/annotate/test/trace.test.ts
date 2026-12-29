@@ -451,7 +451,7 @@ describe('a panel that shows two axes', () => {
 
 describe('another pixel size for the same image (#269)', () => {
   const doc = (f: number) => ({
-    schema: 'hwseg.labels',
+    schema: 'allineate.labels',
     volume: { shape: [2, 10, 10], voxel_size_um: [1, 2 * f, 2 * f], origin_um: [0.5, f, f] },
     annotations: [
       {
@@ -511,7 +511,7 @@ describe('another pixel size for the same image (#269)', () => {
     ).toEqual([1, 1, 0]);
     expect([countTilted(JSON.parse(text)), countTilted(doc(1)), countTilted({})]).toEqual([1, 0, 0]);
   });
-  it('leaves outlines that are not rings as they are, for hwseg.labels to refuse, and does not throw on them', () => {
+  it('leaves outlines that are not rings as they are, for allineate.labels to refuse, and does not throw on them', () => {
     const plane = { axis: 'z', position_um: 1.5 };
     const bad = [
       { type: 'polyline', geometry: { plane, points_um: [[1.5, 2, 2]], rings_um: [5] } },

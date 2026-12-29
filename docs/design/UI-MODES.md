@@ -238,7 +238,7 @@ replaces the iframe; a mode switch must not call it).
 | View: position, zoom (`crossSectionScale`), orientation, plane | Neuroglancer state | kept. Zoom is kept as a scale (micrometres per pixel), not as a field of view: in Compare each group is half as wide and shows half the field at the same scale, so a model chooses the same pyramid level in both modes |
 | Layout | Neuroglancer state | set by the mode; each mode remembers the person's last layout within it |
 | Image and channel layers, display windows (#52 channel state `ui.ch`) | Neuroglancer layers + shell | kept |
-| Model result layers (`allineate ...`; `hwseg ...` in older links) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
+| Model result layers (`allineate ...`) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
 | Traced labels (`trace: <task>`, `trace outlines`), undo/redo stacks | the trace store in the Neuroglancer page (#42) | kept: the frame is not reloaded, so the store and its history survive |
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
@@ -365,7 +365,7 @@ until then. Acceptance:
   the channel state and the traced labels; the Neuroglancer frame is the same window object before and after (no
   reload); the trace store's voxel count and undo depth are unchanged.
 - A stroke right after switching to Annotate fills; Ctrl+Z undoes it; switching away and back keeps the redo.
-- Number keys select classes; blind mode hides every `hwseg` layer and records `blind: true` in the provenance of the
+- Number keys select classes; blind mode hides every `allineate` layer and records `blind: true` in the provenance of the
   next stroke.
 - The visible controls in Annotate equal the table in section 5 (a snapshot of visible control ids).
 

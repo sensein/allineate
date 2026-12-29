@@ -240,7 +240,7 @@ await p4.screenshot({ path: path.join(OUT, 'csp_framed_link.png') });
     im.shaderControls = { ...(im.shaderControls || {}), ...bad };
     st.ng.layers.push({ ...im, name: NAME, shader: `void main() { emitGrayscale(0.5); } // ${mark('shader')}`, shaderControls: bad });
   }
-  delete st.ng.hwsegPython; delete st.py;
+  delete st.ng.allineatePython; delete st.py;
   const ctx5 = await browser.newContext({ viewport: { width: 1500, height: 900 } }), p5 = await ctx5.newPage(); watchPage(p5);
   await p5.goto(A + 'index.html#s=' + encodeURIComponent(JSON.stringify(st))); const ok5 = await hookReady(p5), ng5 = ngFrame(p5);
   // the elements made from the markup, and whether any text, attribute or field holds that of shaderControls (the frame's address holds the state)

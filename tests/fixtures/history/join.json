@@ -1,5 +1,5 @@
 {
- "about": "records of shapes joined from several copies: the same in hwseg.labels join_records and in records.ts sameRec / joinRecs (#451)",
+ "about": "records of shapes joined from several copies: the same in allineate.labels join_records and in records.ts sameRec / joinRecs (#451)",
  "cases": [
   {
    "what": "a name goes before anonymous in by, author and from.annotator, whatever the order",

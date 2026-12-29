@@ -128,7 +128,7 @@ const setPickers = (at) => {
 };
 // ---- unsaved work. A new view drops what was drawn in the one before, and another slab ends the review. Before that the page asks
 // once (in the page, #leave), with the choice to stay; it does not ask when nothing would be lost.
-const OWN_NOTES = /^(allineate|hwseg) |^py: /;                                                 // annotation layers that model runs and Python make
+const OWN_NOTES = /^allineate |^py: /;                                                 // annotation layers that model runs and Python make
 const noteKey = (l, a) => JSON.stringify([l.name, a.id, a.type, a.point, a.points, a.pointA, a.pointB, a.center, a.radii, a.description]);
 /** the annotations drawn with Neuroglancer's own tools (outlines of traced shapes, `trace-…`, belong to the traced labels), by their keys */
 const isNote = (l, a) => !!a && !OWN_NOTES.test(l.name) && !/^trace-/.test(a.id || '');
@@ -956,7 +956,7 @@ const NO_LINK = 'This image is on your computer, and a link cannot carry it. Sav
 function linkView() {
   if (isLocal(current && current.image)) throw new Error(NO_LINK);
   const h = hook(); if (!h || !h.viewState) throw new Error('no slab is on screen yet');   // the view state comes from the viewer core (ng-hook.js)
-  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^(allineate|hwseg) /.test(l.name)));
+  const ng = h.viewState(); ng.layers = (ng.layers || []).filter((l) => !(l.type === 'annotation' && /^allineate /.test(l.name)));
   const approved = (l) => !h.pyMayRun || h.pyMayRun(l) !== false;               // the viewer's approval record (review panel, issue #67)
   return { ng, approved };
 }

@@ -298,7 +298,7 @@ The panel's state has one JSON form, used in links now and meant for the project
     { "layer": "NN slab (10 strips, stitched)", "stain": "NN", "kind": "channel", "color": "#00ff00", "lut": "color",
       "lo": 2.49, "hi": 6.76, "contrast": 1, "brightness": 0, "gamma": 0.6, "opacity": 1, "visible": true }
   ],
-  "overlays": [{ "layer": "hwseg regions (hierarchical): depth bands / white matter", "visible": true, "opacity": 0.55 }]
+  "overlays": [{ "layer": "allineate regions (hierarchical): depth bands / white matter", "visible": true, "opacity": 0.55 }]
 }
 ```
 

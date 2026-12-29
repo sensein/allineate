@@ -13,7 +13,7 @@ import zlib
 import numpy as np
 import pytest
 
-from hwseg import labels as L
+from allineate import labels as L
 
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py"
 
@@ -146,7 +146,7 @@ def test_export_follows_the_label_schema(ng):
     assert back.label_sets["tissue"].labels.counts() == {4: 3 * 4}
     anns = sorted(back.annotations.values(), key=lambda a: a.id)
     assert [a.type for a in anns] == ["polygon"] * 3 and [a.properties["mode"] for a in anns] == ["add", "subtract", "add"]
-    # the stored outline rasterizes (hwseg.labels) to exactly the stroke's voxels
+    # the stored outline rasterizes (allineate.labels) to exactly the stroke's voxels
     m, region = L.annotation_mask(anns[0], back.volume)
     full = np.zeros(back.volume.shape, bool); full[region] = m[...]
     ref = np.zeros(back.volume.shape, bool); ref[4, 5:26, 5:26] = True; ref[4, 25, :] = False; ref[4, :, 25] = False
@@ -210,7 +210,7 @@ def dense_doc(shape, chunks=(16, 256, 256)):
 
 
 def test_the_page_loads_a_large_label_file_within_its_cap(ng):
-    # review of #89: the page's cap on decoded label bytes is 256 MiB (hwseg allows 2 GiB offline); a large file within it
+    # review of #89: the page's cap on decoded label bytes is 256 MiB (allineate allows 2 GiB offline); a large file within it
     # still loads: 48 x 1024 x 1024 voxels, 144 MiB decoded, from a file of a few hundred KB
     d = dense_doc((48, 1024, 1024))
     n = 48 * 1024 * 1024
@@ -221,7 +221,7 @@ def test_the_page_loads_a_large_label_file_within_its_cap(ng):
 
 
 def test_the_page_refuses_a_label_file_over_its_cap_before_decoding(ng):
-    # 96 x 1024 x 1024 voxels decode to 288 MiB: within hwseg's offline cap (2 GiB), over the page's (256 MiB)
+    # 96 x 1024 x 1024 voxels decode to 288 MiB: within allineate's offline cap (2 GiB), over the page's (256 MiB)
     d = dense_doc((96, 1024, 1024))
     assert ng.trace.PAGE_LABEL_BYTES == 256 << 20 and L.limit_errors(d) == []
     tracemalloc.start()
@@ -424,7 +424,7 @@ def test_large_shapes_at_an_angle_stay_editable_and_a_file_with_too_many_still_o
 
 def test_a_label_file_older_than_1_4_0_is_refused_before_anything_is_shown(ng):
     # the page does not open label files made before label schema 1.4.0 (#357): Load labels and a project file get the
-    # reason, from hwseg.labels, and nothing is loaded or written
+    # reason, from allineate.labels, and nothing is loaded or written
     src = L.LabelDocument(L.VolumeRef.from_dict(VOLUME), doc_id="doc-1-2")
     p1 = src.add_provenance("human", annotator="a1")
     pc = src.add_provenance("consensus", annotator="adj", derived_from=[p1])
@@ -492,8 +492,8 @@ def test_shapes_export_and_load_identically(ng):
 
 def test_an_outline_without_a_fill_marks_nothing_in_python_either(ng):
     # the page writes no voxels for a closed shape with fill off; burned into labels again, in a merge or as coverage,
-    # hwseg reads the exported polygon the same way: no voxels, no object, no coverage
-    from hwseg import merge as M
+    # allineate reads the exported polygon the same way: no voxels, no object, no coverage
+    from allineate import merge as M
     edits = [shape(ng, "regions", 6, "polygon", [[1, 1], [1, 6], [6, 6], [6, 1]], index=6, fill=False, sid="outline"),
              shape(ng, "regions", 6, "polygon", [[10, 10], [10, 16], [16, 16]], index=6, sid="filled")]
     doc = L.LabelDocument.from_dict(json.loads(L.canonical_json(ng.trace.document(VOLUME, edits, annotator="t").to_dict())))
@@ -510,7 +510,7 @@ def test_an_outline_without_a_fill_marks_nothing_in_python_either(ng):
 
 
 def test_an_outline_from_another_tool_loads_as_an_outline(ng):
-    # fill false means an outline alone for any polygon in hwseg.labels; the page shows it that way too
+    # fill false means an outline alone for any polygon in allineate.labels; the page shows it that way too
     doc = L.LabelDocument(L.VolumeRef.from_dict(VOLUME))
     p = doc.add_provenance("human", annotator="a", date="2026-12-24T10:00:00Z", tool="x")
     org = float(VOLUME["origin_um"][0])
@@ -710,7 +710,7 @@ def test_comments_on_shapes_round_trip_and_change_on_a_loaded_shape(ng):
 
 def test_a_label_file_with_half_a_character_in_a_text_loads_and_exports(ng):
     """Half a character (a lone surrogate, "\\ud83d" in JSON) in a text of a label file: the page loads the file, its
-    version holds, and the export writes the text back as that escape (hwseg.labels.json_text, issue #261)."""
+    version holds, and the export writes the text back as that escape (allineate.labels.json_text, issue #261)."""
     d = json.loads((pathlib.Path(__file__).resolve().parent / "fixtures" / "project" / "labels-small.json").read_text())
     d["provenance"][0]["notes"] = "half \ud83d of an emoji"
     d["version"]["content_hash"] = L.stored_hash(d)
@@ -1110,7 +1110,7 @@ def kept_session(ng, tool="allineate.run", params=True):
     d = json.loads(mixed_session(ng))
     a = by_id(d)["smodel"]
     rec = next(p for p in d["provenance"] if p["id"] == a["prov"])
-    rec["tool"], rec["tool_version"] = tool, "tiny@0b2457b2d74a"
+    rec["tool"], rec["tool_version"] = tool, "tiny@a889f501bed9"
     if params:
         a.setdefault("properties", {})["params"] = {"run": {"model": "tiny", "settings": {"threshold": 0.5}}}
     return json.dumps(d)
@@ -1369,7 +1369,7 @@ def test_outlines_around_the_tissue_on_every_plane_of_level_5_fit_the_limits_of_
 
 
 def test_the_check_against_the_library_fill_works_row_by_row(ng):
-    """`_library_fills` gives what hwseg.labels fills, for an outline of almost as many points as a polygon may have, and
+    """`_library_fills` gives what allineate.labels fills, for an outline of almost as many points as a polygon may have, and
     without testing every point against every edge: for one row of points it needs a fill's memory, not points x edges."""
     import tracemalloc
     doc = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [2, 40, 5010]}))
@@ -1518,7 +1518,7 @@ def test_a_record_of_a_deleted_shape_that_breaks_a_rule_is_not_lost_when_the_pag
 
 
 def merged(ng, text):
-    from hwseg import merge as M
+    from allineate import merge as M
     m = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(text)), "lab2": someone_else(ng)},
                           merged_by="dave", date="2026-12-24", doc_id="m1").doc
     return L.canonical_json(m.to_dict())
@@ -1545,7 +1545,7 @@ def test_a_merged_file_keeps_the_list_of_each_label_and_saves_as_it_was(ng):
 
 def test_a_merge_of_two_zoom_levels_opens_on_the_finer_one_and_says_why_the_coarser_shapes_stay(ng):
     # each file as the page writes it, bob's at the next coarser level: the grid is the finer file's own (issue #453)
-    from hwseg import merge as M
+    from allineate import merge as M
     bob = L.LabelDocument(L.VolumeRef.from_dict({**VOLUME, "shape": [5, 20, 25], "voxel_size_um": [12.0, 6.0, 6.0],
                                                  "origin_um": [6.0, 3.0, 3.0], "level": 2}))
     bob.add_label_set("regions", "regions")
@@ -1573,7 +1573,7 @@ def test_a_merge_of_two_zoom_levels_opens_on_the_finer_one_and_says_why_the_coar
 
 def test_a_new_shape_in_a_merged_file_goes_into_the_set_of_its_person_and_accepts_nothing(ng):
     # the page names the set (packages/annotate/src/trace.ts, personSet); a set `regions` would mean that a reviewer accepted it (issue #453)
-    from hwseg import merge as M
+    from allineate import merge as M
     result = M.merge_documents({"lab1": L.LabelDocument.from_dict(json.loads(first_draft(ng, traced=True))), "lab2": someone_else(ng)},
                                merged_by="dave", date="2026-12-24", doc_id="m1")
     m = L.canonical_json(result.doc.to_dict())
@@ -1755,7 +1755,7 @@ def test_a_models_shape_keeps_its_voxels_and_record_when_its_mode_or_fill_change
 def test_copies_of_one_shape_in_a_merged_file_open_and_save_with_one_thread(ng):
     """A merged file with a shape from two files (#469): the page gets both outlines, each with the id it had (`same`) and
     the comments of both, and when one copy is edited, the saved file has the edit in the history of that copy alone."""
-    from hwseg import merge as M
+    from allineate import merge as M
     files = {k: L.LabelDocument.from_dict(json.loads(saved_session(ng, {"sbig": said("sbig", 1, by=who, start=i)})))
              for i, (k, who) in enumerate((("lab1", "Ana"), ("lab2", "Ben")))}
     text = L.canonical_json(M.merge_documents(files, merged_by="dave", date="2026-12-24", doc_id="m1").doc.to_dict())

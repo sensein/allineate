@@ -199,7 +199,7 @@ function byAnother(c: Said): boolean {
   return !!c.edit && c.edit.by !== c.add.by && c.edit.by !== NO_NAME && c.add.by !== NO_NAME;
 }
 /**
- * The records of the copies of one shape (#469; hwseg.labels `join_copies`): each keeps its own history, and all get the comments of all,
+ * The records of the copies of one shape (#469; allineate.labels `join_copies`): each keeps its own history, and all get the comments of all,
  * read as one list is read. A text that one copy has and somebody other than its writer took away or replaced in another stays as
  * `comment.was`, as in `takeIn`. Records that break a rule stay where they were, at the end of their copy. Gives the new list of each copy and
  * how many records of each were left out (comments without a text); null when together they would be more than a shape can have: then each
@@ -384,7 +384,7 @@ export function recordsForView(
 /** the text of a label document, with these records on its shapes: a deleted text that a saved file no longer has is then not kept here either */
 export function withRecordsIn(text: string, of: ReadonlyMap<string, readonly Rec[]>): string {
   const doc = JSON.parse(text) as { schema?: unknown; labels?: unknown; annotations?: unknown };
-  const lab = (doc.schema === 'hwseg.project' ? doc.labels : doc) as { annotations?: unknown };
+  const lab = (doc.schema === 'allineate.project' ? doc.labels : doc) as { annotations?: unknown };
   for (const a of (Array.isArray(lab.annotations) ? lab.annotations : []) as { id?: unknown; properties?: Record<string, unknown> }[]) {
     const l = typeof a?.id === 'string' ? of.get(a.id) : undefined;
     if (!l) continue;

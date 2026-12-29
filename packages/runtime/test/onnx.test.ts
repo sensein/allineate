@@ -56,8 +56,8 @@ import {
 import { ORT_PIN } from '../src/backends/ort.js';
 
 const FIX = new URL('./fixtures/', import.meta.url);
-const TINY = { sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e', bytes: 903 };
-const TINY16 = { sha256: 'e033ffc9e4227a65358e434d5796e2bc7e051987e9aba1ce3f153ae20eb3b771', bytes: 1609 };
+const TINY = { sha256: 'a889f501bed97dfa95f431d08c729364f8ca66f7e3f214419e2db586cebfbbc1', bytes: 907 };
+const TINY16 = { sha256: 'f6778f6f6858faab9c67df4058706a51a5d9b7df087a29fa60609b125c71f376', bytes: 1613 };
 
 describe('onnx helpers', () => {
   it('pads at the high end by repeating edges, and crops back', () => {
@@ -78,7 +78,7 @@ describe('onnx helpers', () => {
     expect(k[4]).toBeCloseTo(0.39894, 4);
     expect(k.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
     const bimodal = [...Array(500).fill(1), ...Array(500).fill(5)].map((x, i) => x + (i % 7) * 0.01);
-    expect(otsu(bimodal)).toBeCloseTo(1.0555078125, 10); // hwseg.snapshot.otsu on the same values
+    expect(otsu(bimodal)).toBeCloseTo(1.0555078125, 10); // allineate.snapshot.otsu on the same values
     expect(percentilesSorted([1, 2, 3, 4], [0, 50, 100, 25])).toEqual([1, 2.5, 4, 1.75]);
   });
   it('acquisition reference: median and robust scale of the tissue above the Otsu threshold', () => {

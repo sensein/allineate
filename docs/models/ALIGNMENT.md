@@ -72,7 +72,7 @@ anatomix (MIT, weights included) was looked at and not used: it takes 3D volumes
 ## Using the transforms
 
 ```python
-from hwseg.section_transform import Sections
+from allineate.section_transform import Sections
 s = Sections.load("docs/models/runs/alignment/transforms.json")
 ras = s.slab_to_mri("60", [[50.0, 30.0]])     # slab (x, y) in mm -> scanner R, A, S in mm
 xy, off = s.mri_to_slab("60", ras)            # and back, with the distance of the point from the section's plane
@@ -83,7 +83,7 @@ xy = s.slab_mm("60", [15448, 1607], translation_um, scale_um)   # slab frame of 
 
 The slab frame starts at the smallest strip origin, which `transforms.json` stores for each slab with its strips, voxel size and asset ids. Ignoring it costs up to 0.62 mm.
 
-The frames, units and directions are described in `src/hwseg/section_transform.py`. All 104 samples have `mri`; the five refined sections also have `slab` and a displacement.
+The frames, units and directions are described in `src/allineate/section_transform.py`. All 104 samples have `mri`; the five refined sections also have `slab` and a displacement.
 
 ## Not done yet
 

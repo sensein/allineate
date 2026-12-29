@@ -15,7 +15,7 @@ import {
   type NavigationLike,
   type SlicePanelLike,
   type ViewerCore,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
@@ -722,9 +722,7 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** what is drawn over an image, when it is not everything */
   const overText = (over: readonly string[]) =>
-    over.length
-      ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^(allineate|hwseg) /, ''))).join(', ')}`
-      : 'image only';
+    over.length ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^allineate /, ''))).join(', ')}` : 'image only';
   /** what view `v` draws over its image, as its name says it */
   const overOf = (v: { over?: string[] }) =>
     v.over && !quick && !v.over.includes(LABELS) && (core.layers() as LayerLike[]).some(isLabel) ? [LABELS, ...v.over] : v.over;
@@ -760,7 +758,7 @@ export function installSetViews(o: SetViewsOptions) {
       const layers = core.layers() as LayerLike[];
       const over: [string, string][] = [
         ...(layers.some(isLabel) ? [[LABELS, 'Labels']] : []),
-        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^(allineate|hwseg) /, '')]),
+        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^allineate /, '')]),
       ] as [string, string][];
       const drawn = () => set?.views[i]?.over ?? over.map(([k]) => k);
       const put = (next: string[]) => {

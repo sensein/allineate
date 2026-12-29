@@ -86,9 +86,9 @@ jobs:
         env: { UV_PYTHON: "${{ steps.py.outputs.python-path }}" }
         run: uv sync --locked --extra dev --group onnx --no-install-project
       - name: pytest (four processes, one for each core)
-        # HWSEG_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
+        # ALLINEATE_REQUIRE_ONNX: the ONNX test fails instead of skipping when onnx, onnxruntime or onnxscript is missing
         # OMP_NUM_THREADS: torch and NumPy would start four threads in each of the four processes
-        env: { PYTHONPATH: "${{ github.workspace }}/src", HWSEG_REQUIRE_ONNX: "1", OMP_NUM_THREADS: "1" }
+        env: { PYTHONPATH: "${{ github.workspace }}/src", ALLINEATE_REQUIRE_ONNX: "1", OMP_NUM_THREADS: "1" }
         run: .venv/bin/python -m pytest -q -n 4 --dist worksteal --durations=10
 
   js:

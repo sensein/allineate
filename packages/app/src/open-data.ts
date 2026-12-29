@@ -14,7 +14,7 @@ import {
   type PlaneInfo,
   type ValueWindow,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import {
   archiveJson,
   openOmeZarrs,
@@ -25,7 +25,7 @@ import {
   type Input,
   type OpenedInfo,
   type OpenedZarr,
-} from '@hwseg/readers';
+} from '@allineate/readers';
 import { ordered } from './bids.js';
 import {
   cutPath,

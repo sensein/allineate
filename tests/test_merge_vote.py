@@ -1,12 +1,12 @@
-"""hwseg.merge: the semantic voxel vote (design 3.2), hierarchy derivation (3.3) and invariance of the candidate to the
+"""allineate.merge: the semantic voxel vote (design 3.2), hierarchy derivation (3.3) and invariance of the candidate to the
 order of authors and strokes (design section 10, "Vote rules" and "Invariance")."""
 from fractions import Fraction
 
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 VOL = L.VolumeRef(shape=(4, 12, 12), voxel_size_um=(2.0, 1.0, 1.0), dandiset="000108", asset="sub-X/x.ome.zarr",
                   level=2)

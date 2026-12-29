@@ -548,7 +548,7 @@ def provenance(argv=None, repo=None):
     except Exception:
         zv = None
     # no host or node name (issue #78): parts and summaries can be committed, and the Slurm job
-    # id is enough to find a run in the scheduler's accounting; a PI's partition is recorded as pi_* (#100, hwseg.slurm)
+    # id is enough to find a run in the scheduler's accounting; a PI's partition is recorded as pi_* (#100, allineate.slurm)
     return dict(git_commit=git("rev-parse", "HEAD"), git_dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
                 command=" ".join(argv if argv is not None else sys.argv),
                 time_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), python=sys.version.split()[0],
@@ -773,7 +773,7 @@ def contact_sheet(rows, counts, path, title, thumb_src=None):
          "nav a{margin-right:8px}</style></head><body>",
          f"<h1>{H.escape(title)}</h1><p>{len(rows)} views. Each row is one view centre; columns are pyramid levels "
          f"{levels[0]}..{levels[-1]} (finest left), same physical centre, fixed voxel window, middle z plane, "
-         "contrast stretched per view. Tissue labels are heuristic (see src/hwseg/snapshot.py): check them here.</p>"]
+         "contrast stretched per view. Tissue labels are heuristic (see src/allineate/snapshot.py): check them here.</p>"]
     stains = sorted({r["stain"] for r in rows})
     o.append("<nav>" + "".join(f"<a href='#{H.escape(s)}'>{H.escape(s)}</a>" for s in stains) + "</nav>")
     o.append("<h2>Views per stratum (all splits; red = none)</h2><table class='c'><tr><th>stain</th><th>tissue</th>"

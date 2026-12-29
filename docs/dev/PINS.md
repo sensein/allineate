@@ -49,7 +49,7 @@ keeps it that way.
 `uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
 torch comes from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for
 Linux. The `onnx` dependency group (onnx, onnxruntime, onnxscript, exact versions in `pyproject.toml`) is for the ONNX
-export parity test (#12), which CI runs with `HWSEG_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
+export parity test (#12), which CI runs with `ALLINEATE_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
 The package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it
 from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 

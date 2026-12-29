@@ -1,7 +1,7 @@
 """Uncertainty and resampling helpers.
 
 Voxels and views from one acquisition are not independent replicates, so every interval resamples whole clusters
-(acquisitions or donors) with replacement. ``summary`` reuses ``hwseg.zoomstats.cluster_bootstrap`` (percentile CI of a
+(acquisitions or donors) with replacement. ``summary`` reuses ``allineate.zoomstats.cluster_bootstrap`` (percentile CI of a
 statistic over pooled values); ``bootstrap_metric`` does the same for a metric recomputed on the resampled items
 (balanced accuracy, macro-F1, ...). With fewer than two clusters there is nothing to resample, and with fewer than
 ``MIN_CI_CLUSTERS`` (5) the interval is withheld too: a percentile bootstrap over 2-4 clusters has only 3-35 distinct

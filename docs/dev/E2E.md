@@ -32,7 +32,7 @@ scripts/e2e.sh --all                # also the manual diagnostics (see below)
 scripts/e2e.sh --live https://sensein.github.io/allineate/   # the live-capable tests against a deployed site; builds nothing
 scripts/e2e.sh --live local         # the same against the local tree, assembled and served on 127.0.0.1
 scripts/e2e.sh --serve              # assemble and serve the local tree to look at it in a browser
-sbatch scripts/slurm/e2e.sbatch [same options]   # on a CPU node; E2E_LOG_DIR (default $HWSEG_WORK/logs) holds the results
+sbatch scripts/slurm/e2e.sbatch [same options]   # on a CPU node; E2E_LOG_DIR (default $ALLINEATE_WORK/logs) holds the results
 ```
 
 On nodes with 128 or more CPUs, the runtime test stood still in the software GPU at its first tile (5 of 5 nodes, December 2026), and it passed on
@@ -141,7 +141,7 @@ CI test is in exactly one shard and that every shard has tests. When a shard gro
 
 - **In a pull request that touches nothing the page is made of or tested with** (issue #414). `scripts/ci_browser_tests.py` names
   the files that are safe: texts and pictures in `docs/`, the sketches in `docs/design/`, `README.md`, `CONTRIBUTING.md`, the tests in
-  Python, and the Python in `src/hwseg/` that neither the site nor a browser test uses. Everything else, a new kind of file too, runs every test.
+  Python, and the Python in `src/allineate/` that neither the site nor a browser test uses. Everything else, a new kind of file too, runs every test.
   - The site is still built, and the Python and JavaScript jobs run.
   - `main` runs every test before it publishes such a change: the run that skipped them does not count as passed in full.
   - To run them all the same: **Run workflow** (CI) on the branch.
@@ -168,7 +168,7 @@ artifact. The project-file round trip named in issue #5 is checked in CI (`proje
 ## Real-GPU recipe (ORCD)
 
 ```bash
-export HWSEG_ALLOC_GUARD=~/.orcd-jobs/orcd_alloc_guard.py NG_DIST=... PLAYWRIGHT_BROWSERS_PATH=... E2E_LOG_DIR=...
+export ALLINEATE_ALLOC_GUARD=~/.orcd-jobs/orcd_alloc_guard.py NG_DIST=... PLAYWRIGHT_BROWSERS_PATH=... E2E_LOG_DIR=...
 sbatch scripts/slurm/gpu_bench.sbatch                                         # an RTX PRO 6000 (mit_preemptable)
 sbatch -p mit_normal_gpu --gres=gpu:h100:1 scripts/slurm/gpu_bench.sbatch     # another GPU type
 ```

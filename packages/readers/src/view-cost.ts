@@ -1,7 +1,7 @@
 // What a view costs: the parts that Neuroglancer asks for, each a request, and their bytes once they are unpacked. It depends on how a file is
 // stored, and on where it lies in the view: planes that are stored each on its own cost little from the front and thousands of requests from the
 // side. Pure.
-import { applied, inverse, type Affine, type DataType, type ZarrAxis } from '@hwseg/core';
+import { applied, inverse, type Affine, type DataType, type ZarrAxis } from '@allineate/core';
 
 /** above `ask` the page asks before it opens images, above `refuse` it does not open them */
 export const VIEW_COST = { screen: [1600, 1000], ask: { parts: 2700, bytes: 3.3e9 }, refuse: { parts: 27000, bytes: 8e9 } } as const;

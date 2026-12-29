@@ -34,7 +34,7 @@ In scope: the features that run code or exchange code or data.
 - Shared links: the `#s=` view, `virtual/seg/<b64>` layer sources and `virtual/slab/<ids>` sources.
 - The service worker and how it routes virtual-volume requests (`demo/sw.js`, `demo/ng-hook.js`).
 - Freehand tracing (#42): traced labels rebuilt from a shared link, and label files exported and loaded (`demo/trace-ui.js`,
-  `demo/trace.js`, the `trace` part of `demo/py/ng_prelude.py`, and `src/hwseg/labels.py`, copied to `demo/py/hwseg/`).
+  `demo/trace.js`, the `trace` part of `demo/py/ng_prelude.py`, and `src/allineate/labels.py`, copied to `demo/py/allineate/`).
 - Content Security Policy and other browser protections, for the page and for the planned annotator frame (MicroDraw,
   #20). Also the assembly and deployment of the site (`scripts/assemble_pages.sh`, `scripts/deploy_pages.sh`).
 - Third-party code: CDN scripts (fzstd, Pyodide, onnxruntime-web, clipper-lib), model weights, the pinned Neuroglancer
@@ -84,7 +84,7 @@ Out of scope: what the Python training code on ORCD does (its committed paths ar
 | E6 | Third-party code and weights fetched at run time | `demo/zarr.js:2`, `demo/ng-hook.js:227-234`, `demo/nd/nd-seg.js:13-16,56-80` |
 | E7 | Planned: project files (#22), MicroDraw frame (#20), peer messages and signaling (#24, #25) | none yet (empty packages) |
 | E8 | Build and deploy: npm, Neuroglancer build, workflows | `scripts/*.sh`, `.github/workflows/*.yml` |
-| E9 | "Load labels": label JSON files from others (#42) | `demo/shell.js:193`, `demo/trace-ui.js:220-238`, `src/hwseg/labels.py` |
+| E9 | "Load labels": label JSON files from others (#42) | `demo/shell.js:193`, `demo/trace-ui.js:220-238`, `src/allineate/labels.py` |
 
 ## Findings at a glance
 
@@ -431,7 +431,7 @@ untrusted state from links (M3), so upstream fixes matter.
 **Evidence.** A Python layer's parameters include the code (`demo/ng-hook.js:273`) and are base64-encoded into the layer
 URL (`demo/ng-hook.js:54,84-87`). "Copy link" copies the whole state and reports its size, plus notes about loaded labels
 and long links (`demo/shell.js:112-126`). Python annotation layers (`py: ...`, with every point) are kept in links; only
-`hwseg` annotation layers are dropped (`demo/shell.js:114`).
+`allineate` annotation layers are dropped (`demo/shell.js:114`).
 
 **Required fix (F11, #76).** On copy, name the layers whose code the link carries and offer "copy without code layers". Never
 re-share layers whose code was not approved.
@@ -444,7 +444,7 @@ re-share layers whose code was not approved.
   parsed in JavaScript (`demo/trace-ui.js:221`), kept whole for re-export (`demo/trace-ui.js:230`), and parsed again in
   Python (`demo/trace-ui.js:228`, `demo/py/ng_prelude.py:391-430`).
 - `SparseLabelArray.from_dict` decompresses each chunk with `zlib.decompress` and no output limit. The chunk shape comes
-  from the file, and the size check runs only after decompression (`src/hwseg/labels.py:340,345,350`).
+  from the file, and the size check runs only after decompression (`src/allineate/labels.py:340,345,350`).
 - Nothing caps the number of chunks, label sets, annotations or outline points. Loaded outlines need only 3 points
   (`demo/trace-ui.js:234`); the 10,000-point limit applies to drawn and linked outlines only.
 - What works: the file must name this volume and match the label grid's shape before Python sees it
@@ -486,7 +486,7 @@ max_length)`, the expected size plus one). Cap chunks, label sets, annotations a
 helps targeted phishing or a later intrusion attempt, but grants no access. Scripts with absolute paths also fail for
 everyone else. Git history keeps all of this after the files change.
 
-**Required fix (F13, #78).** Read work directories from an environment variable (`HWSEG_WORK`, as the training guide did) and
+**Required fix (F13, #78).** Read work directories from an environment variable (`ALLINEATE_WORK`, as the training guide did) and
 write placeholders in notes. Record the GPU type, not the node name. Add a CI check that fails on cluster or home paths
 and node names outside placeholders. Rewriting git history is the maintainers' decision: the repository is already public,
 so a rewrite mostly limits future copies.
@@ -499,7 +499,7 @@ These are design requirements, not bugs. They are posted on the issues (links in
 
 - Treat a project file as untrusted input. Validate it against a versioned schema, and cap its size: total uncompressed
   size, number of entries and compression ratio, which stops zip bombs. Check label arrays for dtype and shape. The
-  label-file import from #42 already reads `hwseg.project` files, so this applies now (L7).
+  label-file import from #42 already reads `allineate.project` files, so this applies now (L7).
 - Pass the Neuroglancer state inside it through `sanitizeState()` (M3).
 - Python is optional, stored as its own entry with a SHA-256, and never runs on load or on drop. It is reviewed in the same
   panel as link code (M1) and runs only in the sandbox (H1). Approval holds for one load and one content hash, never for a
@@ -578,7 +578,7 @@ These are design requirements, not bugs. They are posted on the issues (links in
   layers (L6), and traced outlines with their label set, class and mode (`demo/trace-ui.js:64-69`). It does not carry an
   identity or a time. Chat logs, browser history and link shorteners keep the whole link.
 - What an exported label file reveals, besides the labels: the annotator name and the export time (`demo/trace-ui.js:218`,
-  `demo/py/ng_prelude.py:336-337`, `src/hwseg/labels.py:475-477`). The tracing panel says that the name is stored
+  `demo/py/ng_prelude.py:336-337`, `src/allineate/labels.py:475-477`). The tracing panel says that the name is stored
   (`demo/index.html:82`); it does not mention the time.
 
 ## What is already in good shape

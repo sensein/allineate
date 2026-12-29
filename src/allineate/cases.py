@@ -18,7 +18,7 @@ Missing voxels are zeros, the bank's "no data" value, so a masked view looks to 
 missing chunks does. Splits come from ``splits.json`` through ``snapshot.split_of``: the held-out donor and slab stay
 held out, and the case manifest's ``split`` column is checked against them when the manifest is joined to the bank.
 
-``python -m hwseg.cases build --out bank-manifests/v1/cases`` writes one ``<case>.csv.gz`` per case and
+``python -m allineate.cases build --out bank-manifests/v1/cases`` writes one ``<case>.csv.gz`` per case and
 ``summary.json``. The build is deterministic (seed ``SEED`` and the view id); a test checks the committed files
 against a rebuild."""
 from __future__ import annotations
@@ -265,7 +265,7 @@ def build(out_dir, manifest=None, splits_path=None, seed=SEED, cases=CASES) -> d
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m hwseg.cases", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="python -m allineate.cases", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="write the case manifests and summary.json")
     b.add_argument("--out", default=DEFAULT_DIR)

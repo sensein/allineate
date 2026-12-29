@@ -7,7 +7,7 @@
 //   against PyTorch tiled and blended the same way; run twice: the outputs and labels must be identical (determinism);
 // - entries: the registry's unet3d_tissue and unet3d_nuclei (96-voxel cores, 16-voxel halos): their outputs, the tissue
 //   mask (agreement) and the nuclei instances (count, foreground agreement, objects matched at IoU >= 0.5, identical ids);
-// - decoder: the runtime's instance decoder on PyTorch's own outputs must give hwseg's instances exactly.
+// - decoder: the runtime's instance decoder on PyTorch's own outputs must give allineate's instances exactly.
 // The raw patches come from GOLDEN through the runtime's raw float32 source (same origin), normalized with the patch's
 // acquisition reference as in training; weights from the registry's pinned Hugging Face URLs, or from WEIGHTS when set
 // (scripts/weights_route.mjs answers the downloads from local copies; the backend checks size and sha256 either way).
@@ -285,7 +285,7 @@ for (const ep of EPS) {
           console.log(`${o.ep} ${precision} ${p.name}: patch ${JSON.stringify(pa.row.outputs.tissue_prob)} nuclei ${JSON.stringify(en.row.nuclei)}`);
         }
         if (o.decoder) {
-          // the decoder alone: PyTorch's entry outputs, decoded per 96-voxel core by the runtime, against hwseg's instances
+          // the decoder alone: PyTorch's entry outputs, decoded per 96-voxel core by the runtime, against allineate's instances
           const prob = await f32(p.runs.entry.nuclei_prob);
           const dist = await f32(p.runs.entry.nuclei_dist);
           const gn = new Uint32Array(await bytes(p.labels.nuclei));
@@ -325,7 +325,7 @@ for (const ep of EPS) {
   await page.close();
   const where = `device ${JSON.stringify(res.device)} adapter ${JSON.stringify(res.adapter)} isolated ${res.crossOriginIsolated}`;
   console.log(`== EP ${ep}: ${where} (${res.seconds} s)`);
-  for (const d of res.decoder) check(`decoder ${d.patch}: hwseg's instances exactly`, d.same_id === 1 && d.n === d.n_ref, JSON.stringify(d));
+  for (const d of res.decoder) check(`decoder ${d.patch}: allineate's instances exactly`, d.same_id === 1 && d.n === d.n_ref, JSON.stringify(d));
   const forced = ep === 'auto' ? null : ep;
   for (const row of res.runs) {
     const L = LIMITS[row.precision] ?? LIMITS.fp16;

@@ -1,8 +1,8 @@
 """Views of the snapshot bank (``bank-manifests/v1``) for evaluation: the choice of rows, the shards with their checksums, and the
-rule-made targets and use cases (``hwseg.cases``, issue #155) of a view.
+rule-made targets and use cases (``allineate.cases``, issue #155) of a view.
 
 One view is a 16x128x128 window at one pyramid level (0-6) with its anisotropic voxel size. The split of a row comes from ``splits.json``,
-never from the manifest column alone. The targets are rules (``hwseg.evaluate.targets``), not annotations: a model that matches them
+never from the manifest column alone. The targets are rules (``allineate.evaluate.targets``), not annotations: a model that matches them
 is consistent with the rule, not validated. Until December 2026 this was part of the training code (``hwseg.train.datasets``, #646)."""
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ class ShardCache:
 
 # What a set of views is made of. The values are those of the U-Net baseline (issue #12). A run directory brings its own (``settings``).
 DATA: dict = {
-    "bank_dir": "${HWSEG_WORK}/snapshot-bank/v1",   # holds shards/shard-XXXX.npz (manifest paths are relative)
+    "bank_dir": "${ALLINEATE_WORK}/snapshot-bank/v1",   # holds shards/shard-XXXX.npz (manifest paths are relative)
     "manifest": str(BANK / "manifest.csv.gz"),
     "splits": str(BANK / "splits.json"),
     "sha256sums": str(BANK / "SHA256SUMS"),
@@ -101,13 +101,13 @@ DATA: dict = {
     "nuclei_stains": ["YO", "NN"],        # where the interim nuclei rule is valid (elsewhere weight 0)
     "nuclei_max_voxel_um": 5.25,          # in-plane voxel limit for nuclei targets (4x levels 0-1, 15x 0-3)
     "tissue_sigma_um": 50.0,              # smoothing of the tissue rule
-    "nuclei_rule": {},                    # overrides of hwseg.evaluate.targets.NUCLEI_DEFAULTS (e.g. kappa)
+    "nuclei_rule": {},                    # overrides of allineate.evaluate.targets.NUCLEI_DEFAULTS (e.g. kappa)
     "source_weights": {},                 # overrides of PseudoLabelPolicy.source_weight
     "case": "",                           # "" (whole views) | vol3d | vol3d_gaps | stack2d_gaps | plane2d
     "case_variants": [],                  # empty: all variants (e.g. [s4] of stack2d_gaps, [chunk] of vol3d_gaps)
     "case_layout": "masked",              # masked: missing voxels are 0 (no data); compact: only the kept planes
     "case_targets": "observed",           # observed: targets count on kept voxels only; all: on any voxel with data
-    "case_dir": str(BANK / "cases"),      # <case>.csv.gz from python -m hwseg.cases build
+    "case_dir": str(BANK / "cases"),      # <case>.csv.gz from python -m allineate.cases build
 }
 CHOICES = {"norm": ("view", "acquisition"), "case": ("", *CS.CASES), "case_layout": CS.LAYOUTS, "case_targets": ("observed", "all")}
 
@@ -209,8 +209,8 @@ class BankViews:
 
 def build(d, which):
     """BankViews of the split ``which`` for the settings ``d``."""
-    if "$" in d["bank_dir"]:                                  # fail here, not on './${HWSEG_WORK}/...'
-        raise ValueError(f"data.bank_dir={d['bank_dir']!r}: environment variable not set (export HWSEG_WORK or set data.bank_dir)")
+    if "$" in d["bank_dir"]:                                  # fail here, not on './${ALLINEATE_WORK}/...'
+        raise ValueError(f"data.bank_dir={d['bank_dir']!r}: environment variable not set (export ALLINEATE_WORK or set data.bank_dir)")
     from ..labels import PseudoLabelPolicy
     split = S.load_split(d["splits"])
     rows = S.read_manifest_csv_gz(d["manifest"])

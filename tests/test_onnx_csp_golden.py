@@ -80,7 +80,7 @@ def test_padded_shape_is_the_runtime_s():
 
 
 def test_the_script_crops_normalizes_runs_and_writes_the_layout_the_test_reads(tmp_path, monkeypatch):
-    need = os.environ.get("HWSEG_REQUIRE_ONNX") == "1"
+    need = os.environ.get("ALLINEATE_REQUIRE_ONNX") == "1"
     try:
         import onnxruntime  # noqa: F401
     except ImportError:

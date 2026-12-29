@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from hwseg import illumination as IL
+from allineate import illumination as IL
 
 SP = (82.0, 116.0, 82.0)
 B0 = 12.0

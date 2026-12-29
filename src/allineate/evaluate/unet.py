@@ -11,7 +11,7 @@ December 2026 (#646); the model cards name the last commit that has it.
   - ``cls``: view-level tissue stratum (the bank's heuristic label, as tiny3d), from the pooled bottleneck;
   - ``tissue``: dense logits (background, tissue);
   - ``nuclei``: dense logits for nucleus/soma foreground and for the normalised distance to the instance boundary
-    (1 at the centre, 0 at the edge); ``hwseg.evaluate.targets.decode_instances`` turns them into instances.
+    (1 at the centre, 0 at the edge); ``allineate.evaluate.targets.decode_instances`` turns them into instances.
 
 The voxel size (log2 um, z/y/x) can be fed in (``spacing_input``). tiny3d appends it to the pooled features; unet3d
 modulates every encoder stage with it (FiLM, initialised to the identity). unet3d leaves it off by default: the

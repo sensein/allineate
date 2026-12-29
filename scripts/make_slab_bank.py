@@ -4,7 +4,7 @@ windows at tissue-rich spots. Same npz/json format as the strip bank (key, stain
 import json, sys
 import numpy as np
 from scipy.ndimage import uniform_filter
-from hwseg.data import StreamedSlab
+from allineate.data import StreamedSlab
 
 out = sys.argv[1]; assets = json.load(open("demo/assets.json"))
 picks = [("YO", "90"), ("YO", "117"), ("NN", "86"), ("NN", "161"), ("LEC", "150"), ("LEC", "56")]

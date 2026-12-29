@@ -9,7 +9,7 @@ Sources:
 
 - :func:`load_public_sample`: ``bank-manifests/v1/public-sample.npz`` (in the repo, 147 uint8 middle planes = 21 zoom
   stacks of levels 0-6, train split, one acquisition per main stain). Small, so tests and CI can use it.
-- :func:`load_bank`: snapshot-bank shards on ORCD (``$HWSEG_WORK/snapshot-bank/v1``), rows selected through
+- :func:`load_bank`: snapshot-bank shards on ORCD (``$ALLINEATE_WORK/snapshot-bank/v1``), rows selected through
   ``splits.json`` (held-out splits by default), shards checked against ``SHA256SUMS``.
 - :func:`synthetic_stack`: a synthetic physical scene (a tissue edge plus blobs of fixed physical size) rendered at
   several voxel sizes, so the scale metrics can be checked against a known answer.
@@ -101,7 +101,7 @@ def load_public_sample(path=None) -> list[View]:
 def load_bank(bank_dir, manifest=None, splits_path=None, splits=("heldout_subject", "heldout_slab"), stains=(),
               levels=(), tissues=(), max_stacks=0, verify=True, sha256sums=None) -> list[View]:
     """Views from snapshot-bank shards. Rows come from the manifest, their split from ``splits.json`` (via
-    ``hwseg.evaluate.bank.select_rows``, which never trusts the manifest column alone). ``max_stacks`` keeps the first
+    ``allineate.evaluate.bank.select_rows``, which never trusts the manifest column alone). ``max_stacks`` keeps the first
     N zoom stacks per split (deterministic order) for quick runs."""
     from .. import snapshot as S
     from . import bank as D

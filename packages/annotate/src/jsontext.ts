@@ -1,6 +1,6 @@
 // JSON that keeps its number literals: a parse tree where every number stays the text it was written as. Label documents
 // are written by Python, which tells 26.0 from 26; JSON.parse would turn both into 26, and the document's content hash
-// (hwseg.labels: canonical JSON of the content) would then no longer match after a trip through the page. The project
+// (allineate.labels: canonical JSON of the content) would then no longer match after a trip through the page. The project
 // file moves label chunks in and out of documents on this tree, so everything else in them is passed through exactly.
 
 export type JsonNode =
@@ -163,7 +163,7 @@ function byCodePoint(a: string, b: string): number {
 }
 
 /**
- * The tree as hwseg.labels.canonical_json writes it, byte for byte: Python's json.dumps(sort_keys=True, indent=1,
+ * The tree as allineate.labels.canonical_json writes it, byte for byte: Python's json.dumps(sort_keys=True, indent=1,
  * separators=(",", ": "), ensure_ascii=False) plus a newline, numbers as written. A repeated key keeps its last value, as
  * Python's json.loads does. Label document content hashes are SHA-256 of this text.
  */

@@ -23,7 +23,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
 MOVES = "docs/models/runs/stack/moves.json"  # later places of 49 slabs, the ones that the labels and the stacked overview use

@@ -163,16 +163,16 @@ describe('switching', () => {
   });
 });
 
-describe('result layers of links made before the rename (#177)', () => {
-  const OLD = [
+describe('result layers of a link', () => {
+  const LINKED = [
     { name: 'slab (10 strips, stitched)', type: 'image' },
-    { name: 'hwseg regions (hierarchical): depth bands / white matter', type: 'segmentation' },
-    { name: 'hwseg detections', type: 'annotation' },
+    { name: 'allineate regions (hierarchical): depth bands / white matter', type: 'segmentation' },
+    { name: 'allineate detections', type: 'annotation' },
     { name: 'trace outlines', type: 'annotation' },
   ];
-  it('knows and hides `hwseg ...` layers as model results, like `allineate ...` ones', () => {
-    expect(OLD.filter((l) => isResultLayer(l)).map((l) => l.name)).toEqual([OLD[1]!.name, OLD[2]!.name]);
-    expect(blindHides(OLD)).toEqual(['hwseg regions (hierarchical): depth bands / white matter', 'hwseg detections']);
+  it('knows and hides `allineate ...` layers as model results', () => {
+    expect(LINKED.filter((l) => isResultLayer(l)).map((l) => l.name)).toEqual([LINKED[1]!.name, LINKED[2]!.name]);
+    expect(blindHides(LINKED)).toEqual(['allineate regions (hierarchical): depth bands / white matter', 'allineate detections']);
   });
 });
 

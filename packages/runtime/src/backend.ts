@@ -2,7 +2,7 @@
 // or Pyodide) on tiles of a job; the runner (runner.ts) does everything
 // else: tiling, order, cache, cancellation, progress, assembly. Backends run in a Web Worker (worker.ts) unless they need the
 // page (Pyodide reads the view through the page's Python bridge).
-import type { LabelBlock } from '@hwseg/core';
+import type { LabelBlock } from '@allineate/core';
 import type { JobDescription } from './job.js';
 import type { OnnxDecode } from './onnx.js';
 import type { Tile } from './tiler.js';

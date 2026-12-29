@@ -1,4 +1,4 @@
-"""``python -m hwseg.levelsets`` (issue #156).
+"""``python -m allineate.levelsets`` (issue #156).
 
   phantom --out DIR            accuracy on the curved-cortex phantoms (known truth)
   bank --out DIR --run RUN     consistency on the #155 held-out views, levels 3-6 (needs the bank and a U-Net run)
@@ -503,7 +503,7 @@ def cmd_zoom_report(a):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="python -m hwseg.levelsets", description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="python -m allineate.levelsets", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("phantom")
     p.add_argument("--out", required=True)

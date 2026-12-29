@@ -14,7 +14,7 @@ must reproduce the same rules.
   one-to-one assignment (:func:`match_two`, Hungarian) for two authors, clusters that never hold two objects of one
   author for more.
 * :func:`merge_documents` builds the merged document (8.2) with the label sets ``<task>__<author>`` and
-  ``<task>__candidate`` (whole names at most :data:`hwseg.labels.SET_NAME_MAX` characters); :func:`accept` adds the
+  ``<task>__candidate`` (whole names at most :data:`allineate.labels.SET_NAME_MAX` characters); :func:`accept` adds the
   accepted ``<task>`` set from a reviewer's decisions (7.2), atomically. Display names go to ``params.identity``
   (:data:`IDENTITY`), the one field a save without names removes.
 * :func:`gold_problems` and :func:`gold_labels` are the gold gate (9.7, M6): manifest entry and content hash, an
@@ -23,7 +23,7 @@ must reproduce the same rules.
 * :func:`crop_to_view` copies a document onto a snapshot-bank view's grid (9.1).
 * The label-document conventions it reads and writes (coverage regions, ``<task>__<role>`` set names, ``params.status``
   and ``params.identity``) are those of label schema 1.3.0 (``docs/labels/SCHEMA.md``). Inputs are of label schema
-  1.4.0 or later: :meth:`hwseg.labels.LabelDocument.from_dict` refuses an older document.
+  1.4.0 or later: :meth:`allineate.labels.LabelDocument.from_dict` refuses an older document.
 
 Every default (``ignore`` veto, strict majority, two votes minimum, IoU 0.5, point radius) is a field of
 :class:`MergeParams`, because the annotation lead has not confirmed them yet (design section 11). The values used are
@@ -45,7 +45,7 @@ Choices where the design is silent, to confirm with the annotation lead together
 * the polyline distance uses the largest voxel size of the grid;
 * at acceptance, conflicts without a decision stay unlabeled (``require_decided=True`` refuses them instead).
 
-Grid convention: voxel ``i`` of a :class:`~hwseg.labels.VolumeRef` covers ``[origin_um + i * voxel_size_um,
+Grid convention: voxel ``i`` of a :class:`~allineate.labels.VolumeRef` covers ``[origin_um + i * voxel_size_um,
 origin_um + (i + 1) * voxel_size_um)``, as in the evaluation harness. A point belongs to the voxel that contains it.
 The page writes the center of the first voxel as ``origin_um``, so two of its files at different levels of one volume have
 different origins although both begin at the same corner: :func:`_same_corner` finds that, and such grids are laid on each
@@ -69,7 +69,7 @@ from itertools import pairwise
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from hwseg.labels import (
+from allineate.labels import (
     _TALK,
     ACCEPTED,
     ANONYMOUS,
@@ -252,7 +252,7 @@ def _fraction(x) -> Fraction:
 
 
 def author_set_name(task: str, author: str) -> str:
-    """``<task>__<author>``. The whole name must fit :data:`hwseg.labels.SET_NAME_MAX` (64 characters, the limit of the
+    """``<task>__<author>``. The whole name must fit :data:`allineate.labels.SET_NAME_MAX` (64 characters, the limit of the
     label schema and of both project readers, issue #130), so an author id of task ``t`` has at most
     ``64 - len(t) - 2`` characters (55 for ``regions``)."""
     name = f"{task}{SEP}{author}"
@@ -302,7 +302,7 @@ def _check_same_asset(vols: Iterable[VolumeRef]) -> None:
                          "file there and export it again")
     if len({v.places or "stated" for v in vols}) > 1 or any(v.places == "mixed" for v in vols[1:]):
         raise MergeError("the strips of the slab lay at different places when these labels were made (volume.places): convert "
-                         "one side first (hwseg.places)")
+                         "one side first (allineate.places)")
 
 
 def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
@@ -884,7 +884,7 @@ def match_two(score: np.ndarray, admissible: np.ndarray) -> list[tuple[int, int]
 
 
 def match_greedy(score: np.ndarray, admissible: np.ndarray) -> list[tuple[int, int]]:
-    """Greedy matching, best score first (as :func:`hwseg.labels.instance_agreement`); for comparison with earlier
+    """Greedy matching, best score first (as :func:`allineate.labels.instance_agreement`); for comparison with earlier
     agreement reports. Consensus uses :func:`match_two`."""
     score, admissible = np.asarray(score, float), np.asarray(admissible, bool)
     pairs = sorted(((-score[i, j], i, j) for i, j in zip(*np.nonzero(admissible))))
@@ -1243,7 +1243,7 @@ def _task_sets(a: AuthorInput, doc: LabelDocument, tasks: set[str] | None) -> di
             merged = SEP in out[t] and SEP in name   # a merged file: one input per person (#562)
             raise MergeError(f"author {a.author!r} has several label sets for task {t} ({out[t]!r}, {name!r}): "
                              "choose one with AuthorInput.sets" + (", or give each person of a merged file as an input "
-                                                                   "(hwseg.merge.inputs_of)" if merged else ""))
+                                                                   "(allineate.merge.inputs_of)" if merged else ""))
         out[t] = name
     if a.sets is not None:
         for t, name in a.sets.items():
@@ -1252,7 +1252,7 @@ def _task_sets(a: AuthorInput, doc: LabelDocument, tasks: set[str] | None) -> di
     chosen = {n for t, n in out.items() if a.sets is not None and t in a.sets}
     if len({parse_set_name(n)[1] for n in set(out.values()) - chosen} - {None}) > 1:   # of a merged file (#562)
         raise MergeError(f"author {a.author!r} would take the label sets of several people ({', '.join(sorted(out.values()))}):"
-                         " give each person of a merged file as an input (hwseg.merge.inputs_of), or choose with "
+                         " give each person of a merged file as an input (allineate.merge.inputs_of), or choose with "
                          "AuthorInput.sets")
     return out
 
@@ -1517,7 +1517,7 @@ def merge_documents(authors: Sequence[AuthorInput] | Mapping[str, LabelDocument]
       are of an outline that is only in the merged file, do not; the report names them (``not_taken.edits``: shape, who,
       what, record) and counts what goes nowhere (``not_taken.records``). A shape that several inputs have (the same id,
       author and time it was drawn) gets the comments of all copies in each; each keeps its own outline and history
-      (:func:`hwseg.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
+      (:func:`allineate.labels.join_same_shapes`). The report says how many (``same_shapes``): ``joined``, ``apart`` (copies
       that together would have more records than a shape can have, and keep their own) and ``left_out`` (records).
     * ``<task>__candidate`` for semantic tasks: :func:`vote` over the authors' sets (weak-source voxels abstain), with a
       ``consensus`` record (``annotator=merged_by``, ``derived_from`` = the authors' records, ``params`` = status,
@@ -1798,7 +1798,7 @@ def _left_out_text(work: Mapping[tuple[str, str, str], int]) -> str:
 
 
 def _in_result(aid: str, a: Annotation, had: dict | None = None) -> tuple:
-    """What a shape is the same as in the result of a merge (#562): its copies (:func:`hwseg.labels.shape_key`), or, for a
+    """What a shape is the same as in the result of a merge (#562): its copies (:func:`allineate.labels.shape_key`), or, for a
     shape without an author or a time (a box of what was seen), a shape with its id, type and geometry."""
     return shape_key(a, had) or (aid, a.type, canonical_json(a.geometry))
 
@@ -1830,7 +1830,7 @@ def _keep_deleted_and_kept(doc: LabelDocument, had: Mapping[str, str], gone: lis
                            inputs: Mapping[str, tuple[set, set]] | None = None) -> list[dict]:
     """A shape that one input deleted and another still has (#451): the merge keeps it, with the deletion, and a person
     decides. The deleted copy is the same shape when its ``shape.delete`` names the same shape, author and time it was drawn
-    (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`hwseg.labels.shape_key`): ``of`` is the id the
+    (``of``, ``author``, ``created``), by the rule of copies (#469, :func:`allineate.labels.shape_key`): ``of`` is the id the
     shape had in its file or ends with "/" and it, and no author is "". An author "anonymous" (a copy saved without names)
     matches any. The records of the deleted copy then go to each copy that is kept in another file, but for its edits
     (outline, label, name, color), which are of the deleted copy and stay in the list. ``came``: merged id -> its input;
@@ -2304,11 +2304,11 @@ def gold_problems(doc: LabelDocument, task: str, *, manifest: Mapping, accept_op
                   verify_signature=None) -> list[str]:
     """Why the accepted ``task`` set of a merged ``doc`` may not enter the gold set; an empty list means it may.
 
-    Local review and training use the accepted set as it is (:func:`hwseg.labels.evaluation_labels`, also with a
+    Local review and training use the accepted set as it is (:func:`allineate.labels.evaluation_labels`, also with a
     self-reviewed acceptance). The gold set needs more (design #25, sections 7.1, 8.3 check 5 and 9.7; step M6):
 
     1. **Manifest entry**: ``manifest["entries"]`` has an entry with this ``doc_id`` and ``task`` whose
-       ``content_hash`` is the document's (:meth:`~hwseg.labels.LabelDocument.content_hash`). A document changed after
+       ``content_hash`` is the document's (:meth:`~allineate.labels.LabelDocument.content_hash`). A document changed after
        it was listed is refused.
     2. **Only accepted records**: the set ``task`` exists, and every voxel, instance and annotation in it comes from a
        consensus record a reviewer accepted (``params.status == "accepted"``); strict evaluation passes.
@@ -2379,7 +2379,7 @@ def gold_problems(doc: LabelDocument, task: str, *, manifest: Mapping, accept_op
 def gold_labels(doc: LabelDocument, task: str, region=None, *, manifest: Mapping, accept_op: Mapping | None = None,
                 verify_signature=None) -> np.ndarray:
     """The accepted ``task`` set as gold truth: :func:`gold_problems` must return nothing (else :class:`GoldError`),
-    then :func:`hwseg.labels.evaluation_labels` with ``strict=True``."""
+    then :func:`allineate.labels.evaluation_labels` with ``strict=True``."""
     problems = gold_problems(doc, task, manifest=manifest, accept_op=accept_op, verify_signature=verify_signature)
     if problems:
         raise GoldError(problems)

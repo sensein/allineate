@@ -1,7 +1,7 @@
 // A folder on the computer without a page (issue #269): reading names, sections and contrasts, side files, and finding a project's files again.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { FileRef, VolumeInfo } from '@hwseg/core';
+import type { FileRef, VolumeInfo } from '@allineate/core';
 import { guessFacts, inStackOrder, namePattern, patternSample, positionsFrom, said, withFacts } from '../src/facts.js';
 import {
   findAgain,

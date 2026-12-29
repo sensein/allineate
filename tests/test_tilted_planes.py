@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-28"
 VOL = L.VolumeRef(shape=(40, 50, 60), voxel_size_um=(3.0, 2.0, 2.5), origin_um=(10.0, -20.0, 5.0), asset="image-a")

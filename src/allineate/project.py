@@ -3,23 +3,23 @@ model-run parameters and view, and scripts can make project files the viewer ope
 
 Format: ``docs/project/SCHEMA.md`` (JSON Schema: ``packages/annotate/schema/project-1.schema.json``). In short, a ZIP with
 
-* ``project.json``: the manifest (``schema`` = ``hwseg.project``, ``schema_version`` 1.x): who and when (self-asserted),
+* ``project.json``: the manifest (``schema`` = ``allineate.project``, ``schema_version`` 1.x): who and when (self-asserted),
   the view (sidebar state + Neuroglancer state, model-run layers as ``run:<n>``), data sources, model runs, label
   documents, Python code references;
-* ``labels/<name>/document.json``: a label document (:mod:`hwseg.labels`, ``docs/labels/SCHEMA.md``) whose chunks are
+* ``labels/<name>/document.json``: a label document (:mod:`allineate.labels`, ``docs/labels/SCHEMA.md``) whose chunks are
   separate entries ``labels/<name>/chunks/<set>/<array>/<i.j.k>`` (each one zlib stream: the bytes the JSON form holds in
   base64);
 * ``code/*.py``: Python code with its SHA-256 in the manifest. Nothing here runs it.
 
 The same rules as the browser reader (``packages/annotate/src/project.ts``) apply: size, entry-count and compression caps,
 safe entry names, exact chunk sizes and hashes, code hashes, refusal of newer major versions, migration of the 0.x
-single-JSON draft (:func:`hwseg.labels.to_project`). Only numpy (through :mod:`hwseg.labels`) and the standard library.
+single-JSON draft (:func:`allineate.labels.to_project`). Only numpy (through :mod:`allineate.labels`) and the standard library.
 
 Example::
 
-    from hwseg import project
+    from allineate import project
     p = project.read("session.allineate.zip")
-    doc = p.labels["trace"]                       # a hwseg.labels.LabelDocument
+    doc = p.labels["trace"]                       # a allineate.labels.LabelDocument
     classes, prov = doc.class_and_prov("regions")
     for run in p.model_runs: print(run["layer"], run["params"].get("kind"))
     project.write_project("out.allineate.zip", p, labels={**p.labels, "pseudo": doc2}, created_by="script")
@@ -42,7 +42,7 @@ from typing import Any
 
 from . import labels as L
 
-SCHEMA = "hwseg.project"
+SCHEMA = "allineate.project"
 SCHEMA_VERSION = "1.1.0"
 MANIFEST = "project.json"
 SUFFIX = ".allineate.zip"
@@ -53,7 +53,7 @@ LIMITS = {
     "annotations_per_doc": L.LIMITS["annotations"], "code_bytes": 1 << 20, "runs": 64, "layers": 100,
     "view_annotations": 200000,
 }
-"""Caps of a project file. Each label document in it also meets :data:`hwseg.labels.LIMITS` (label sets, chunks, chunk
+"""Caps of a project file. Each label document in it also meets :data:`allineate.labels.LIMITS` (label sets, chunks, chunk
 shape, provenance records, points per outline), checked before any chunk is decompressed."""
 TRACE_PREFIX, TRACE_OUTLINES = "trace: ", "trace outlines"
 
@@ -61,7 +61,7 @@ _SEMVER = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})")         # fullmatch: "$
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-# label set and label document names: hwseg.labels.SET_NAME_MAX, the limit the TypeScript reader (project.ts SET_NAME_MAX)
+# label set and label document names: allineate.labels.SET_NAME_MAX, the limit the TypeScript reader (project.ts SET_NAME_MAX)
 # and the merge's <task>__<author> names share (issue #130)
 SET_NAME_MAX = L.SET_NAME_MAX
 _NAME = L.SET_NAME_RE
@@ -312,7 +312,7 @@ def validate_manifest(m: Any) -> list[str]:
 
 
 def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
-    """Structural checks of a label document inside a project (chunks ``inline`` or as ``entries``); hwseg.labels does the rest."""
+    """Structural checks of a label document inside a project (chunks ``inline`` or as ``entries``); allineate.labels does the rest."""
     where = f"labels[{name}]"
     if not isinstance(d, dict):
         return [f"{where}: an object required"]
@@ -324,7 +324,7 @@ def _label_doc_errors(d: Any, name: str, form: str) -> list[str]:
         e.append(f"{where}.schema_version: {L.OLDEST_VERSION} or later in {L.SCHEMA_VERSION.split('.')[0]}.x required")
     elif v[:2] > _version(L.SCHEMA_VERSION)[:2]:  # it may hold what this reader would drop, such as the holes of 1.4.0
         return [(f"{where}.schema_version: made by a newer version of the label format ({d['schema_version']}); this library reads "
-                 f"up to {L.SCHEMA_VERSION}: update hwseg")]
+                 f"up to {L.SCHEMA_VERSION}: update allineate")]
     elif v < _version(L.OLDEST_VERSION):     # not opened, so that nothing of the project is read in another way
         return [f"{where}.schema_version: {L.older_error(d['schema_version'])}"]
     shape = (d.get("volume") or {}).get("shape") if isinstance(d.get("volume"), dict) else None
@@ -450,7 +450,7 @@ def _with_annotate_settings(ui: dict) -> tuple[dict, list[str]]:
 
 @dataclass
 class Project:
-    """A project read from a file. ``labels``: name -> :class:`hwseg.labels.LabelDocument` (``"trace"``: the viewer's
+    """A project read from a file. ``labels``: name -> :class:`allineate.labels.LabelDocument` (``"trace"``: the viewer's
     tracing labels); ``code``: entry -> text (never run here); ``label_json``: name -> the document in JSON form."""
 
     manifest: dict
@@ -587,7 +587,7 @@ def _inflate_exact(z: bytes, want: int, where: str) -> bytes:
 
 def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Project:
     """Read a project file (a path or the bytes): a 1.x ZIP, or a 0.x JSON draft (migrated). Validates everything the
-    browser reader does, then the label documents deeply (:func:`hwseg.labels.validate_deep`). Runs no code."""
+    browser reader does, then the label documents deeply (:func:`allineate.labels.validate_deep`). Runs no code."""
     lim = {**LIMITS, **(limits or {})}
     if isinstance(src, (bytes, bytearray)):
         data = bytes(src)
@@ -601,7 +601,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
     if data.lstrip()[:1] == b"{":
         d = _json(data, "the JSON project", lim)
         if isinstance(d, dict) and d.get("schema") == L.SCHEMA:
-            raise ProjectError("this is a label file (hwseg.labels), not a project: use hwseg.labels.LabelDocument.from_dict")
+            raise ProjectError("this is a label file (allineate.labels), not a project: use allineate.labels.LabelDocument.from_dict")
         v = _version(d.get("schema_version")) if isinstance(d, dict) else None
         if not isinstance(d, dict) or d.get("schema") != SCHEMA or v is None or v[0] != 0:
             raise ProjectError("not a project file (a JSON project must be the 0.x draft; 1.x projects are ZIP files)")
@@ -621,7 +621,7 @@ def read(src: str | os.PathLike | bytes, *, limits: dict | None = None) -> Proje
     m = _json(files[MANIFEST], MANIFEST, lim)
     v = _version(m.get("schema_version")) if isinstance(m, dict) else None
     if v and v[0] > 1:
-        raise ProjectError(f"made by a newer version of the format ({m['schema_version']}); this reader reads 1.x: update hwseg")
+        raise ProjectError(f"made by a newer version of the format ({m['schema_version']}); this reader reads 1.x: update allineate")
     errs = validate_manifest(m)
     if errs:
         raise ProjectError(errs)
@@ -786,7 +786,7 @@ def build(*, labels: dict[str, L.LabelDocument | dict] | None = None, neuroglanc
     editor = _code_ref(editor_code, code, "editor") if include_code and editor_code and editor_code.strip() else None
     m = {"schema": SCHEMA, "schema_version": SCHEMA_VERSION,
          "created": created or _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
-         "created_by": created_by, "app": app if app is not None else {"name": "hwseg.project (Python)"},
+         "created_by": created_by, "app": app if app is not None else {"name": "allineate.project (Python)"},
          **({"title": title} if title else {}),
          "view": {"ui": copy.deepcopy(ui or {}), "neuroglancer": ng},
          "sources": copy.deepcopy(sources) if sources is not None else _view_sources(ng),
@@ -851,7 +851,7 @@ def write_project(path: str | os.PathLike | None, p: Project, **changes) -> byte
 
 
 def _migrate(d: dict) -> bytes:
-    """A 0.x JSON project (hwseg.labels.to_project) -> the bytes of an equivalent 1.0 ZIP."""
+    """A 0.x JSON project (allineate.labels.to_project) -> the bytes of an equivalent 1.0 ZIP."""
     ng = copy.deepcopy(d.get("neuroglancer_state") or {})
     if isinstance(ng.get("layers"), list):
         ng["layers"] = [lay if isinstance(lay, dict) and isinstance(lay.get("name"), str)
@@ -873,10 +873,10 @@ def _printable(text: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m hwseg.project info FILE``: what a project file holds (validated; nothing is run)."""
+    """``python -m allineate.project info FILE``: what a project file holds (validated; nothing is run)."""
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 2 or argv[0] != "info":
-        print("usage: python -m hwseg.project info FILE", file=sys.stderr)
+        print("usage: python -m allineate.project info FILE", file=sys.stderr)
         return 2
     try:
         p = read(argv[1])

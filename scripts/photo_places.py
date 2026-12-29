@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 from slab_places import stated  # noqa: E402
 
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
 OUT = ROOT / "demo" / "photo-places.json"
 HELD_OUT = {"155", "156", "157"}

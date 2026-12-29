@@ -2,7 +2,7 @@
 
 > The pictures and the code this page speaks of (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
 > repository (#646, December 2026). The last commit of `main` with the code is [`3b18b5e4`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91). What the evaluation
-> still uses is in `hwseg.evaluate`, and has its new name here.
+> still uses is in `allineate.evaluate`, and has its new name here.
 
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
 [USE-CASES.md](USE-CASES.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
@@ -39,7 +39,7 @@ known, so this generator keeps AnyStar's object model and replaces the rest with
 | grid | one of the bank's voxel grids of that stain with in-plane voxel <= 5.25 um (as the nuclei rule), in-plane jitter x 0.85-1.2, z x 0.9-1.6 | isotropic |
 | intensity | linear intensity at the view's median level (p50 of the grid's level, +- 0.5 log), nuclei brighter by the stain's log contrast (x 0.4-2, per-object spread 5-40 %, inner texture), smooth background texture (0.03-0.25 log, 4-60 um), optional tissue edge with dark non-tissue (p 0.3), dark vessel lumens (YO, NN; p 0.5) or bright vessel walls (LEC, always), all in log(I + 1) | GMM per label, Perlin texture |
 | optics, sensor | anisotropic Gaussian PSF (FWHM 1-4 um lateral, 3-14 um axial), smooth log bias field (0-0.4 log, 100-2000 um control grid; `hwseg.train.augment.bias`), Poisson-Gaussian noise (5-300 photons at the median, read noise 0-3), a camera offset so data never reach 0, then log(I + 1) | MONAI bias, Gaussian / Rician noise, Gibbs, spikes |
-| gaps (#155) | the case recipes through `hwseg.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
+| gaps (#155) | the case recipes through `allineate.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
 
 Truth is the rasterized instance volume: every labeled voxel belongs to one nucleus and every nucleus has at least
 one voxel; nuclei inside vessels or outside tissue are removed.
@@ -65,7 +65,7 @@ threshold selection from 8,000,000 and the held-out test from 9,000,000, so the 
 
 Measured on the bank's **train** split only (the held-out donor and slab are never read), for YO, NN and LEC at
 every level: voxel grids per donor and the views' p01 / p50 / p99, and, where the interim nuclei rule is valid
-(in-plane voxel <= 5.25 um), the rule's instances (`hwseg.evaluate.targets.nuclei_target`, a DoG blob detector with a
+(in-plane voxel <= 5.25 um), the rule's instances (`allineate.evaluate.targets.nuclei_target`, a DoG blob detector with a
 watershed): equivalent diameter, count per mm^3 of tissue, log contrast against the tissue around them, tissue
 spread, and the non-tissue offset. The rule statistics are kept per level cell (stain and level, all donors) and,
 under `grids`, per voxel grid. Sizes, densities and contrasts are pooled (count-weighted) over the **voxel grids**
@@ -91,9 +91,9 @@ is a literature default (light-sheet axial FWHM of a few um at 4x), not a measur
 
 ### Detectors
 
-Both are `hwseg.evaluate.unet.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
+Both are `allineate.evaluate.unet.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
 the baseline's head), 4 stages, width 16, max width 128, instance norm, decoded by
-`hwseg.evaluate.targets.decode_instances`:
+`allineate.evaluate.targets.decode_instances`:
 
 - `det3d`: 3-D kernels, nnU-Net pooling plan from the 16 x 64 x 64 training patch (strides 2,2,2 / 2,2,2 / 1,2,2),
   1.37 M parameters. Trained on generated 16 x 64 x 64 volumes with the case recipes as augmentation (whole 0.4,

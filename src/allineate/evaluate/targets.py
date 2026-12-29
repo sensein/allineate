@@ -2,13 +2,13 @@
 
 There is no human annotation yet. Every target here is computed from the image by a hand-written rule, so by
 docs/labels/DECISION-pseudo-labels.md it is a weak label of source ``program``: never evaluation truth, weighted for training by
-``hwseg.labels.PseudoLabelPolicy`` (program 0.1 by default). Agreement of a model with these
+``allineate.labels.PseudoLabelPolicy`` (program 0.1 by default). Agreement of a model with these
 rules is reported only as consistency with the rule, not as accuracy.
 
 - ``acquisition_stats``: per acquisition, the Otsu threshold of the smoothed log intensity and the robust centre and
   scale of the tissue above it, from the acquisition's coarse views (levels >= 5, or its coarsest). Label-free; on a
   held-out acquisition it uses that acquisition's own views (transductive, as a deployed model on a new slab would).
-- ``tissue_target``: the bank's tissue rule (``hwseg.snapshot.tissue_masks``: Otsu on smoothed log intensity) at the
+- ``tissue_target``: the bank's tissue rule (``allineate.snapshot.tissue_masks``: Otsu on smoothed log intensity) at the
   view's own resolution: tissue where the ``sigma_um``-smoothed view exceeds its acquisition's threshold. Voxels with
   no data (log(I+1) == 0: missing chunks, outside the strip) get weight 0.
 - ``nuclei_target``: an interim rule, modelled on the pilot's bright-blob program: a
@@ -49,8 +49,8 @@ def spacing_um(row):
 
 
 def program_provenance(kind: str, params: dict) -> dict:
-    """The provenance record (hwseg.labels schema) of a rule-made target."""
-    return {"source": "program", "tool": f"hwseg.evaluate.targets.{kind}_target", "tool_version": TARGETS_VERSION,
+    """The provenance record (allineate.labels schema) of a rule-made target."""
+    return {"source": "program", "tool": f"allineate.evaluate.targets.{kind}_target", "tool_version": TARGETS_VERSION,
             "params": params}
 
 

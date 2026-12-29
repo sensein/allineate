@@ -20,7 +20,7 @@ Status: proposed in PR for issue #10, 2026-12-15. Schema: [SCHEMA.md](SCHEMA.md)
 ## Benchmark set (drawn from the snapshot bank, issue #8)
 
 The benchmark set is the set of human labels that models are measured against. Older documents and the code call it
-the gold set (for example `hwseg.merge.gold_problems`).
+the gold set (for example `allineate.merge.gold_problems`).
 
 **Source.** Views from the snapshot bank manifest. The bank reserves a held-out subject and a held-out slab from the
 start; the benchmark set is drawn from these held-out parts plus the test split of the remaining subjects. Benchmark
@@ -59,7 +59,7 @@ message; reports cite the benchmark-set version they used.
 - **Benchmark views**: all double-annotated (above).
 - **Training annotations**: 20% of annotated views, chosen at random per annotator and stratum, are annotated by a
   second person. This estimates label noise in the training data and finds classes whose guidelines need work.
-- **What is computed** (`semantic_agreement`, `instance_agreement` in `hwseg.labels`), on voxels both annotators
+- **What is computed** (`semantic_agreement`, `instance_agreement` in `allineate.labels`), on voxels both annotators
   labelled (unknown and ignore excluded, and their frequencies reported):
   - semantic: per-class Dice, per-class prevalence for each annotator, observed agreement, Cohen's kappa, macro-Dice;
     confusion matrix between annotators.
@@ -82,7 +82,7 @@ message; reports cite the benchmark-set version they used.
 
 ## Metrics (the list the evaluation harness, issue #16, implements)
 
-Implemented in `src/hwseg/evaluate/`; [docs/models/EVALUATION.md](../models/EVALUATION.md) says which items are not
+Implemented in `src/allineate/evaluate/`; [docs/models/EVALUATION.md](../models/EVALUATION.md) says which items are not
 implemented yet.
 
 Always reported per class and per stratum (stain x level x tissue type), with prevalence:

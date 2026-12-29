@@ -4,7 +4,7 @@ Status: proposed in PR for issue #10, 2026-12-15; 1.1.0 (vector shapes and label
 1.2.0 (labels from an ontology, a list or free text, issue #148), 2026-12-20; 1.3.0 (annotation-merge conventions, issue
 #25), 2026-12-22; 1.4.0 (polygons with holes and several pieces, issue #152), 2026-12-24; 1.5.0 (the history of a shape,
 issue #451), 2026-12-27; 1.6.0 (shapes on a tilted plane, issue #461), 2026-12-28. Label files older than 1.4.0 are not opened (Compatibility).
-Library: `src/hwseg/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
+Library: `src/allineate/labels.py`; tests: `tests/test_labels.py`, `tests/test_trace.py`, `tests/test_merge_versions.py`,
 `tests/test_shape_history.py`, `tests/test_tilted_planes.py`.
 QA protocol: [QA.md](QA.md). Pseudo-label decision: [DECISION-pseudo-labels.md](DECISION-pseudo-labels.md).
 
@@ -150,7 +150,7 @@ The term's label and IRI are stored with the annotation, so a document (and a sh
 labels. Ontologies are never copied into this repository: the viewer fetches terms from OLS4 and keeps them in the
 browser, and each label records the release it came from.
 
-Labels are identified across documents by `hwseg.labels.label_key(label)`: `term:<CURIE>` when the label has a term, else
+Labels are identified across documents by `allineate.labels.label_key(label)`: `term:<CURIE>` when the label has a term, else
 `list:<list>:<text>` or `text:<text, lower case>`. Merges (#25, #63) key on it.
 
 **Vector shapes (issue #145).** The viewer's tracing tools store every annotation as a shape bound to one plane of the
@@ -312,15 +312,15 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
 - The first draft is the `from` of the earliest `shape.outline` or `shape.class` record. Without one, it is the shape's own `prov`.
 - The history of a shape that is no longer in the document stays in the document's own list `records` (at the top level), with
   its `shape.delete`; its comments go with the shape. At most 200,000: the page does not save more. Before 1.5.0, `records` is
-  a key of another program and is kept as it is. A reader before 1.5.0 put an unknown key under `extra`; `hwseg.labels` takes back
+  a key of another program and is kept as it is. A reader before 1.5.0 put an unknown key under `extra`; `allineate.labels` takes back
   from there what looks like a record, and leaves the rest. A record that breaks a rule of the table above (written by
   another program, say) is not read: it goes under `extra.records`, before what is there, each once.
 - Two copies of a record are joined field by field, whatever their order: a value before none, a name before "anonymous"
   (`by`, `author`, `from.annotator`), and else the larger one; of copies of different times, the earlier one whole
-  (`records.ts` `sameRec`, `hwseg.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
-- A merge (`hwseg.merge`) takes the shapes of the label sets it takes, and of a merged file those of the person whose sets
+  (`records.ts` `sameRec`, `allineate.labels.join_records`; the cases are in `tests/fixtures/history/join.json`).
+- A merge (`allineate.merge`) takes the shapes of the label sets it takes, and of a merged file those of the person whose sets
   it takes: a shape in no set is the person's in its id (`<person>/<id>`), else its author's; only a shape of nobody goes
-  with the first input of the file. Merged again (`hwseg.merge.inputs_of`: one input per person, also for someone with
+  with the first input of the file. Merged again (`allineate.merge.inputs_of`: one input per person, also for someone with
   shapes but no set), each shape is there once, with the id it had, and each provenance record once (#562). When someone's
   own file comes in place of their labels in a merged file, their file decides about their shapes: the comments others
   wrote on them there go to every copy, and a deletion in another file to their copy, but edits there (outline, label,
@@ -330,7 +330,7 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   those a person painted); `records` that went nowhere; and the `edits` that stay in the merged file, each with the
   shape's id there, who (`by`), what (`outline`, `label`, `name`, `color`, `join` or `split`) and the `record`. When some
   of a person's work is not in the result, the merge says so in a warning, with counts and names.
-- A merge (`hwseg.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
+- A merge (`allineate.merge`) keeps the records of each shape, with the `shape` id they had, and joins the `records` of every
   input, each once (by `kind` and `id`). A shape that one input deleted and another still has stays, with the deletion, and
   a person decides: its `shape.delete` names the same id, author and time it was drawn (`of`, `author`, `created`), by the
   rule of copies below (`of` may end with "/" and the id). An author "anonymous" (a copy saved without names) matches any.
@@ -343,7 +343,7 @@ lose. `author`, `created` and `prov` stay on the shape, and no record repeats th
   share their comments. A merge gives every shape it copies `properties.shape`, the id it had there; `properties.shape` counts
   only when the shape's id is that id or ends with "/" and it. Of a shape that several files have, the merge keeps the outline
   of each copy in its person's set, and each copy keeps its own history and gets the comments of all copies, read as one list
-  is read (`comments.ts` `joinCopies`, `hwseg.labels.join_copies`; the cases are in `tests/fixtures/history/same.json`). A text
+  is read (`comments.ts` `joinCopies`, `allineate.labels.join_copies`; the cases are in `tests/fixtures/history/same.json`). A text
   that somebody other than its writer took away or replaced in one copy stays as `comment.was`. Copies that together would
   have more comments or records than a shape can have keep their own, and the merge's report says so (`same_shapes`), with the
   records it left out. The order of the files does not matter, and joining again changes nothing. The page opens the copies
@@ -368,7 +368,7 @@ Every label points to a provenance record:
 | source | yes | `human`, `consensus`, `pseudo` (model output) or `program` (hand-written program) |
 | date | yes | ISO 8601 date or date-time |
 | annotator | human, consensus | person or agent id (pseudonymous ids are fine); for consensus, the adjudicator |
-| tool, tool_version | pseudo, program | e.g. `cellpose` / `3.0.10`, `hwseg.levelsets` / git sha |
+| tool, tool_version | pseudo, program | e.g. `cellpose` / `3.0.10`, `allineate.levelsets` / git sha |
 | confidence | no | number in [0, 1]: the annotator's own rating, or a calibrated model score. Absent = not stated. |
 | params | no | tool parameters (diameter, thresholds, model weights id) |
 | derived_from | no | provenance ids a consensus label was adjudicated from |
@@ -394,13 +394,13 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 - When the size is given later in the page, all places are worked out again and `pixel_axes` changes: the shapes stay at their
   pixels. The same happens when such a file is loaded on the image with another pixel size.
-- `hwseg.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
+- `allineate.merge` merges files that name the same axes, and keeps the list. It refuses a mix.
 - `asset` is then the id of the image: `f` and 64 hexadecimal digits. `dandiset` is there when all its files are of one dandiset. The
   project file lists the asset and path of each file under `sources`.
 - An OME-Zarr keeps its id when its files are changed in the archive, as long as its Zarr id, axes and sizes stay (issue #320). `content`
   (optional) then says what its files held when the labels were made: 6 hexadecimal digits for each file, or `......` for a file whose
   checksum the archive did not have. When it differs, the page loads the labels and says that the image has changed; without a checksum
-  it says that it cannot tell. Files saved before have 16 digits in all; for these the page cannot tell either. `hwseg.merge` keeps it only when all inputs have the same one.
+  it says that it cannot tell. Files saved before have 16 digits in all; for these the page cannot tell either. `allineate.merge` keeps it only when all inputs have the same one.
 - Readers older than this field drop it. Programs outside the page should check it before they use such a file.
 
 ## Files
@@ -409,7 +409,7 @@ the file first (`PIL.ImageOps.exif_transpose`), or read it with a program that d
 
 ```json
 {
-  "schema": "hwseg.labels", "schema_version": "1.5.0", "doc_id": "...",
+  "schema": "allineate.labels", "schema_version": "1.5.0", "doc_id": "...",
   "volume": {"shape": [z, y, x], "voxel_size_um": [...], "origin_um": [...], "level": 3, "dandiset": "000108", "asset": "..."},
   "classes": {"1": "background", "2": "nucleus_soma", ...},
   "provenance": [{"id": 1, "source": "human", "annotator": "a1", "date": "2026-12-15", "confidence": 0.9}, ...],
@@ -449,15 +449,15 @@ changed. `read_store` refuses a store whose chunk files disagree with the manife
 
 ### Project file (issue #22)
 
-Project files are ZIPs in the format `hwseg.project` 1.x ([docs/project/SCHEMA.md](../project/SCHEMA.md)). They hold
-label documents in this JSON form, with chunks stored as separate entries, and `hwseg.project` reads and writes them.
+Project files are ZIPs in the format `allineate.project` 1.x ([docs/project/SCHEMA.md](../project/SCHEMA.md)). They hold
+label documents in this JSON form, with chunks stored as separate entries, and `allineate.project` reads and writes them.
 `to_project(doc, view_state=..., model_runs=...)` here still returns the earlier single-JSON draft (`"schema_version":
 "0.1.0"`), and `from_project` reads it. Both project readers migrate that draft to 1.0.0.
 
 ### Limits on files from others
 
 Label files are untrusted input: people exchange them, and zlib expands data up to about 1000 to 1. Readers refuse a
-document over these caps before they decode anything (`LIMITS` and `limit_errors` in `hwseg.labels`, `PROJECT_LIMITS`
+document over these caps before they decode anything (`LIMITS` and `limit_errors` in `allineate.labels`, `PROJECT_LIMITS`
 in `packages/annotate/src/project.ts` for the page; security review finding F12, issue #77):
 
 | Cap | Value |
@@ -467,14 +467,14 @@ in `packages/annotate/src/project.ts` for the page; security review finding F12,
 | Label sets | 64 |
 | Stored chunks, all arrays together | 50,000 |
 | Voxels in one chunk (its declared chunk shape) | 256^3 = 16,777,216 |
-| Decoded bytes of all stored chunks, from the declared shapes | 256 MiB in the page, 2 GiB in `hwseg` |
+| Decoded bytes of all stored chunks, from the declared shapes | 256 MiB in the page, 2 GiB in `allineate` |
 | Provenance records | 65,535 |
 | Annotations | 200,000 |
 | Records of shapes that are no longer in the document (`records`) | 200,000 |
 | Points of one polygon or polyline | 10,000 |
 
 The page's cap on decoded bytes is lower because Python in the page runs in WebAssembly: a file of a few MB whose chunks
-compress 1000 to 1 could otherwise ask it for gigabytes. `hwseg` reads files up to 2 GiB offline.
+compress 1000 to 1 could otherwise ask it for gigabytes. `allineate` reads files up to 2 GiB offline.
 
 Shapes and chunk shapes must be JSON integers (`10`, not `10.0` or `true`), so the caps count them as declared. Array
 shapes must equal `volume.shape`, and in the page `volume.shape` must match the label level of the volume on
@@ -493,11 +493,11 @@ says it was made by ...", and nothing verifies it.
   included. `stored_hash(d)` computes it for a stored document, and `verify_stored(d)` checks a stored document against
   its version and chain. The page computes the same (`labelContentHash` and `labelVersionHolds` in
   `packages/annotate/src/project.ts`), so a document verifies alike in both readers.
-- **Versions across schema versions (issue #261).** `hwseg.labels` holds and writes a document in its own form: its
+- **Versions across schema versions (issue #261).** `allineate.labels` holds and writes a document in its own form: its
   `SCHEMA_VERSION` (a newer patch version is written as this one), unknown top-level keys under `extra`, chunks
   re-encoded. When it reads a document whose stored version held, and that form differs from the stored one, it records
   the change as a version, the way a save without names does ([docs/project/SCHEMA.md](../project/SCHEMA.md), "Names"):
-  `number` + 1, `parent` the stored hash, `content_hash` the hash of the new form, `author` `hwseg.labels`
+  `number` + 1, `parent` the stored hash, `content_hash` the hash of the new form, `author` `allineate.labels`
   (`REREAD_AUTHOR`; not a person, so a save without names keeps it), `date` the stored version's date (so reading a file
   twice gives the same document), and the message `read as label schema 1.4.0 (written as 1.4.2); the version held as
   written`. So a document saved by another version verifies with this one, what this one writes verifies in both
@@ -508,12 +508,13 @@ says it was made by ...", and nothing verifies it.
   `classes` table, which the library always writes in full: an edited file never verifies, whichever library reads it.
 - `content_hash()`, `equals()` and `diff()` compare documents in the library's form, so a document of a newer patch
   version equals the same content written by this library. A content hash recorded outside the document (a gold-set manifest entry,
-  `hwseg.merge.gold_problems`) is of that form too, and changes at a schema bump.
+  `allineate.merge.gold_problems`) is of that form too, and changes at a schema bump.
 - Test fixtures written by older libraries: `tests/fixtures/labels/legacy-1.0.json`, `legacy-1.1.json` and
   `legacy-1.2.json`, made by `scripts/make_legacy_label_fixtures.py` from `src/hwseg/labels.py` at older commits,
   `legacy-1.3.json`, legacy-1.0 read and written back by 1.3.0, and `tests/fixtures/project/ts-anon-legacy-v1.allineate.zip`,
   the page's save of the four. `tests/test_label_versions.py` and the page's tests check that both readers refuse them
-  with the reason. They are never regenerated.
+  with the reason. They are never regenerated for a schema bump. (At those commits the format had the name `hwseg.labels`;
+  since #646 the documents carry the name of today.)
 - `diff(a, b)` reports added, removed and changed provenance records, annotations and instances, and per label set the
   changed chunks, the number of changed voxels and the class transitions (`"cortex->white_matter": 50`).
 
@@ -521,9 +522,9 @@ says it was made by ...", and nothing verifies it.
 
 - **A label file older than 1.4.0 is not opened.** 1.4.0 changed what an outline marks: `rings_um` adds holes and
   separate pieces, and a polygon with `properties.fill = false` marks no voxels and is no merge object or coverage region
-  in `hwseg` either (the page never filled it). There is no release before 1.4.0, so an older file is not converted or
-  read in another way. Both readers refuse it with a message that names its version: `hwseg.labels` (`OLDEST_VERSION`;
-  `validate`, `LabelDocument.from_dict`, `read_store`, `from_project`), `hwseg.project`, and the page (`LABELS_OLDEST`
+  in `allineate` either (the page never filled it). There is no release before 1.4.0, so an older file is not converted or
+  read in another way. Both readers refuse it with a message that names its version: `allineate.labels` (`OLDEST_VERSION`;
+  `validate`, `LabelDocument.from_dict`, `read_store`, `from_project`), `allineate.project`, and the page (`LABELS_OLDEST`
   in `packages/annotate/src/project.ts`: Load labels, a project file, a 0.x JSON project). The file is not changed. A
   project file that holds one is not opened at all, so nothing of it is read in another way. Shapes drawn on the page and
   shared links hold no label file: they open as before.
@@ -549,8 +550,8 @@ says it was made by ...", and nothing verifies it.
 Status: proposed with the annotation-merge design ([ANNOTATION-MERGE.md](../design/ANNOTATION-MERGE.md), sections 4.1
 and 8.2), not yet adopted by the annotation lead (the design's question 5 asks whether to keep the coverage convention
 or prefer a dedicated annotation type later). These conventions add no field and change no validation (the set-name
-length limit above applies to every document). They apply to every document that `hwseg.labels` reads, since it opens
-1.4.0 or later only (see Compatibility), and `hwseg.merge` reads and writes them.
+length limit above applies to every document). They apply to every document that `allineate.labels` reads, since it opens
+1.4.0 or later only (see Compatibility), and `allineate.merge` reads and writes them.
 
 ### Coverage regions
 
@@ -583,7 +584,7 @@ contain no double underscore, so the first `__` splits the name. The set's `task
 | `<task>__candidate` | the consensus computed by the merge rules, not reviewed |
 | `<task>` | the result a reviewer accepted |
 
-`candidate` is never an author id, and `hwseg.merge` refuses an author id whose `<task>__<author>` name would be longer
+`candidate` is never an author id, and `allineate.merge` refuses an author id whose `<task>__<author>` name would be longer
 than 64 characters before it builds anything. Provenance: author sets keep the author's `human` records (`annotator` =
 the user id); candidate and accepted sets use `consensus` records whose `params.status` is `"candidate"` or
 `"accepted"`, with the rule and its parameters.
@@ -612,9 +613,9 @@ it differs from the user id>}`; the record's `notes` and other `params` stay as 
 free text (notes, version messages), the pseudonymous user ids in set names, and the signing records. Only an accepted `<task>` set can serve as evaluation truth. Candidate and author sets never
 do. Inter-annotator agreement is computed from the author sets (design step M2, not built yet).
 
-How `hwseg.labels` enforces this:
+How `allineate.labels` enforces this:
 
-- `evaluation_labels(..., strict=True)`, the gold-set gate that `hwseg.evaluate.accuracy.truth_from_documents` uses,
+- `evaluation_labels(..., strict=True)`, the gold-set gate that `allineate.evaluate.accuracy.truth_from_documents` uses,
   refuses a label set whose name contains `__` (`is_merge_set_name`) and
   any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. A consensus
   record without `params.status` counts as not accepted. Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as
@@ -623,9 +624,9 @@ How `hwseg.labels` enforces this:
   (default 0) instead of the consensus weight, so a candidate never trains as truth.
 - Human records are truth as before, in a plain set outside a merge too; their author sets are refused by name.
 
-`hwseg.merge.accept` adds the accepted set atomically: a refused acceptance leaves the document unchanged. An
+`allineate.merge.accept` adds the accepted set atomically: a refused acceptance leaves the document unchanged. An
 acceptance by one of the authors (`params.self_review = true`, allowed outside gold mode) is truth for local review and
-training. The gold set needs more: `hwseg.merge.gold_problems` / `gold_labels` require a manifest entry with the
+training. The gold set needs more: `allineate.merge.gold_problems` / `gold_labels` require a manifest entry with the
 document's content hash, only accepted records behind the set, one reviewer listed in the manifest who is not an author
 and did not self-review, and a signed `review.accept` op whose hash the acceptance records cite (design section 9.7, step
 M6). Signature verification (step M5) is not implemented yet, so no merged document passes that gate today.

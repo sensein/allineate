@@ -6,7 +6,7 @@
 // review panel, so B's own copy leaves it out unless the one box in the notice is ticked; after approval it regenerates. A traces a region and
 // clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Omit my current
 // name" writes "anonymous". The name lives in sessionStorage only. Then (review of #90) A loads a label file credited to "Alice"
-// with a merged record (hwseg.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
+// with a merged record (allineate.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
 // a draft's params.exported_annotator; a display name written into notes), traces as "Bob K." and omits the name: the notice names
 // each name that stays, with its field, and the file holds exactly those names and not "Bob K.".
 // The page is the modes UI (#176): A works in Annotate, and copies its link from "Share"; the controls are set as the modes UI sets
@@ -201,7 +201,7 @@ check('A: the name is kept in sessionStorage only, never in localStorage', store
 await A.page.screenshot({ path: `${OUT}/link_contents_A.png` });
 
 // ---------------------------------------------------------------- A: names that came with loaded labels (review of #90)
-// A label file credited to "Alice" (the export above, renamed), with a record merged from another file (hwseg.merge, #63): the
+// A label file credited to "Alice" (the export above, renamed), with a record merged from another file (allineate.merge, #63): the
 // author id as annotator, params.identity with the display name and the original annotator, a draft's params.exported_annotator,
 // and a display name written into notes; a version and a history by Alice.
 const alice = JSON.parse(named.text), pid = Math.max(...alice.provenance.map((p) => p.id)) + 1;

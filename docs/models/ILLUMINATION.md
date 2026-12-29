@@ -36,7 +36,7 @@ The field depends on the row of the strip, on the depth between the faces and on
 **When it refuses or warns.** `estimate` raises an error when there are no two faces, when there is almost no signal, when no overlap can be used, when the correction would create bright places (see "Does it create structure?"), or when most neighboring strips show different tissue where they overlap (spread of the log ratio above 0.25; usual value 0.06). When only some strips do, their overlap is not used. `record["warnings"]` lists those strips, strips with almost no light, unusual strip factors, and places that become much brighter or darker than before.
 
 ```python
-from hwseg import illumination as IL
+from allineate import illumination as IL
 fld = IL.estimate([IL.Strip(vol, origin_um) for ...], spacing_um)       # one coarse level, strips sorted along y
 mul, add = fld.fields(strip, spacing_um, ((z0, z1), (y0, y1), (x0, x1)))  # any level, any box of a strip
 even = IL.correct(raw, mul, add)                                          # or fld.apply(strip, raw, spacing_um, start)

@@ -17,7 +17,7 @@ There is no dense ground truth for DANDI 000108, so most of what can be measured
 
 A model is anything that maps a (z, y, x) log(I+1) volume plus its voxel size in um to class probabilities or labels
 (``models.EvalModel``); adapters exist for torch modules and training runs, ONNX files (when onnxruntime is
-installed) and a few built-in baselines. ``python -m hwseg.evaluate run ...`` writes
+installed) and a few built-in baselines. ``python -m allineate.evaluate run ...`` writes
 ``report.json``, a self-contained ``report.html`` and ``card-section.md``; ``report.gate_content`` maps a report to the
 format of ``docs/models/gates/content.json`` so ``scripts/model_gates/report.py`` can gate a trained model.
 
@@ -25,7 +25,7 @@ Only numpy and scipy are needed; torch and onnxruntime are imported lazily by th
 ``docs/models/EVALUATION.md``."""
 from __future__ import annotations
 
-SCHEMA = "hwseg.evaluate.report"
+SCHEMA = "allineate.evaluate.report"
 SCHEMA_VERSION = "1.0.0"
 CONSISTENCY_NOTE = ("Consistency, not accuracy: these numbers show whether the model behaves the same way under changes "
                     "that should not matter (scale, contrast, empty input) or like another pipeline. A model can be "

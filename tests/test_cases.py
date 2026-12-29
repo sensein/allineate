@@ -1,5 +1,5 @@
 """Use cases by data geometry (issue #155): case manifests (deterministic, splits preserved), the case recipes, the
-``data.case`` loader option, the evaluation-rule helpers (``hwseg.evaluate.protocol``) and the benchmark loader.
+``data.case`` loader option, the evaluation-rule helpers (``allineate.evaluate.protocol``) and the benchmark loader.
 CPU only, no network: a small synthetic bank reuses real manifest rows, so the real splits.json decides the split."""
 import hashlib
 import json
@@ -9,10 +9,10 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from hwseg import cases as CS
-from hwseg import snapshot as S
-from hwseg.evaluate import bank as D
-from hwseg.evaluate import protocol as P
+from allineate import cases as CS
+from allineate import snapshot as S
+from allineate.evaluate import bank as D
+from allineate.evaluate import protocol as P
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BANK = ROOT / "bank-manifests" / "v1"
@@ -219,7 +219,7 @@ def test_groups_for_falls_back_to_acquisition():
 
 
 def test_resampled_cv_and_nested_select_pick_the_right_threshold():
-    from hwseg.evaluate.voxels import mcc
+    from allineate.evaluate.voxels import mcc
     rng = np.random.default_rng(0)
     g = np.repeat(np.arange(8), 40)
     y = rng.random(len(g)) < 0.2
@@ -301,8 +301,8 @@ def test_nested_select_inner_folds_never_see_outer_test_groups():
 
 
 def test_cases_bench_loads_each_case(bank, tmp_path, monkeypatch):
-    from hwseg.evaluate import cases_bench as B
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
+    from allineate.evaluate import cases_bench as B
+    monkeypatch.setenv("ALLINEATE_WORK", str(tmp_path))
     ov = [f"data.bank_dir={bank}", f"data.manifest={bank / 'manifest.csv.gz'}", f"data.case_dir={bank / 'cases'}",
           f"data.sha256sums={bank / 'SHA256SUMS'}"]
     rep = B.run(tmp_path / "out", overrides=ov)
@@ -317,9 +317,9 @@ def test_cases_bench_evaluates_a_dense_run(bank, tmp_path, monkeypatch):
     torch = pytest.importorskip("torch")
     import yaml
 
-    from hwseg.evaluate import cases_bench as B
-    from hwseg.evaluate import unet as U
-    monkeypatch.setenv("HWSEG_WORK", str(tmp_path))
+    from allineate.evaluate import cases_bench as B
+    from allineate.evaluate import unet as U
+    monkeypatch.setenv("ALLINEATE_WORK", str(tmp_path))
     cfg = {"data": {"bank_dir": str(bank), "manifest": str(bank / "manifest.csv.gz"), "case_dir": str(bank / "cases"),
                     "sha256sums": str(bank / "SHA256SUMS"), "patch": [16, 32, 32], "dense": ["tissue"], "norm": "acquisition"},
            "model": {"name": "unet3d", "width": 2, "depth": 2, "heads": ["tissue"]}, "loss": {"source_weights": {}}}

@@ -6,7 +6,7 @@ stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel s
 - ``(C, z, y, x)`` float class probabilities (a dense / segmentation model),
 - ``(z, y, x)`` integer class indices (dense labels),
 - ``(C,)`` float class probabilities, or an integer, for the whole view (a view classifier such as ``tiny3d``,
-  ``hwseg.evaluate.unet``).
+  ``allineate.evaluate.unet``).
 
 :class:`EvalModel` wraps the callable with its class names and which classes count as background (everything else is
 foreground) or as countable objects. Adapters:
@@ -120,7 +120,7 @@ def from_callable(fn, classes, **kw) -> EvalModel:
 
 def normalize_input(v, min_range=0.5):
     """What the networks were trained with: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
-    data voxels, as in the bank manifest), with a floor on the range (``hwseg.evaluate.normalize``)."""
+    data voxels, as in the bank manifest), with a floor on the range (``allineate.evaluate.normalize``)."""
     from .normalize import normalize
     m = v > 0
     if not m.any():
@@ -182,7 +182,7 @@ def torch_model(module, classes, name="torch", device="cpu", normalize=True, pad
         return p
 
     info = dict(kind="torch", parameters=int(sum(t.numel() for t in module.parameters())), spacing_input=use_sp,
-                normalize="p01/p99 of data voxels (hwseg.evaluate.normalize)" if normalize else "none")
+                normalize="p01/p99 of data voxels (allineate.evaluate.normalize)" if normalize else "none")
     info.update(kw.pop("info", {}) or {})
     return EvalModel(fn, classes, name=name, info=info, **kw)
 
@@ -284,7 +284,7 @@ def _blob_labels(v, sigma_vox, k, min_noise=1e-3):
 
 def log_blobs(radius_um=5.0, k=5.0) -> EvalModel:
     """Bright blobs at a fixed *physical* radius (in-plane LoG at sigma = r / sqrt(2) um, response above k times the
-    noise-only response). Below the scale where a cell is resolved (sigma < 0.7 voxels, as in hwseg.zoomstats) it finds nothing."""
+    noise-only response). Below the scale where a cell is resolved (sigma < 0.7 voxels, as in allineate.zoomstats) it finds nothing."""
 
     def fn(v, sp):
         s = radius_um / math.sqrt(2) / math.sqrt(sp[1] * sp[2])

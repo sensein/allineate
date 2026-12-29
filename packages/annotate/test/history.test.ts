@@ -108,8 +108,8 @@ describe('the history in plain words', () => {
     expect(historyLine([], ANA)).toBe('Drafted by Ana.');
     expect(historyLine([], { source: 'human', annotator: 'anonymous' })).toBe('Drafted by a person.');
     expect(historyLine([], { source: 'consensus', annotator: 'Dee' })).toBe('Drafted by a consensus.');
-    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'hwseg.train.targets.nuclei_target' })).toBe(
-      'Drafted by a program (hwseg.train.targets.nuclei_target), edited by Ben.',
+    expect(historyLine(step([], 'Ben', 'shape.name', null, T0), { source: 'program', tool: 'allineate.train.targets.nuclei_target' })).toBe(
+      'Drafted by a program (allineate.train.targets.nuclei_target), edited by Ben.',
     );
     expect(historyLine(step([], 'anonymous', 'shape.name', null, T0), ANA)).toBe('Drafted by Ana, edited by a person without a name.');
     expect(historyLine([], null)).toBe('It is not known who drafted it.');
@@ -120,12 +120,12 @@ describe('the history in plain words', () => {
   });
 
   it('says who kept what a model found, and who changed it then', () => {
-    const run: Made = { source: 'pseudo', tool: 'allineate.run', tool_version: 'tiny@0b2457b2d74a' };
+    const run: Made = { source: 'pseudo', tool: 'allineate.run', tool_version: 'tiny@a889f501bed9' };
     const kept = { by: 'Ana', at: '2026-12-27T10:00:00.000Z' };
-    expect(historyLine([], run, null, undefined, 'Ana', kept)).toBe('Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana.');
+    expect(historyLine([], run, null, undefined, 'Ana', kept)).toBe('Drafted by a model (allineate.run tiny@a889f501bed9), kept by Ana.');
     const l = step([], 'Ben', 'shape.outline', run, Date.parse(kept.at) + 1000);
     expect(historyLine(l, run, null, undefined, 'Ana', kept)).toBe(
-      'Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana, edited by Ben.',
+      'Drafted by a model (allineate.run tiny@a889f501bed9), kept by Ana, edited by Ben.',
     );
     expect(historySteps(l, null, kept).map((s) => `${s.by} ${s.what}`)).toEqual([
       'Ana kept what was found',
@@ -197,12 +197,12 @@ describe('the records of shapes that are gone', () => {
     expect(ab.map((r) => r.shape)).toEqual(['s1', 's2']);
   });
 
-  // tests/fixtures/history/join.json: the same cases as hwseg.labels join_records (tests/test_shape_history.py)
+  // tests/fixtures/history/join.json: the same cases as allineate.labels join_records (tests/test_shape_history.py)
   const JOIN = JSON.parse(readFileSync(new URL('../../../tests/fixtures/history/join.json', import.meta.url), 'utf8')) as {
     cases: { what: string; copies: unknown[][]; joined: Rec[] }[];
   };
   for (const c of JOIN.cases)
-    it(`are joined as hwseg.labels joins them: ${c.what}`, () => {
+    it(`are joined as allineate.labels joins them: ${c.what}`, () => {
       const join = (copies: unknown[][]) => joinRecs(copies.flat().filter(isRec));
       expect(join(c.copies)).toEqual(c.joined);
       expect(join([...c.copies].reverse())).toEqual(c.joined);

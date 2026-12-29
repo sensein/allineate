@@ -105,7 +105,7 @@ python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 
 Use `localhost`: at any other address the page needs https (`docs/dev/DEPLOY.md`, "https").
 
-The Python package and its tests (the package is still named `hwseg`, its pilot name; the project is now `allineate`):
+The Python package and its tests:
 
 ```bash
 uv sync --extra dev && uv run pytest -q       # or: pip install torch (CPU wheel), then pip install -e ".[dev]" and pytest
@@ -142,7 +142,7 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 |---|---|
 | `demo/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also model weight files, Python demos, golden outputs and browser tests. |
 | `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `demo/`. |
-| `src/hwseg/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
+| `src/allineate/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
 | `tests/` | pytest suite, including engine checks and registry / status consistency. |
 | `scripts/` | Build and deploy, model export, golden outputs, model gates, the snapshot bank and the survey. |
 | `bank-manifests/` | Snapshot-bank manifests and splits. |

@@ -3,7 +3,7 @@
 // brightness / gamma on log counts) over a grid of percentile windows x gamma, plus brightness and contrast steps. Every render is
 // a capture of the data panel (device scale factor 1) and one line of settings.jsonl with the exact controls; link.txt per view
 // reopens the app at the same place. See docs/models/CONTRAST.md.
-//   SITE=<assembled tree> VIEWS=<views.json of python -m hwseg.levelsets contrast-views> OUT=<dir> node scripts/contrast_sweep.mjs
+//   SITE=<assembled tree> VIEWS=<views.json of python -m allineate.levelsets contrast-views> OUT=<dir> node scripts/contrast_sweep.mjs
 // Optional: ONLY=<view ids, comma-separated>, QUICK=1 (gamma 1 and the reference window only), MODE=strips (Neuroglancer alone,
 // every strip a source of one layer; default: the app page in stitched-slab mode), ZOOM (screen pixels per voxel of the view's
 // level, default 2), PORT, SETTLE_MS, LOAD_MS, DEBUG_NET=1.

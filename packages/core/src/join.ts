@@ -13,7 +13,7 @@
  *            strips show the same tissue. The middle of every strip of one stain stays at its stated place, unless that is plainly
  *            wrong. The correction is spread over the quarter of a strip on each side of a seam, or evenly where rows have to be
  *            left out or shown twice for it. In return the slab keeps the small slant (about 0.4 degrees) of the stated places.
- * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: hwseg.places). No value is interpolated: whole
+ * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: allineate.places). No value is interpolated: whole
  * voxels are moved, row by row.
  *
  * Where nothing could be measured, a strip follows the one above it by the stated step (`unknown`). A strip that the table does not

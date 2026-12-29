@@ -71,7 +71,7 @@ describe('a review set', () => {
       expect(all).toContain(p);
   });
   it.each([
-    ['another file', () => readReviewSet('{"schema":"hwseg.labels"}'), 'not a review set'],
+    ['another file', () => readReviewSet('{"schema":"allineate.labels"}'), 'not a review set'],
     ['no JSON', () => readReviewSet('<html>'), 'not JSON'],
     ['a later format', () => changed((j) => (j.schema_version = '2.0.0')), 'this page reads 1.x'],
     ['an address in place of a zarr id', () => changed((j) => (j.images.slab105.stains.YO[0] = 'https://example.org/x')), 'zarr ids'],

@@ -72,7 +72,7 @@ export interface JobDescription {
   weights?: string;
 }
 
-/** The registry fields dispatch reads (a subset of @hwseg/models ModelEntry). */
+/** The registry fields dispatch reads (a subset of @allineate/models ModelEntry). */
 export interface RegistryEntryLike {
   id: string;
   backend: string;

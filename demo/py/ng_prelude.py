@@ -50,7 +50,7 @@ async def read(level=None, depth=9, margin=0.15):
 
 def _fallback_label(L, task, cls):
     """A label record for a shape whose own label is missing or invalid: from its label set's list when it has one,
-    else free text; both pass hwseg.labels validation."""
+    else free text; both pass allineate.labels validation."""
     name = L.CLASS_BY_ID[int(cls)].name
     if task:
         return {"source": "list", "list": task, "text": name, "class": int(cls)}
@@ -244,7 +244,7 @@ ng.util = util
 # ng.trace.fill_js for every stroke, which goes through ng.trace.fill (and so through your version).
 def _fill_polygon(vertices, shape=None, band=1 << 20, max_crossings=1 << 25):
     """Even-odd fill of a closed polygon on a pixel grid. `vertices`: (N, 2) [row, col] in pixel units with pixel centres at
-    integer coordinates (the same convention as hwseg.labels.polygon_mask). Returns (r0, c0, mask): the uint8 mask of the
+    integer coordinates (the same convention as allineate.labels.polygon_mask). Returns (r0, c0, mask): the uint8 mask of the
     polygon's bounding box, placed at (r0, c0); clipped to `shape` = (rows, cols) when given (r0, c0 may then be > 0).
     Memory stays bounded: rows are filled in bands of about `band` cells; outlines with more than `max_crossings` edge/row
     crossings are refused (ValueError)."""
@@ -382,9 +382,9 @@ class trace:
     @staticmethod
     def fill_tilted_js(args_json):
         """fill_js for a shape on a tilted plane (label schema 1.6.0, #461): vertices in um along the plane's a and b, the plane and
-        the volume -> (JSON meta with the box of voxels, uint8 mask). The rule of hwseg.labels, so every reader fills it the same."""
+        the volume -> (JSON meta with the box of voxels, uint8 mask). The rule of allineate.labels, so every reader fills it the same."""
         import json
-        from hwseg import labels as L
+        from allineate import labels as L
         a = json.loads(args_json)
         poly = [[round(float(x), 4), round(float(y), 4)] for x, y in
                 trace.outline(np.asarray(a["vertices"], np.float64), (1, 1), float(a.get("simplify_um", 0)), int(a.get("smooth", 0)))]
@@ -405,14 +405,14 @@ class trace:
     def _tilted(vol, geometry):
         """The voxels of a polygon on a tilted plane: (region, mask), or None without any."""
         from types import SimpleNamespace
-        from hwseg import labels as L
+        from allineate import labels as L
         m, region = L._tilted_mask(SimpleNamespace(id="", geometry=geometry), vol)
         return (tuple(region), m) if m is not None and m.any() else None
 
     @staticmethod
     def document(volume, edits, annotator="anonymous", doc_id=None, base=None, records=None, gone=None, numbers=None,
                  most=None):
-        """Painted edits -> a hwseg.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
+        """Painted edits -> a allineate.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
         `stroke` {cls, mode, axis, index, vertices} is a filled freehand shape) and prov (provenance dict of a block).
@@ -430,10 +430,10 @@ class trace:
         label schema 1.5.0). numbers: {annotation id: its number within its label}, for shapes of `base` that have none (an older
         file). most: {code of a label: the highest number it ever got} (packages/annotate/src/numbers.ts).
 
-        Erase outlines are polygons with properties.mode = "subtract": hwseg.labels.rasterize_annotation erases with
+        Erase outlines are polygons with properties.mode = "subtract": allineate.labels.rasterize_annotation erases with
         them instead of painting their class (docs/labels/SCHEMA.md)."""
         import json
-        from hwseg import labels as L
+        from allineate import labels as L
         if base is not None:
             doc = L.LabelDocument.from_dict(base)
             vol = L.VolumeRef.from_dict(volume)
@@ -543,7 +543,7 @@ class trace:
         if st.get("records"):
             props["records"] = st["records"]                             # what people said about it (docs/labels/SCHEMA.md, "Comments")
         if st.get("plane"):
-            from hwseg import labels as L
+            from allineate import labels as L
             plane = {k: [float(x) for x in st["plane"][k]] for k in ("point_um", "a", "b")}
             p0, a, b, _ = L.plane_frame(plane)
             geom = {"plane": plane, **({"vertices_um": [[round(float(x), 4), round(float(y), 4)] for x, y in verts]} if closed else
@@ -606,7 +606,7 @@ class trace:
     def _on_grid(doc, a):
         """A shape's plane axis, plane index and vertices on the document's grid, as load() gives them to the page."""
         if trace._on_tilted(a):                                          # um along the plane
-            from hwseg import labels as L
+            from allineate import labels as L
             p0, u, w, _ = L.plane_frame(a.geometry["plane"])
             v = a.geometry["vertices_um"] if a.type == "polygon" else [[(np.asarray(p, float) - p0) @ d for d in (u, w)] for p in a.geometry["points_um"]]
             return "z", 0, [[round(float(x), 4), round(float(y), 4)] for x, y in v]
@@ -631,7 +631,7 @@ class trace:
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = [int(x) for x in doc.volume.shape]
         if trace._on_tilted(a):                                          # its box has all three axes: every column meets every edge
-            from hwseg import labels as L
+            from allineate import labels as L
             n = np.abs(L.plane_frame(a.geometry["plane"])[3])
             more = L.tilted_reach(a.geometry["plane"], vs) * n / vs
             pts = (L.polygon_points(a.geometry) - org) / vs
@@ -670,7 +670,7 @@ class trace:
 
     @staticmethod
     def _first_author(doc, a):
-        """Who drew a shape: its `author`, else the person of its record when that is a person's. After a merge (hwseg.merge)
+        """Who drew a shape: its `author`, else the person of its record when that is a person's. After a merge (allineate.merge)
         the record's annotator is the key of the input, and the name it had is in `params.identity.annotator`, until a save
         without names removes it."""
         if a.author:
@@ -846,8 +846,8 @@ class trace:
     @staticmethod
     def _rings_on_grid(doc, a):
         """((plane index, low, high corner of the box), rings) of a polygon in voxels of its plane, as
-        hwseg.labels.annotation_mask takes them; ((None), rings) when off the grid."""
-        from hwseg import labels as L
+        allineate.labels.annotation_mask takes them; ((None), rings) when off the grid."""
+        from allineate import labels as L
         vs, org = np.asarray(doc.volume.voxel_size_um, float), np.asarray(doc.volume.origin_um, float)
         shp = np.asarray(doc.volume.shape)
         ax = "zyx".index(a.geometry["plane"]["axis"]); others = [i for i in range(3) if i != ax]
@@ -862,7 +862,7 @@ class trace:
 
     @staticmethod
     def _library_fills(doc, a, points):
-        """Which of these voxels (rows of the two plane indices) hwseg.labels fills for polygon `a`: its even-odd rule at
+        """Which of these voxels (rows of the two plane indices) allineate.labels fills for polygon `a`: its even-odd rule at
         voxel centres (polygon_mask), worked in the same frame as annotation_mask so that the ties fall the same way. Row by
         row, as a fill works: an edge meets only the rows of points it crosses, so the work is bounded by the rows that the
         edges cross (`_fill_cost`), not by points times edges."""
@@ -986,7 +986,7 @@ class trace:
     @staticmethod
     def _drawn_at(doc, shapes):
         """The level of the image that a shape was drawn at, when that is not the level of the file; else None. A merge puts the
-        labels of all levels on the finest one (hwseg.merge.common_grid), where the voxels of a coarser shape are larger blocks
+        labels of all levels on the finest one (allineate.merge.common_grid), where the voxels of a coarser shape are larger blocks
         than its outline fills there."""
         for a in shapes:
             traced = a.properties.get("tool") == "trace"
@@ -1021,7 +1021,7 @@ class trace:
         kind = a.properties.get("kind") if traced else None
         if kind not in (("polygon", "freehand") if a.type == "polygon" else ("line",)):
             kind = "freehand" if a.type == "polygon" else "line"
-        fill = a.properties.get("fill", True)                           # false: an outline alone, as hwseg.labels reads it
+        fill = a.properties.get("fill", True)                           # false: an outline alone, as allineate.labels reads it
         v = {"kind": kind, "mode": a.properties.get("mode", "add"), "fill": (fill if isinstance(fill, bool) else True) and a.type == "polygon",
              "label": a.label if a.label and not L._validate_label(a.label, "label") else _fallback_label(L, trace._list(doc, a.label_set), a.cls)}
         if a.properties.get("params"):
@@ -1069,7 +1069,7 @@ class trace:
         label of the same class, keeps its record and its voxels. Shapes nobody edited, and their voxels, stay as they were.
         What the page refuses is refused here too: a change of the voxels of a set that does not split, of a coverage region
         left out of it, or of a shape that is not a person's."""
-        from hwseg import labels as L
+        from allineate import labels as L
         sets, info = {}, {}
         for sid, e in changed.items():
             a = doc.annotations.get(sid)
@@ -1193,7 +1193,7 @@ class trace:
         longer in the document (label schema 1.5.0). `numbers_json`: the numbers of the shapes of an older file.
         `most_json`: the highest number of each label, which the file keeps (None: as the loaded file has it)."""
         import json
-        from hwseg import labels as L
+        from allineate import labels as L
         trace.tilted = bool(tilted)                                      # as load_js had it, so that the split is the same
         raw = np.frombuffer(bytes(data.to_py() if hasattr(data, "to_py") else data), np.uint8)
         edits = json.loads(edits_json)
@@ -1233,7 +1233,7 @@ class trace:
         vertices, prov, params}, in the order they were painted; copies of one shape (#469) also with `same` (the id it had)
         and `left_out` (records their join left out). A polygon without kind, label, author or created (one of
         another tool) is a filled freehand region labelled with its class from its label set's list. A document older than
-        label schema 1.4.0 is refused (hwseg.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
+        label schema 1.4.0 is refused (allineate.labels OLDEST_VERSION), with the reason, before anything is shown. Re-export
         starts from the document itself (`document(..., base=d)`), so nothing here needs to be complete.
 
         Editable shapes (issue #254): when a label set splits into its shapes (`_split`), its blocks hold only the voxels no
@@ -1241,7 +1241,7 @@ class trace:
         over the blocks gives the set back. Otherwise the blocks hold the whole set, and each of its shapes has `fixed`, why
         its voxels cannot change (a filled one keeps its voxels, an unfilled one cannot be filled). A shape whose record is
         not a person's has `made`, why its outline and class stay as loaded (`_not_a_person`)."""
-        from hwseg import labels as L
+        from allineate import labels as L
         # the page's cap on decoded bytes, before anything is decoded: offline readers allow L.LIMITS (2 GiB), but here
         # Python runs in WebAssembly, and a few MB of highly compressed chunks could ask it for gigabytes (#77)
         cap = min(L.LIMITS["label_bytes"], trace.PAGE_LABEL_BYTES)

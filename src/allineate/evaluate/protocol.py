@@ -14,7 +14,7 @@
    recorded in the result; ``nested_select`` picks a method / threshold / hyper-parameter on inner group folds and
    reports it only on outer held-out groups. Probability cutoffs on dense outputs use ``accuracy.nested_cutoff``.
 
-This module builds on ``hwseg.evaluate.metrics`` (classification report), ``hwseg.evaluate.voxels`` (binary voxel
+This module builds on ``allineate.evaluate.metrics`` (classification report), ``allineate.evaluate.voxels`` (binary voxel
 counts, PR-AUC from histograms), ``stats`` (cluster bootstrap, group folds) and ``accuracy`` (group units); it does not
 replace them."""
 from __future__ import annotations
@@ -180,7 +180,7 @@ def nested_select(candidates, evaluate, groups, objective: Objective, outer_k=5,
 
 def classification(y_true, y_pred, proba=None, names=None, groups=None, unit=None, source="human",
                    min_positives=MIN_POSITIVES, n_boot=1000, seed=0) -> dict:
-    """Imbalance-aware multiclass report (``hwseg.evaluate.metrics.classification_report``) plus positives per class,
+    """Imbalance-aware multiclass report (``allineate.evaluate.metrics.classification_report``) plus positives per class,
     the minimum-positives rule, and cluster-bootstrap intervals over ``groups`` for balanced accuracy, macro-F1, MCC
     and macro PR-AUC. ``source`` names the truth and sets ``kind`` (rule 1).
 

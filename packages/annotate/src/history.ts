@@ -41,7 +41,7 @@ const cut = (s: string, n: number): string =>
     .replace(/\p{Cs}/gu, '');
 /**
  * A provenance record written out, as `from` keeps it: not its id, which a merge numbers again; null when it is not one. After a merge
- * (hwseg.merge) a person's record names the key of the input, and the name it had is in `params.identity.annotator`: that one is taken
+ * (allineate.merge) a person's record names the key of the input, and the name it had is in `params.identity.annotator`: that one is taken
  */
 export function madeOf(p: unknown): Made | null {
   if (!isMadeObj(p) || typeof p.source !== 'string' || !p.source) return null;

@@ -260,8 +260,8 @@ export interface LayerLike {
   type?: string;
   visible?: boolean;
 }
-// `hwseg ` is the result-layer prefix of links made before the rename (#177): still recognized, never written
-const MODEL_LAYER = /^(allineate |hwseg |python )/;
+// how the names of the page's own result layers begin
+const MODEL_LAYER = /^(allineate |python )/;
 /** this page's own tracing layers */
 export const isTraceLayer = (l: LayerLike): boolean => l.name.startsWith('trace: ') || /^trace outlines(: |$)/.test(l.name);
 /** model and Python result layers (a view of its own in a view set, Annotate's reference overlay, hidden in blind mode) */

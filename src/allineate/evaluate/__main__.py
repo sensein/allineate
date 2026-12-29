@@ -1,18 +1,18 @@
-"""Command line: ``python -m hwseg.evaluate {run,render,gate} ...``.
+"""Command line: ``python -m allineate.evaluate {run,render,gate} ...``.
 
   # consistency on the committed public sample (no data download, seconds)
-  python -m hwseg.evaluate run --model builtin:otsu-tissue --public-sample --out OUT
+  python -m allineate.evaluate run --model builtin:otsu-tissue --public-sample --out OUT
 
-  # a training run (``hwseg.evaluate.unet``) on the held-out splits of the snapshot bank (ORCD), with a reference model
-  python -m hwseg.evaluate run --model torch-run:$HWSEG_WORK/runs/smoke-xxxx --bank-dir $HWSEG_WORK/snapshot-bank/v1 \\
+  # a training run (``allineate.evaluate.unet``) on the held-out splits of the snapshot bank (ORCD), with a reference model
+  python -m allineate.evaluate run --model torch-run:$ALLINEATE_WORK/runs/smoke-xxxx --bank-dir $ALLINEATE_WORK/snapshot-bank/v1 \\
       --reference onnx:other.onnx --out OUT
 
-  # accuracy once gold-set label documents exist (directories written by hwseg.labels.write_store)
-  python -m hwseg.evaluate run --model onnx:model.onnx --bank-dir ... --truth gold/ --truth-set regions --out OUT
+  # accuracy once gold-set label documents exist (directories written by allineate.labels.write_store)
+  python -m allineate.evaluate run --model onnx:model.onnx --bank-dir ... --truth gold/ --truth-set regions --out OUT
 
   # re-render HTML / Markdown from a report; map a report to docs/models/gates/content.json for a registry model id
-  python -m hwseg.evaluate render OUT/report.json
-  python -m hwseg.evaluate gate OUT/report.json --content docs/models/gates/content.json --model-id my_model
+  python -m allineate.evaluate render OUT/report.json
+  python -m allineate.evaluate gate OUT/report.json --content docs/models/gates/content.json --model-id my_model
 """
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def load_views(a):
         for s in range(a.synthetic):
             vs += V.synthetic_stack(levels=tuple(_levels(a.levels) or (0, 1, 2)), seed=s, subject=f"syn{s}",
                                     center_um=(1000.0, 5000.0 + 3000 * s, 5000.0), edge_offset_um=-100.0)
-        return vs, "synthetic scene (hwseg.evaluate.views.synthetic_stack)", {}
+        return vs, "synthetic scene (allineate.evaluate.views.synthetic_stack)", {}
     if a.bank_dir:
         manifest = a.manifest or os.path.join(V.BANK, "manifest.csv.gz")
         splits = a.splits_file or os.path.join(V.BANK, "splits.json")
@@ -174,7 +174,7 @@ def cmd_gate(a):
 
 
 def parser():
-    ap = argparse.ArgumentParser(prog="python -m hwseg.evaluate", description=__doc__,
+    ap = argparse.ArgumentParser(prog="python -m allineate.evaluate", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="evaluate a model and write report.json, report.html, card-section.md")
@@ -184,7 +184,7 @@ def parser():
     r.add_argument("--device", default="cpu")
     src = r.add_mutually_exclusive_group()
     src.add_argument("--public-sample", nargs="?", const=True, default=None, help="use bank-manifests/v1/public-sample.npz (default)")
-    src.add_argument("--bank-dir", help="snapshot-bank directory holding shards/ (e.g. $HWSEG_WORK/snapshot-bank/v1)")
+    src.add_argument("--bank-dir", help="snapshot-bank directory holding shards/ (e.g. $ALLINEATE_WORK/snapshot-bank/v1)")
     src.add_argument("--synthetic", type=int, default=0, help="N synthetic zoom stacks (self-check)")
     r.add_argument("--manifest")
     r.add_argument("--splits-file")

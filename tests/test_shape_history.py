@@ -1,6 +1,6 @@
 """The history of a shape (issue #451): who or what drafted it and each edit since, as records in its ``properties.records``
 beside its comments (#462), and the records of shapes that are no longer in a document in its own ``records`` (label
-schema 1.5.0; docs/labels/SCHEMA.md, "History of a shape"). hwseg.labels keeps them as they are, hwseg.merge joins them,
+schema 1.5.0; docs/labels/SCHEMA.md, "History of a shape"). allineate.labels keeps them as they are, allineate.merge joins them,
 and what a training or a benchmark takes from a document does not change with them: the history says what happened, not
 how much a shape counts (docs/labels/QA.md)."""
 import copy
@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 VOL = L.VolumeRef(shape=(3, 8, 8), voxel_size_um=(4.0, 2.0, 2.0), dandiset="000108",
                   asset="sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr", level=3)
@@ -239,7 +239,7 @@ def test_what_a_training_or_a_benchmark_takes_does_not_change_with_the_history()
         assert not {"weight", "status", "truth", "accepted", "benchmark"} & set(r)
 
 
-# ---- the merge step of the browser test (demo/test/shape_history_test.mjs): CI's browser jobs have no Python with hwseg, so the
+# ---- the merge step of the browser test (demo/test/shape_history_test.mjs): CI's browser jobs have no Python with allineate, so the
 # merge is of the files that test saved once (the draft, and the file of the second person), and the browser test reads it
 HISTORY = Path(__file__).parent / "fixtures" / "history"
 
