@@ -62,8 +62,7 @@ The menu is generated from the model registry, [`demo/models/registry.json`](dem
 card per model. A model is **stable** only when every automated gate passes: it covers the whole view, outputs nothing on
 empty, flat, dark or saturated views, stays consistent under brightness / contrast / gamma changes and across pyramid
 levels, and fits a time budget per view. **Experimental** models failed at least one gate, or the gates were not run. They
-are shown only behind "show experimental models", with a warning. **No model is stable today**: the menu shows only "none"
-(and a note pointing to the toggle) until one is. There is no model for vessels or for cortical regions at the moment.
+are listed in **Run** with the words "Experimental. Check every result." **No model is stable today.** There is no model for vessels or for cortical regions at the moment.
 
 | Model | Status | Task | Notes |
 |---|---|---|---|
