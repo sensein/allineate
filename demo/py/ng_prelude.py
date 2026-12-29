@@ -553,7 +553,7 @@ class trace:
         if ls.instances and ids.min() <= top:
             ids = ids + (top + 1 - ids.min())
         cz, cy, cx = ls.labels.chunks
-        c0, more = x // cx, (x + n - 1) // cx - x // cx + 1              # a run over the side of a chunk is cut there
+        c0, more = x // cx, ((x + n - 1) // cx - x // cx + 1).astype(np.intp)   # intp: 32 bits in the page. A run over the side of a chunk is cut there
         i = np.repeat(np.arange(len(x)), more)
         c = c0[i] + np.arange(len(i)) - np.repeat(np.cumsum(more) - more, more)
         a, b = np.maximum(x[i], c * cx), np.minimum((x + n)[i], (c + 1) * cx)
@@ -567,7 +567,7 @@ class trace:
             h, w = ys.stop - ys.start, xs.stop - xs.start
             ch = ls.labels.data.get(at)
             ch = np.zeros((zs.stop - zs.start, h, w), np.uint32) if ch is None else np.array(ch)
-            m = b[part] - a[part]
+            m = (b[part] - a[part]).astype(np.intp)
             start = ((z[i[part]] - zs.start) * h + y[i[part]] - ys.start) * w + a[part] - xs.start
             vox = np.repeat(start - (np.cumsum(m) - m), m) + np.arange(m.sum())
             if ch.reshape(-1)[vox].any():
