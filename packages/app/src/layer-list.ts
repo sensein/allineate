@@ -105,7 +105,7 @@ export function stackName(path: string, contrasts: Contrasts): string {
   const c = is(stain) ?? (stain ? is(last) : undefined);
   if (c) return c.meaning ? `${c.id} (${c.meaning})` : c.id;
   if (stain) return stain;
-  return /^(tpl|template)[-_]/.test(file) ? 'Template (MRI)' : /_ses-MRI(_|$)|_(T1w|T2w|PDw|T2starw|FLAIR)$/.test(file) ? 'MRI' : '';
+  return /^(tpl|template)([-_]|$)/.test(file) ? 'Template (MRI)' : /_ses-MRI(_|$)|_(T1w|T2w|PDw|T2starw|FLAIR)$/.test(file) ? 'MRI' : '';
 }
 /** what the list calls the layers: by the scene file's names, else by what differs in the names of the files */
 export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v), words?: (name: string) => string): string[] {
