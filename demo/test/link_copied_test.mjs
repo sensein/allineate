@@ -34,7 +34,7 @@ async function open(size, touch) {
 
 const LINK = /^http.*\/index\.html#\w+=./; let p;
 for (const [name, size, touch, wide] of [['computer', { width: 1500, height: 900 }], ['tablet', { width: 1024, height: 768 }, true], ['tablet, wide letters', { width: 1024, height: 768 }, true, true], ['tablet, upright', { width: 768, height: 1024 }, true]]) {
-  if (p) await p.context().close(); p = await open(size, touch);
+  if (p) await p.context().close(); p = await open(size, touch); await until(p, (l) => /Set from/.test(l.line), 12000);   // Auto at opening says so in the same line
   for (const mode of ['explore', 'annotate', 'review']) {
     await p.evaluate((m) => window.__modes.setMode(m), mode); await sleep(800); if (wide) console.log(`      ${mode}: letters wider by ${await widen(p)}`); await p.evaluate(() => navigator.clipboard.writeText('something else')); const was = await look(p);
     await p.press('#copy'); const now = await until(p, (l) => l.text, 8000); await p.screenshot({ path: path.join(SHOTS, `link_copied_${size.width}${wide ? '_wide' : ''}_${mode}.png`) });
