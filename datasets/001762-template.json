@@ -28,6 +28,7 @@
     "path": "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr"
   },
   "front": {
+    "hidden": "In the list of Explore only. A fifth card does not fit the front page on one screen; the project lead decides which cards stand there.",
     "text": "An MRI template of the macaque brain, with the tracer and Nissl sections of one brain put at their places in it. Click a section to open it in full detail.",
     "picture": {
       "src": "featured/macaque-template.webp",

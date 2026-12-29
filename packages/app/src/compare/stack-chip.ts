@@ -100,10 +100,18 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       const exact = m.unsnappedPosition;
       return xyz(now, exact?.length === m.position.length ? exact : m.position);
     };
-    to.addEventListener('pointermove', () => ((look = () => (under = over())), requestAnimationFrame(refresh)), {
-      capture: true,
-      passive: true,
-    });
+    let rest = 0;
+    const follow = () => {
+      look = () => (under = over());
+      requestAnimationFrame(refresh);
+      // the viewer tells the place late: once the pointer rests, it is asked again
+      clearTimeout(rest);
+      rest = window.setTimeout(() => {
+        if (look && !from) over(true);
+        refresh();
+      }, 150);
+    };
+    to.addEventListener('pointermove', follow, { capture: true, passive: true });
     to.documentElement.addEventListener('pointerleave', () => ((look = under = null), refresh()));
     to.addEventListener(
       'pointerdown',
