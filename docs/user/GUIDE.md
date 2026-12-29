@@ -512,7 +512,7 @@ stains side by side). At the lower right are the place under the pointer (click 
 
 **Let a model find shapes (experimental).** Press **Run** in the bar (`R`). The column on the right then shows a second tab with the settings.
 
-1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. Today that is one model: the tissue outline.
+1. Choose the model, the image it reads, and how many planes. Only what the model can use is offered. These steps are for the tissue outline; for nuclei and other results that are layers see [section 9](#9-models-and-python).
 2. Choose the label for what it finds, and leave out small pieces if you like. **Run** works on the part of the slab that you see, on this plane.
    You can go on drawing meanwhile. **Stop** ends it.
 3. What it finds is shown with dashed lines. It is only a proposal. **Keep** makes an annotation of it, **Remove** drops it. **Keep all** and
@@ -537,7 +537,7 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
 ```
 
 - A line `# setting: name value, least to most unit` makes a box in the tab. The code reads it as a number with that name.
-- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are not shown here.
+- Each connected piece becomes one proposed shape with the label that you chose. Points from `ng.annotations` are shown only when the **Result** is layers (section 9).
 - While it runs, the tab shows the time, the step (loading Python, reading the image, computing, making outlines) and what `ng.progress` says. The
   page can draw only while the code waits, so put `await ng.progress(...)` in long loops.
 - Until it ends, the shapes, the tools, the planes, other images, the code and **Save** wait. You can still move and zoom the image and use **Display**.
@@ -731,33 +731,34 @@ a note to check that it is the right one.
 
 ## 9. Models and Python
 
-The tissue model and Python run in Annotate ([section 4](#4-draw-and-label-regions-annotate)). The other models will move there too
-([#450](https://github.com/sensein/allineate/issues/450)). Until then they, and Python that adds layers, run in Workbench, which has no button anymore: open
-<https://sensein.github.io/allineate/?app=workbench>. Models are on the left, Python is in a pane beside the viewer.
+Models and Python run in Annotate: press **Run** in the bar (`R`), see [section 4](#4-draw-and-label-regions-annotate).
 
-**Models.** No model has passed every acceptance gate yet, so the model menu offers only *None (image only)*. Tick
-**show experimental models** to list the experimental ones: drafts for tissue (all stains) and nuclei (YO and NN). There is
-no model for vessels or cortical regions at the moment. A result may cover only part of the view, change with brightness
-or zoom, or find things on an empty image. **Run on this view** runs the selected model on what you see, in your browser,
-and adds the result as a segmentation layer. When the view needs more tiles than one run may use, only the middle is run: the page
-says so, in Annotate over the image, and the layer's name ends with "(part of the view)", also in links and project files. Zoom in, or move,
-and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
-results and its card. No result has been checked against human labels yet.
+**Models.** They are experimental: no model has passed every acceptance gate yet, and no result has been checked against human labels.
+There are drafts for tissue (all stains) and for nuclei (YO and NN), and none for vessels or cortical regions at the moment. A result may
+change with brightness or zoom, or find things on an empty image. When the view needs more tiles than one run may use, only the middle is
+run, and the page says so. Zoom in, or move, and run again. [docs/models/STATUS.md](../models/STATUS.md) lists every model with its gate
+results and its card.
 
-**Python.** The pane runs Python in your browser with [Pyodide](https://pyodide.org). Choose a **Demo** or write your own
-code, then click **Run Python on this view**. **Self-test** checks that Python works in your browser. The first run loads
-Python and takes longer. Your code is kept in this browser.
+- The tissue model proposes **shapes**, which you keep or remove.
+- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. Its result is a **layer over the image**. Zoom in until you see
+  single cells. In the cortex it marks most of the bright cells, with marks smaller than the cells. Where there are few cells, it marks noise. A new run takes the place of the one before.
+- **Results over the image**, at the end of the **Run** tab, lists the layers of models and of Python, also those that came with a link or a file.
+  **Run again** computes one again, with the settings that it was made with. **Remove** takes it off the image. Show, hide, and opacity are in **Display**.
+
+**Python.** It runs in your browser with [Pyodide](https://pyodide.org). In the **Run** tab choose **Python: your code**, open the drawer with
+**Open code**, and take one of the **Examples** or write your own. **Result** says what comes out: shapes that you can keep, or layers over the
+image. The examples come as layers. One of them, "Tissue, inner region and depth from level sets", shows the regions and bands of depth. The first run
+loads Python and takes longer. Your code is kept in this browser.
 
 ```python
 v = await ng.read(depth=5)          # the image under the view: v.data is log(intensity + 1), a numpy array (z, y, x)
 print(v)                            # shape, pyramid level, voxel size in um
 mask = (v.data > 6.0).astype("uint32")
-await ng.segmentation(mask, view=v, name="bright")   # adds the layer "py: bright"
+await ng.segmentation(mask, view=v, name="bright")   # with layers as the result: adds "py: bright"
 ```
 
-Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The demos
-and `demo/py/ng_prelude.py` show the rest of the `ng` module. The **Layers** tab lists the layers in the view, and the
-**Figures** tab is not built yet.
+Voxels with no data are NaN in `v.data`, and `v.valid` marks the others. The helpers in `ng.util` skip them. The examples
+and `demo/py/ng_prelude.py` show the rest of the `ng` module.
 
 ## 10. Share a link
 
@@ -775,8 +776,7 @@ a few seconds. When the browser refuses to copy, the page shows the link, so tha
 - **Code in a link never runs without approval.** A banner says that the view carries Python, and **Review** shows the code
   in full with the data it reads. Approved code can read the page and reach the network, so approve only code you trust.
   [PYTHON-REVIEW.md](PYTHON-REVIEW.md) explains the panel.
-- A link that names a model that has since left the menu (a retired one) still opens, and says so. You can still run that
-  model in this view; it does not run by itself.
+- A link that names a model that has since left the menu (a retired one) still opens, and says so. The model does not run by itself.
 
 A link with shapes runs to thousands of characters, and some chat tools cut long links. Send a project file instead.
 

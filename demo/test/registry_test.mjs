@@ -23,7 +23,7 @@ t('menu lists only stable models (none yet); experimental behind the toggle; ret
   const base = R.menuEntries(reg), withExp = R.menuEntries(reg, { experimental: true });
   const byId = Object.fromEntries(reg.models.map((m) => [m.id, m]));
   assert.deepEqual(base, []);                                   // no model is stable: the default menu is empty (the page adds "none")
-  assert.ok(['unet3d_tissue', 'unet3d_nuclei', 'synth_det3d', 'synth_det2d'].every((k) => withExp.some((e) => e.key === k)));
+  assert.deepEqual(withExp.map((e) => e.key), ['unet3d_tissue', 'synth_det2d']);   // the two other models for nuclei are no longer offered (#668)
   const promoted = structuredClone(reg); promoted.models.find((m) => m.id === 'unet3d_tissue').status = 'stable';   // a stable model is listed by default
   assert.deepEqual(R.menuEntries(promoted).map((e) => e.key), ['unet3d_tissue']);
   assert.ok(withExp.every((e) => byId[e.key].status !== 'retired'));

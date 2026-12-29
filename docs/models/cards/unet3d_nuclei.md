@@ -1,6 +1,6 @@
 # Nuclei: 3-D U-Net draft (ONNX; agrees with rule-made labels) (`unet3d_nuclei`)
 
-**Status: experimental** - draft, agrees with rule-made labels: trained only on rule-made weak labels (issue #12), so outputs are drafts to correct in Annotate mode, not results; gates not run
+**Status: retired** - tried by eye in the cortex of slab 99 (NN, level 0, voxels of 2.6 x 3.6 um): it marks only the middle of some cells and misses many
 
 | field | value |
 |---|---|

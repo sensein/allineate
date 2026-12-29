@@ -309,8 +309,9 @@ export function installChannels(o) {
     if (document.activeElement === el || (dragging && el.type === 'range')) return;
     if (el.type === 'checkbox') el.checked = !!v; else el.value = String(v);
   };
+  let drawn = null;                                                             // the state that the panel shows
   function render() {
-    const s = state, n = s ? s.channels.length : 0, more = available().length - 1;
+    const s = drawn = state, n = s ? s.channels.length : 0, more = available().length - 1;
     if (!document.body.classList.contains('hw-image')) o.root.querySelector('#ch-sum').textContent = !s ? '' : n > 1 ? '· ' + s.channels.map((c) => c.stain || '?').join(' + ') + (s.solo ? ' (only one)' : '')
       : more > 0 ? `· ${more} more stain(s) here` : '';
     if (s) {
@@ -331,7 +332,7 @@ export function installChannels(o) {
   setInterval(() => {                                                          // follow the view (model runs, Neuroglancer's own panel, links)
     tick++;
     if (document.visibilityState !== 'visible' || (!o.root.open && state && tick % 4)) return;
-    if (read() || !state) render();
+    if (read() || !state || drawn !== state) render();                          // others read the view too (Auto at opening, a link): what they found is drawn here
     fitRanges();
   }, 700);
 
