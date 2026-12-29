@@ -601,6 +601,8 @@ await C.page.click('#ci-reset'); await sleep(800); { const { lo, hi } = { ...DFL
 
 // ---- 11. the UI modes (#185): one panel, placed where the mode views the image (docs/design/UI-MODES.md, "Controls per mode")
 const ctxM = await newCtx();
+// is the button "Display" there in the moment when the row over the views comes? Later is too late: the viewer can be ready by then
+await ctxM.addInitScript(() => { if (top === self) new MutationObserver(() => { const b = document.getElementById('hw-fl'); if (window.__withRow === undefined && b && document.body?.classList.contains('hw-sets')) window.__withRow = !b.hidden; }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] }); });
 const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90&even=0', 'M');   // a link to a sample: Explore's viewing layout
 {
   const where = () => M.page.evaluate(() => {
@@ -611,6 +613,7 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   const ready = (n) => M.page.waitForFunction((n) => { const h = window.__shell.hook();
     return h && h.ready && h.core && h.core.layers().filter((l) => l.type === 'image').length === n; }, n, { timeout: 180000 });
   const ex = await where();
+  check('the button "Display" comes with the row over the views', await M.page.evaluate(() => window.__withRow) === true);
   check('Explore: the panel waits under its button on the image', ex.mode === 'explore' && ex.button && !ex.open, JSON.stringify(ex));
   await M.page.click('#hw-display'); await sleep(300);
   // in one step: the page draws the boxes again when the view is ready, and $$eval finds them first and looks at them later
