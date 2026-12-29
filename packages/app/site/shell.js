@@ -395,8 +395,8 @@ let layerNames = null;                                                          
 const layerNamed = () => import('./open-data.js').then((m) => { layerNames = m; if (window.__modes) window.__modes.updatePlane(); });
 const byHand = {
   async start(i, names) { const bar = await alignTools(), { besideLayers } = await import('./open-data.js'), c = current; if (!c || !c.image || !c.image.beside) return; if (autoOn) autoOn.end();
-    const im = c.image, layers = layersFor(besideLayers(im), i), there = () => { const v = autoViews(); return !!v && v.loaded(layers.own) && v.loaded(layers.other); }, WAITS = 'The images are still loading. Aligning starts when they are there.';
-    if (byHand.waits) return; if (!there()) { byHand.waits = true; for (let k = 0; k < 1200 && current === c && c.image === im && !there(); k++) { if (!$('told').textContent) tell(WAITS, 'hint'); await new Promise((r) => setTimeout(r, 100)); } byHand.waits = false; if ($('told').textContent === WAITS) tell(''); if (current !== c || c.image !== im) return; }
+    const im = c.image, layers = layersFor(besideLayers(im), i), there = () => { const v = autoViews(); return !!v && v.loaded(layers.own) && v.loaded(layers.other); }, WAITS = 'The images are still loading. Aligning starts when they are there.';   // it takes the place of the line on how a tool works, which is also at the top
+    if (byHand.waits) return; if (!there()) { byHand.waits = true; for (let k = 0; k < 1200 && current === c && c.image === im && !there(); k++) { const on = $('told'); if (!on.textContent || on.dataset.kind === 'tool') tell(WAITS, 'hint'); await new Promise((r) => setTimeout(r, 100)); } byHand.waits = false; if ($('told').textContent === WAITS) tell(''); if (current !== c || c.image !== im) return; }
     const why = there() ? bar.start(im, { beside: i, names, layers }) : 'The images have not loaded. Look whether they are on the screen, then try again.'; if (why) { banner.log(why, 'error'); tell(why, 'error'); } },
   auto: (i) => void alignAuto(i),
   back: (i) => layAs(i, null),
