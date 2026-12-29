@@ -15,6 +15,13 @@ to see them: on each other, one after the other, or side by side.
 
 For images on your computer you no longer need a folder: choose or drop one or several files. A project file opens there too.
 
+### Run has a model for nuclei, the Python examples, and results as layers (issue #450)
+
+**Run** in Annotate now also offers an experimental model for nuclei. It finds many small objects, so its result is a layer over the
+image, not a list of shapes. Two other models for nuclei are no longer offered: one missed many cells, and one was not checked. A link that names
+one of them opens the image and says so. The examples for Python are in the drawer with the code, also the one with level sets. Your own code can propose
+shapes or add layers: choose under **Result**. A new list, **Results over the image**, has **Run again** and **Remove** for each such layer.
+
 ### The line "Visible" is gone (issue #646)
 
 The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line
