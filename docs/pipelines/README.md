@@ -21,7 +21,7 @@ Commands marked **not run for this guide** are copied from the scripts and their
 
 Stop and ask a person at each of these. No agent, script or passing check can say yes for them.
 
-1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53. For DANDI:001278 they are Hb1 and Ha1, which anyzoom holds out. Other projects can have more: ask.
+1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53. For DANDI:001278 they are Hb1 and Ha1, which anyzoom holds out. For DANDI:000026 they are the 12 test donors of the anyzoom set `cortical_layers`. The labels of the MRI of MITU01 may be shown, but not used to train, to tune, or to place slabs. Other projects can have more: ask.
 2. **Missing data are recorded, not repaired.** Write down which images are missing and where. Do not fill or stretch tissue over a gap.
 3. **Agreement is not accuracy.** A good match with a template, another stain or another program shows only that they agree. Accuracy needs a known answer (such as a shift you made yourself) or points set by a person who knows the anatomy. Always say which one you have. No anatomist has checked the places or labels of the two examples yet.
 4. **Pictures go to a person before an upload.** Each has a scale bar with its length, names its stain, and shows the whole tissue. For labels, give a full viewer that can zoom, not only crops.
