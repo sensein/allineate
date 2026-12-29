@@ -1110,7 +1110,7 @@ def kept_session(ng, tool="allineate.run", params=True):
     d = json.loads(mixed_session(ng))
     a = by_id(d)["smodel"]
     rec = next(p for p in d["provenance"] if p["id"] == a["prov"])
-    rec["tool"], rec["tool_version"] = tool, "tiny@0b2457b2d74a"
+    rec["tool"], rec["tool_version"] = tool, "tiny@a889f501bed9"
     if params:
         a.setdefault("properties", {})["params"] = {"run": {"model": "tiny", "settings": {"threshold": 0.5}}}
     return json.dumps(d)

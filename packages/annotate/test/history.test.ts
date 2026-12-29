@@ -120,12 +120,12 @@ describe('the history in plain words', () => {
   });
 
   it('says who kept what a model found, and who changed it then', () => {
-    const run: Made = { source: 'pseudo', tool: 'allineate.run', tool_version: 'tiny@0b2457b2d74a' };
+    const run: Made = { source: 'pseudo', tool: 'allineate.run', tool_version: 'tiny@a889f501bed9' };
     const kept = { by: 'Ana', at: '2026-12-27T10:00:00.000Z' };
-    expect(historyLine([], run, null, undefined, 'Ana', kept)).toBe('Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana.');
+    expect(historyLine([], run, null, undefined, 'Ana', kept)).toBe('Drafted by a model (allineate.run tiny@a889f501bed9), kept by Ana.');
     const l = step([], 'Ben', 'shape.outline', run, Date.parse(kept.at) + 1000);
     expect(historyLine(l, run, null, undefined, 'Ana', kept)).toBe(
-      'Drafted by a model (allineate.run tiny@0b2457b2d74a), kept by Ana, edited by Ben.',
+      'Drafted by a model (allineate.run tiny@a889f501bed9), kept by Ana, edited by Ben.',
     );
     expect(historySteps(l, null, kept).map((s) => `${s.by} ${s.what}`)).toEqual([
       'Ana kept what was found',
