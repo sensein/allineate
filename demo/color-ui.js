@@ -56,17 +56,13 @@ const CSS = `
 #chanpanel button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
 #chanpanel .ci-why { color:var(--muted); font-size:11.5px; }
 #chanpanel #ci [hidden], #chanpanel #ci[hidden] { display:none; }
-#darknote { position:absolute; left:50%; transform:translateX(-50%); top:calc(34px + var(--hw-bar, 0px)); width:max-content; max-width:calc(100% - 40px); box-sizing:border-box; margin:0; padding:5px 10px;
-  border:1px solid #777; border-radius:8px; background:rgba(20,21,26,.95); color:#eee; font-size:13px; z-index:5; }
-#darknote[hidden], #notes:has(> p:not([hidden])) ~ #darknote { display:none; }
-#darknote button { width:auto; margin:0 0 0 8px; padding:1px 8px; }
 `;
 const part = (v) => `${+(v * 100).toFixed(1)}%`, signed = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
 /** the sliders: key, name, how a value reads, and what a number that is typed in is divided by; the last three are behind "More" */
 const SLIDERS = [['black', 'Black point', part, 100], ['white', 'White point', part, 100], ['gamma', 'Gamma', (v) => v.toFixed(2), 1], ['saturation', 'Saturation', part, 100], ['brightness', 'Brightness', signed, 100], ['contrast', 'Contrast', (v) => `× ${v.toFixed(2)}`, 1], ['opacity', 'Opacity', part, 100]];
 const POINTS = ['black', 'white'], BEHIND = ['brightness', 'contrast', 'opacity'];
 const FIRE = 'linear-gradient(90deg, #000, #b01000, #ff9a00, #ffffc0)', WHITE = '#ffffff';
-const GROUND_KEY = 'allineate.background', MORE_KEY = 'allineate.display.more';      // kept for the tab, and in the browser
+const GROUND_KEY = 'allineate.background', MORE_KEY = 'allineate.display.more', OPEN_KEY = 'allineate.display.auto';      // kept for the tab, and in the browser
 const GROUNDS = [['#000000', 'Black'], ['#808080', 'Gray'], ['#ffffff', 'White']];
 const plainName = (im) => im.name.replace(/\.ome\.zarr$/, '');
 const GAP = 0.004;                                                              // black point and white point do not meet
@@ -81,8 +77,9 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
-/** o.root: the Channels panel, with the parts of channels-ui.js; o.main: where the image is; o.hook(): the Neuroglancer page's window.__hwNg;
- * o.slab: the stains of a slab (channels-ui.js); o.image(): the opened image on screen, or null; o.plane(): its plane; o.log(message, kind) */
+/** o.root: the Channels panel, with the parts of channels-ui.js; o.hook(): the Neuroglancer page's window.__hwNg;
+ * o.slab: the stains of a slab (channels-ui.js); o.image(): the opened image on screen, or null; o.plane(): its plane; o.log(message, kind);
+ * o.number(): the number of the view, null when nothing is open; o.fresh(): the same when the page itself made it, null for one of a link, a file, or a scene */
 export function installColor(o) {
   document.head.append(el('style', {}, CSS));
   const slab = o.slab;
@@ -116,11 +113,9 @@ export function installColor(o) {
   try { more.open = localStorage.getItem(MORE_KEY) === '1'; } catch (e) { /* no storage: closed */ }
   more.ontoggle = () => { try { localStorage.setItem(MORE_KEY, more.open ? '1' : '0'); } catch (e) { /* no storage: for this page only */ } };
   const pick = el('div', { class: 'ci-bar', id: 'ci-views', role: 'group', 'aria-label': 'View', hidden: '' }, el('span', {}, 'View'));   // side by side: which view the panel is about
-  const own = el('div', { id: 'ci' }, pick, other, of, list, every, more, el('p', { class: 'note' }, 'Only the picture changes, never the data.'));
+  const opens = el('input', { type: 'checkbox', id: 'ci-open' }); try { opens.checked = localStorage.getItem(OPEN_KEY) !== '0'; } catch (e) { opens.checked = true; }
+  const own = el('div', { id: 'ci' }, pick, other, of, list, every, el('div', { class: 'ci-bar' }, el('label', { title: 'For what is open, and for every image after it. What you set yourself stays.' }, opens, 'Auto for every image')), more, el('p', { class: 'note' }, 'Only the picture changes, never the data.'));
   o.root.querySelector('summary').after(own);
-  const text = el('span'), brighten = el('button', { type: 'button', id: 'dark-fix' }, 'Brighten it'), away = el('button', { type: 'button', id: 'dark-no', title: 'Leave it as it is', 'aria-label': 'Leave it as it is' }, '×');
-  const dark = el('p', { id: 'darknote', role: 'status', hidden: '' }, text, brighten, away); o.main.append(dark);
-
   let opened = '';                                                              // the image the lines of the panel are about
   let view = null;                                                              // what the panel acts on: { h, im, beside, z, rows, row }, and for a color image { set }; of a slab `im` is null
   let dragging = false, busy = false;
@@ -177,7 +172,7 @@ export function installColor(o) {
     else patch(view.row.layer, { shaderControls: isColor(view) ? withColorDisplay(view.row.controls, change, slot) : withGrayDisplay(view.row.controls, change, view.row.at, view.im.dtype) });
     look(); render();
   };
-  const edit = (change) => { look(); if (!view) return; said.textContent = ''; put(change); };
+  const edit = (change) => { look(); if (!view) return; touch(); said.textContent = ''; put(change); };
   /** a slider was moved; black and white point are parts of the way from the lowest to the highest value */
   function slide(k, v) {
     look(); if (!view) return; if (!POINTS.includes(k)) return edit({ [k]: v });
@@ -219,12 +214,12 @@ export function installColor(o) {
   /** the rows that are on screen; with views side by side, in any of them */
   const onScreen = () => view.rows.filter((r) => (view.sets ? view.sets.shows(r.layer) : r.shown));
   apart.onclick = () => {
-    look(); if (!view) return; said.textContent = ''; const rs = onScreen();
+    look(); if (!view) return; touch(); said.textContent = ''; const rs = onScreen();
     if (view.slab) { if (view.sets) view.sets.recolored(); slab.distinct(rs.map((r) => r.layer)); look(); return render(); }
     paint(rs, rs.map((_, k) => ({ color: DISTINCT_COLORS[k % DISTINCT_COLORS.length], fire: false })));
   };
   first.onclick = () => {
-    look(); if (!view) return; said.textContent = ''; if (view.picture) return put({ color: view.picture.opened.color, fire: view.picture.opened.fire });
+    look(); if (!view) return; touch(); said.textContent = ''; if (view.picture) return put({ color: view.picture.opened.color, fire: view.picture.opened.fire });
     if (view.slab) { slab.original(); look(); return render(); } opening((was) => paint(view.rows, firstLooks(was)));
   };
   /** every channel has the color that it opened with */
@@ -242,43 +237,82 @@ export function installColor(o) {
       said.textContent = ''; use(r);
     } catch (e) { said.textContent = `The image could not be read: ${e.message}`; o.log(`automatic brightness: ${e.message}`, 'error'); } finally { busy = false; render(); }
   }
-  /** black point, white point and gamma of plane `z` from its pixels: those in view, or all of them */
-  const fit = (z, all) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: colorDisplay(v.row.controls, colorSetOf(v.im, z)).gray, whole: all, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
-    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }, isColor(view) ? colorSetOf(view.im, z) : undefined); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
+  /** black point, white point and gamma of plane `z` from its pixels in view */
+  const fit = (z) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: displayOf(v).gray, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
+    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
-    look(); if (!view) return; said.textContent = '';
+    look(); if (!view) return; touch(true); said.textContent = '';
     if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
-    if (!view.slab) return fit(view.z, false); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
+    if (!view.slab) return fit(view.z); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
     busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
   };
   const back = (all) => { const { row: r, im } = view; if (r.shown === false) patch(r.layer, { visible: true }); patch(r.layer, { shaderControls: withGrayOpened(r.controls, all[im.apart ? r.channel : 0], r.at) }); look(); render(); };
-  reset.onclick = () => { look(); if (!view) return; said.textContent = ''; if (view.picture) return put(null); if (view.sets) { slab.looks.reset(view.row.layer); look(); return render(); }
+  reset.onclick = () => { look(); if (!view) return; touch(); said.textContent = ''; if (view.picture) return put(null); if (view.sets) { slab.looks.reset(view.row.layer); look(); return render(); }
     if (view.slab) { slab.reset(view.row.layer); look(); return render(); } if (isColor(view)) { if (!view.row.shown) patch(view.row.layer, { visible: true }); put(null); return; } opening(back); };
   adds.onchange = () => slab.blend(adds.checked);
   gray.onchange = () => edit({ gray: +gray.value, ...(+gray.value ? {} : { invert: 0 }) });
   invert.onchange = () => edit({ invert: invert.checked ? 1 : 0 });
   function ground(c) { const h = hook(); if (h) { h.background(c); try { sessionStorage.setItem(GROUND_KEY, c); } catch (e) { /* no storage: for this image only */ } render(); } }
 
-  // ---- an image that is dark over most of its tissue: a line at the image offers "Auto", once per contrast
-  const left = new Set(), fixed = new Set(), looks = new Map();                 // contrasts to leave as they are, those brightened here, and what was found per plane
-  let noted = null;
-  const keyOf = (im, slot) => `${im.id}|${slot}`;
-  function findDark() {
-    noted = null; if (!view || view.picture || !isColor(view)) return;
-    const { h, im, z } = view, v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
-    for (const p of new Set(planes)) {
-      const slot = colorSetOf(im, p), id = `${im.id}|${p}`; const key = keyOf(im, slot); if (left.has(key)) continue;
-      if (!isAsStored(colorDisplay(view.row.controls, slot))) { if (!fixed.has(key)) continue; noted = { im, plane: p, set: slot, here: p === z, bright: true }; return; }
-      if (!looks.has(id)) { if (h.imageState() !== 'shown') continue; looks.set(id, false); h.darkPlane({ plane: p, beside: view.beside }).then((r) => looks.set(id, r), () => {}); }
-      if (looks.get(id)) { noted = { im, plane: p, set: slot, here: p === z }; return; }
+  // ---- Auto when an image opens (#545): once for each image that is shown alone, from the whole plane, and only where nobody has set anything: not in a
+  // link, a file, or a scene, and not what a person changed. Stains and channels that are shown together, and images over each other, keep the range they open with
+  const WAIT = 10000;                                                             // Auto comes in this time after the image is there, or not at all: no late change
+  const start = { view: null, on: true, asked: false, done: new Set(), gave: new Set(), since: {}, empty: {}, tries: 0, busy: false };   // asked: the person switched it on for this view; gave: what Auto has set
+  const KEPT = 'Your own settings were kept. Press Auto to replace them.', TOGETHER = 'What is shown together keeps its common range.';
+  const given = new Map();                                                      // what it gave a picture beside the stains, by role: such a look does not go on to the next slab
+  /** what it may set now: { key, open: whether it is as it opened, run } */
+  function lone(h) {
+    if (h.sets && h.sets.on) {
+      const { stains, pictures } = h.sets.lone();
+      return [...stains.map(stainAt), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
+        run() {
+          if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { black, white, gamma } = w;
+          given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, black, white, gamma }))); return w;
+        } }))];
     }
+    if (!view || h.imageState() !== 'shown') return [];
+    const { im, z, rows: rs } = view; if (view.slab) { const on = rs.filter((r) => r.shown); return on.length === 1 && on[0].own.kind !== 'custom' ? [stainAt(on[0].layer)] : []; }
+    if (im.beside && im.beside.length || view.beside >= 0) return [];
+    const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma });
+    if (isColor(view)) {                                                        // a stack has settings for each contrast: each one once, when it is first on screen
+      const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
+      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
+    }
+    const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
+    const { channel: c, at, layer } = on[0]; if (!was) return [{ key: `channel ${c}`, open: false }];   // a link or a file set it
+    const first = grayDisplay(was[im.apart ? c : 0], at, im.dtype), open = (d) => ['black', 'white', 'gamma', 'brightness', 'contrast'].every((k) => d[k] === first[k]);
+    return [{ key: `channel ${c}`, open: open(on[0].display), async run() {
+      const w = await h.grayLook({ plane: z, channel: c, whole: true }); look(); const r = view && view.im === im && view.rows.find((q) => q.channel === c); if (!w || !r || !open(r.display) || start.done.has(`channel ${c}`)) return w;
+      patch(layer, { shaderControls: withGrayDisplay(r.controls, { ...NEUTRAL, ...range(w) }, at, im.dtype) }); return w; } }];
   }
-  brighten.onclick = async () => {
-    const q = noted; if (!q) return; look();
-    if (view && isColor(view)) { if (q.bright) put(null, q.set); else { fixed.add(keyOf(q.im, q.set)); await fit(q.plane, !q.here); } }
-    tick();
+  const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), auto: slab.isAuto(layer), run: () => slab.autoOpening(layer, () => !start.done.has(`stain ${layer}`)) });
+  function begin() { const id = o.number(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, asked: false, done: new Set(), gave: new Set(), since: {}, empty: {}, tries: 0 }); return id; }
+  const aboutKey = () => (view.picture ? `picture ${view.picture.role}` : view.slab ? `stain ${view.row.layer}` : isColor(view) ? `contrast ${view.set}` : `channel ${view.row.channel}`);
+  /** a person sets something of what the panel is about: from now on it is theirs, also when Auto is being worked out for it */
+  function touch(byAuto = false) { if (begin() === null || !view) return; const key = aboutKey(); start.done.add(key); if (byAuto) start.gave.add(key); else start.gave.delete(key); }
+  const say = (t) => { if (view && view.slab) slab.say(t); else said.textContent = t; };
+  /** several are over each other, or slabs are side by side: they open without Auto, and stay so */
+  const together = (h) => (h.sets && h.sets.on ? h.sets.slabs() : !!view && (view.rows.filter((r) => r.shown).length > 1 || !view.slab && (view.beside >= 0 || !!(view.im.beside && view.im.beside.length))));
+  async function atOpening() {
+    const id = begin(), h = hook();
+    if (id === null || o.fresh() === null && !start.asked || start.busy || busy || dragging || !h) return; start.busy = true;
+    try {
+      for (const q of lone(h)) {
+        if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
+        if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
+        const until = (start.since[q.key] ??= Date.now()) + WAIT, ran = Promise.resolve(q.run()), late = Symbol('late'); ran.catch(() => {}); let timer = 0;
+        const w = await Promise.race([ran, new Promise((r) => { timer = setTimeout(() => r(late), Math.max(0, until - Date.now())); })]); clearTimeout(timer);
+        if (o.number() !== id) return; if (w === late) { if (!start.done.has(q.key)) { start.done.add(q.key); said.textContent = 'Auto was not ready in time. Press Auto to set it.'; } continue; } if (start.done.has(q.key)) continue; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
+        start.done.add(q.key); if (w) start.gave.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
+      }
+    } catch (e) { if (o.number() === id && ++start.tries > 3) { start.on = false; o.log(`Auto when the image opened: ${e.message}`, 'info'); } } finally { start.busy = false; render(); }
+  }
+  /** switched on: it counts at once, for all of this view that nobody has set. Switched off: from the next image on, and nothing on the screen changes */
+  opens.onchange = () => {
+    try { localStorage.setItem(OPEN_KEY, opens.checked ? '1' : '0'); } catch (e) { /* no storage: for this page only */ }
+    if (!opens.checked) return; look(); if (begin() === null) return; const h = hook(); said.textContent = '';
+    Object.assign(start, { on: true, asked: true, done: new Set(start.gave), since: {}, empty: {}, tries: 0 }); if (h && together(h)) say(TOGETHER); atOpening();
   };
-  away.onclick = () => { if (noted) left.add(keyOf(noted.im, noted.set)); tick(); };
 
   // ---- the page
   /** the lines that name what is shown, made again when they are others: a switch, a color, the name, and with several channels "Only" */
@@ -338,7 +372,7 @@ export function installColor(o) {
         const on = onScreen(), seen = view.rows.filter((r) => r.shown); apart.hidden = !many; apart.disabled = on.length < 2; apart.title = on.length < 2 ? 'For two or more that are shown' : 'Colors for all that are shown that can be told apart, also with red-green color blindness';
         press(apart, slab.isDistinct(on.map((r) => r.display))); press(first, isFirst()); hard.hidden = seen.length < 2 || !seen.some((r) => r.display.fire); }
       sums.hidden = !view.slab || !many || !!view.sets; if (view.slab) setVal(adds, slab.state.blend === 'additive'); auto.disabled = busy || d.black === undefined; reset.disabled = busy;
-      whose.hidden = !many; tell(whose, view.row.name); brighten.disabled = busy;
+      whose.hidden = !many; tell(whose, view.row.name);
       if (view.picture) reset.disabled = busy || Object.keys(d).every((k) => d[k] === view.picture.opened[k]);
       else if (view.slab) reset.disabled = busy || (view.sets ? slab.looks : slab).isReset(view.row.layer); else {
       const was = mine ? null : view.h.openedAs(view.beside), start = mine ? COLOR_DEFAULT : was && grayDisplay(was[view.im.apart ? view.row.channel : 0], view.row.at, view.im.dtype);
@@ -348,10 +382,7 @@ export function installColor(o) {
     if (c) { setVal(color, c); for (const b of grounds) press(b, b.dataset.ground === c); }
   }
   function tick() {
-    look(); findDark(); render();
-    dark.hidden = !noted; dark.style.top = view?.h.views?.on ? 'calc(62px + var(--hw-bar, 0px))' : '';                                  // side by side: below the names of the views
-    const name = noted && (colorSetName(noted.im, noted.set) || (o.image()?.beside?.length ? plainName(noted.im) : '')); const bright = !!noted?.bright;
-    text.textContent = `${name ? `The ${name} image` : 'This image'} is ${bright ? 'brightened' : 'dark'}.`; brighten.textContent = bright ? 'Show as stored' : 'Brighten it'; away.title = bright ? 'Close' : 'Leave it as it is'; away.setAttribute('aria-label', away.title);
+    look(); render(); atOpening();
   }
   o.root.addEventListener('pointerdown', () => { dragging = true; });
   for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { dragging = false; });

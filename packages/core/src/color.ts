@@ -140,8 +140,6 @@ export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 
 
 /** what Auto sets for a color image */
 export type ColorLook = Auto;
-/** below this, the brightest color of nearly all pixels, an image is dark */
-const DARK = 0.35;
 /** from here on in all colors: white where nothing was scanned; next to an edge, lossy compression makes it a little darker */
 const BLANK = 0.98;
 type Rgb = readonly [number, number, number];
@@ -164,13 +162,6 @@ function isBright(values: readonly number[]): boolean {
   return n.indexOf(Math.max(...n)) >= 50;
 }
 
-/** Almost nothing of this image can be seen as stored. `data`: red, green and blue one after the other (`n` pixels), parts of `most`. */
-export function isDark(data: ArrayLike<number>, n: number, most: number): boolean {
-  const all = scanned(data, n, most);
-  if (all.length < 100 || isBright(all.map((p) => valueOf(p, 0)))) return false;
-  const top = all.map((p) => Math.max(...p)).sort((a, b) => a - b);
-  return top[Math.floor(0.95 * top.length)]! < DARK;
-}
 /**
  * What suits a color image (autolook.ts), from its pixels in view and those of the whole plane, coarser. On a light background the glass
  * is the empty part. Null when there is nothing to see.

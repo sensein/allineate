@@ -29,7 +29,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 const up = (p) => p.waitForFunction(() => { const s = window.__shell, c = s.current, h = c && s.hook(); return c && c.image && c.drawn && h && h.ready && h.views.on; }, null, { timeout: 120000 });
 async function fresh() {
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true }); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true }); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); localStorage.setItem('allineate.display.auto', '0'); /* the stored colors are checked here */ } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
   await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; }); await p.goto(URL0); await ready(p); return p;
 }
 const info = (p) => p.evaluate(() => window.__shell.hook().views.info());

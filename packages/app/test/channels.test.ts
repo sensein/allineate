@@ -275,6 +275,11 @@ describe('colors never show or hide a stain (#549)', () => {
     expect(originalColors(open, both).channels.map((c) => c.gray)).toEqual([undefined, undefined]);
   });
   it('a preset in an old link says nothing any more', () => {
+    const auto = scene();
+    auto.channels[0]!.auto = true;
+    expect(parseChannelState(JSON.parse(JSON.stringify(serializeChannelState(auto))))!.channels.map((c) => c.auto)).toEqual(
+      auto.channels.map((_, i) => (i ? undefined : true)),
+    );
     const old = { ...serializeChannelState(scene()), preset: 'fire' };
     expect(parseChannelState(old)).toEqual(serializeChannelState(scene()));
   });
