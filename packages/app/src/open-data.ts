@@ -332,6 +332,8 @@ export function installOpenData(o: OpenDataOptions) {
   };
   /** a project waits for its folder: called when the person closes the dialog */
   let closed: (() => void) | null = null;
+  /** and with what the person drops meanwhile: it is the answer, not another image */
+  let answer: Chosen | null = null;
   const tell = (text: string, bad = false) => {
     say.textContent = text;
     say.className = bad ? 'od-bad' : '';
@@ -655,7 +657,12 @@ export function installOpenData(o: OpenDataOptions) {
     try {
       if (!(await list(c, mine))) return;
       furtherButton.hidden = !c.more;
-      const others = c.othersText();
+      const others = [
+        c.othersText(),
+        chosen && c.projects.length ? `Not opened: ${c.projects.join(', ')}. To open a project file, choose or drop it by itself.` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
       const rest = others ? ` ${others}` : '';
       const looked = c.more ? ` The first ${c.seen} files were looked at.` : '';
       if (items.length) tell(`${imagesText(items.length)} in ${where}.${rest}${looked}`);
@@ -664,7 +671,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (chosen && items.length) {
         picked = items.slice(0, PICK);
         renderRows();
-        if (items.length === 1) await examine(picked);
+        if (items.length === 1) await examine(picked, undefined, others);
       }
     } catch (e) {
       if (!mine.signal.aborted) tell(goneText(e, c.title) ?? `The folder cannot be read: ${(e as Error).message}`, true);
@@ -1478,7 +1485,7 @@ export function installOpenData(o: OpenDataOptions) {
     const name = s.folder ?? 'folder';
     return new Promise((res) => {
       const end = (im: ShownImage | null) => {
-        closed = null;
+        closed = answer = null;
         res(im);
         if (dlg.open) dlg.close(); // its close event puts the dialog back
       };
@@ -1501,6 +1508,7 @@ export function installOpenData(o: OpenDataOptions) {
           tell(goneText(e, folder.name) ?? `${(e as Error).message}. Choose another folder, or close this.`, true);
         }
       };
+      answer = then;
       const again = h('span', {});
       void showKept(again, then, name);
       listBox.hidden = form.hidden = examples.hidden = folderBox.hidden = true;
@@ -1539,12 +1547,15 @@ export function installOpenData(o: OpenDataOptions) {
     dialog: dlg,
     /** images, or one folder, dropped on the page. `folder`: its handle, null when the browser gives none, undefined when no folder was dropped */
     async drop(files: readonly File[], folder?: Promise<DirHandle | null> | null) {
-      if (!about.hidden) leaveAbout();
-      if (!dlg.open) dlg.showModal();
-      go_('here');
-      if (folder === undefined) return readFiles(files);
+      const read = answer ?? readFolder;
+      if (!answer) {
+        if (!about.hidden) leaveAbout();
+        if (!dlg.open) dlg.showModal();
+        go_('here');
+      }
+      if (folder === undefined) return answer ? answer(folderOfFiles(files), null) : readFiles(files);
       const d = await folder?.catch(() => null);
-      if (d) await readFolder(folderOfHandle(d), d);
+      if (d) await read(folderOfHandle(d), d);
       else tell('This drop holds a folder that cannot be read. Press "Choose a folder…", or drop only files.', true);
     },
     /** the dialog, with `text` looked up when given, else at one of its ways in, or as it was */

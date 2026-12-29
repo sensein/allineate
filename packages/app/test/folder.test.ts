@@ -209,6 +209,22 @@ describe('a folder', () => {
       ['DF/s1.tif', 3],
     ]);
   });
+  it('files chosen one by one may have the same name: each keeps its own place and content', async () => {
+    const f = (n: string, t: string) => new File([t], n);
+    const c = new FolderCollection(
+      folderOfFiles([f('image.tif', 'one'), f('image.tif', 'other'), f('image.json', '{"PixelSize":[1,1]}'), f('b.tif', 'b'), f('my.zip', 'z')]),
+      tools,
+    );
+    const l = await all(c);
+    expect(l.map((i) => [i.name, i.path, i.size])).toEqual([
+      ['image.tif', 'image.tif', 3],
+      ['b.tif', 'b.tif', 1],
+      ['image.tif', 'same name B/image.tif', 5],
+    ]);
+    expect(l.every((i) => i.props.section === undefined)).toBe(true);
+    expect(await Promise.all((await c.resolve(l)).local.map((x) => x.text()))).toEqual(['one', 'b', 'other']);
+    expect(c.projects).toEqual(['my.zip']);
+  });
   it('finds the files of a project again: same place, another folder above or below, never another content', async () => {
     const want = await Promise.all(
       [

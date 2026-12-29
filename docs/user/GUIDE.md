@@ -215,7 +215,7 @@ OME-Zarr and NIfTI on your computer do not open yet.
 
 - **A few images**: press **Choose files…**, or drop them anywhere on the page. One image opens at once. Several are picked in the list, and the
   page asks [how you want to see them](#images-together).
-- **A project file** that you saved opens in the same way.
+- **A project file** that you saved opens in the same way, by itself. When it asks where its images are, choose them or drop them on the page.
 - **A folder**: drop it on the page (Chrome and Edge), or follow these steps.
 
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
