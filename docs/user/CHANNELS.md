@@ -188,13 +188,29 @@ Neuroglancer does for any stack of image layers.
 ## Auto
 
 **Auto** sets black point, white point and gamma so that the tissue in view uses the range from black to white as evenly as possible. It is
-the same rule for every image, and it knows nothing about the dataset or the stain. It runs only when you press it, and **Reset** goes back.
+the same rule for every image, and it knows nothing about the dataset or the stain. **Reset** goes back to the stored values.
+
+**When an image opens**, Auto runs once on the whole plane, about a second after the image is there. After that it runs only when you press it:
+moving, zooming, and another plane change nothing.
+
+- It never changes what somebody set: a link, a project file, or your own settings. A new link holds what is on your screen.
+- When it is not ready 10 seconds after the image is there, for example with a slow connection, the image stays as it opened, and the panel says
+  so. Press **Auto** to set it.
+- **Several slabs side by side** open without Auto, all with the same range, so that you can compare how bright they are. A stain that Auto set
+  before goes back to that range, and gets its own again when its slab is alone.
+- Stains or channels that are shown together keep the ranges they open with, and so do images that lie over each other. Side by side, each picture
+  that stands alone in its view gets it.
+- A stain that you show alone later, or the other contrast of a stack, gets it when it first comes on screen.
+- **Auto for every image** in **Display** switches it on and off, and the browser remembers it. Switched on, it counts at once for what is open, and
+  for every image after it. What you set yourself stays, and the panel says so. Switched off, nothing on the screen changes: it counts from the
+  next image on.
 
 - **It is about what is in view.** After zooming, press it again: the result is another one. Zoom into the region you care about first.
 - **The empty part does not count** where it is clearly apart from the tissue. The line below the buttons says "Set from the tissue in view". Where
   the two are not clearly apart, all that is in view counts, so that faint tissue is not lost, and the line says that.
 - **At most 3% of the pixels** become quite black or quite white, together.
 - **No tissue in view**: nothing changes, and the line says so.
+- **A whole plane with much around the sample**, such as the packing of a HiP-CT scan, is a weak case. Zoom into the tissue and press **Auto**.
 - **Several stains together**: each one gets [its range beside others](#the-range-beside-others). With the range that suits it alone, the sum
   would be white. For one stain press **Only**, then **Auto**.
 
@@ -205,12 +221,11 @@ In a stitched view it reads the stitched slab of that stain at the place in view
 
 ## Opened images
 
-An image from another dataset or from your computer has the same controls whatever it is. Nothing changes until you move a slider.
+An image from another dataset or from your computer has the same controls whatever it is.
 
-- **How an image opens**: a color image as stored; a gray one with nearly all of its values between black and white.
+- **How an image opens**: a color image as stored, a gray one with nearly all of its values between black and white. Then [**Auto**](#auto) sets it from the tissue. **Reset** shows it as before Auto.
 - [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
   stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
-- **A dark color image** has a line at its upper edge: **Brighten it** does what **Auto** does. After it the same place offers **Show as stored**.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
   side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four
