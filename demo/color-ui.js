@@ -163,7 +163,7 @@ export function installColor(o) {
     if (sets) { const { set } = sets.info(), at = JSON.stringify([set.active, set.views.length, all.length]); if (at !== about) { about = at; if (channel !== null && !all[channel]?.shown) channel = null; } }   // another view: the settings of a stain that it shows
     view = { h, im: null, slab: true, sets, logs: true, beside: -1, z: 0, rows: all, row: all[channel] || all.find((r) => r.shown) || all[0] };
   }
-  const isColor = (v) => v.set !== undefined, displayOf = (v) => (v.picture ? v.row.display : isColor(v) ? colorDisplay(v.row.controls, v.set) : v.row.display), most = (im) => (/16/.test(im.dtype) ? 65535 : 255);
+  const isColor = (v) => v.set !== undefined, displayOf = (v) => (v.picture ? v.row.display : isColor(v) ? colorDisplay(v.row.controls, v.set) : v.row.display);
   const patch = (layer, change) => { view.h.core.patchLayer(layer, change); };
   const put = (change, slot = view.set) => {
     if (view.picture) view.h.sets.setLook(view.picture.role, change);
@@ -239,7 +239,7 @@ export function installColor(o) {
   }
   /** black point, white point and gamma of plane `z` from its pixels in view */
   const fit = (z) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: displayOf(v).gray, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
-    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
+    ({ of, ...found }) => { put({ ...NEUTRAL, ...found }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
     look(); if (!view) return; touch(true); said.textContent = '';
     if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
@@ -266,8 +266,8 @@ export function installColor(o) {
       const { stains, pictures } = h.sets.lone();
       return [...stains.map(stainAt), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
         run() {
-          if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { black, white, gamma } = w;
-          given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, black, white, gamma }))); return w;
+          if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { of, ...found } = w;
+          given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, ...found }))); return w;
         } }))];
     }
     if (!view || h.imageState() !== 'shown') return [];
@@ -276,7 +276,7 @@ export function installColor(o) {
     const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma });
     if (isColor(view)) {                                                        // a stack has settings for each contrast: each one once, when it is first on screen
       const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
-      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
+      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w), ground: w.ground }, slot); return w; } }; });
     }
     const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
     const { channel: c, at, layer } = on[0]; if (!was) return [{ key: `channel ${c}`, open: false }];   // a link or a file set it
@@ -363,7 +363,7 @@ export function installColor(o) {
         const point = POINTS.includes(r.k), off = d[r.k] === undefined, v = point ? (d[r.k] - lo) / (hi - lo || 1) : d[r.k], [min, max, step] = point ? [0, 1, mine ? COLOR_RANGE.black[2] : Math.max(0.001, !view.logs && whole(view.im.dtype) ? 1 / (hi - lo) : 0)] : (mine ? COLOR_RANGE : view.logs ? SLAB_RANGE : GRAY_RANGE)[r.k] || [];
         r.label.hidden = r.input.hidden = r.typed.hidden = r.stored.hidden = off || (r.k === 'saturation' && d.gray > 0); if (off) continue;
         for (const [k, q] of [['min', min], ['max', max], ['step', step]]) if (r.input[k] !== String(q)) r.input[k] = String(q);
-        setVal(r.input, v); setVal(r.typed, r.text(v)); tell(r.stored, !point ? '' : view.logs ? number(Math.expm1(d[r.k]), 'uint16') : mine ? number(v * most(view.im)) : number(d[r.k], view.im.dtype));
+        setVal(r.input, v); setVal(r.typed, r.text(v)); tell(r.stored, !point ? '' : view.logs ? number(Math.expm1(d[r.k]), 'uint16') : mine ? '' : number(d[r.k], view.im.dtype));
       }
       grays.hidden = !mine; if (mine) { setVal(gray, d.gray); setVal(invert, d.invert); invert.disabled = !d.gray; needs.hidden = d.gray > 0; }
       const none = mine || d.color === undefined; colors.hidden = none || !choosing; if (!none) setVal(tint, d.color); for (const { b, look: l } of choices) press(b, !none && !!l.fire === !!d.fire && (l.fire || l.color === d.color));
