@@ -214,18 +214,35 @@ moving, zooming, and another plane change nothing.
 - **Several stains together**: each one gets [its range beside others](#the-range-beside-others). With the range that suits it alone, the sum
   would be white. For one stain press **Only**, then **Auto**.
 
-How even the grays are is one number: the range is cut into 16 equal steps, and the number is 1 when each step holds the same share of the
+In a gray image, how even the grays are is one number: the range is cut into 16 equal steps, and the number is 1 when each step holds the same share of the
 pixels and 1/16 when all are in one step. **Auto** tries black and white points and gamma from 0.4 to 3 and keeps those with the largest number. It
 reads at most 512 x 512 pixels of what is in view, and the whole plane, coarser, to find where the tissue begins (`packages/core/src/autolook.ts`).
 In a stitched view it reads the stitched slab of that stain at the place in view; counts under 10 are outside the data.
+
+## Color mapping
+
+In a color image (a photo, Nissl, bright or dark field) black point, white point, gamma, brightness and contrast change how light a pixel is, and
+its hue stays. Lightness is that of OKLab, a color space made for how people see. **Auto** has a gentler rule for color than for gray images, so that
+the colors stay calm:
+
+- **On glass** (Nissl, bright field) the glass becomes white, and the lightness of the tissue is stretched 2.9 times. Tissue that is far from the
+  glass already is stretched less, and a very faint stain up to 6 times.
+- **On a dark ground** (dark field) the tissue is lifted until it is clear of the ground. Bright fibers keep their color.
+- **A photo** of a slab, or another light image without glass, stays as stored, and the panel says so.
+- **Colors** get stronger with the root of the stretch, and with the lightness where a pixel gets brighter. A color that the screen cannot show gets
+  weaker, and its hue does not change.
+
+The numbers come from the view of the dark-field section on the front page. The formulas are in `packages/core/src/lightness.ts` and `color.ts`. Black
+and white point are percent of lightness, so no stored value stands beside them. An image file can name the color space of its colors, but
+OME-Zarr has no place for that: colors count as sRGB, the usual one of screens.
 
 ## Opened images
 
 An image from **Open data** has the same controls whatever it is.
 
 - **How an image opens**: a color image as stored, a gray one with nearly all of its values between black and white. Then [**Auto**](#auto) sets it from the tissue. **Reset** shows it as before Auto.
-- [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
-  stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
+- [**Auto**](#auto) works on them as on the stains. In a color image the controls act on the lightness, so the hue
+  stays ([Color mapping](#color-mapping)). Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
   side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four
@@ -323,7 +340,7 @@ is `packages/app/src/channels.ts` with unit tests; the viewer core applies displ
 
 ## Not built yet
 
-- **Auto** does not run by itself, also not when a channel is added.
+- **Auto** runs by itself only [when an image opens](#auto), not when a channel is added.
 - Models and Python read one stain (the first channel); no model uses two stains.
 - Look-up tables: a color or fire. No other maps, no inverted look-up tables.
 - Stains of different acquisitions (other sessions or samples) cannot be channels of one view: that needs registration.

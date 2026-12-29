@@ -30,7 +30,7 @@ function el(tag, attrs = {}, ...kids) {
 
 /** what a person reads after Auto */
 export const AUTO_SAYS = {
-  tissue: 'Set from the tissue in view.', view: 'Set from all that is in view: here tissue and background are not clearly apart.', none: 'Nothing was changed: there is no tissue in view, or all of it is equally bright.',
+  tissue: 'Set from the tissue in view.', view: 'Set from all that is in view: here tissue and background are not clearly apart.', stored: 'Shown as stored: it needs no change.', none: 'Nothing was changed: there is no tissue in view, or all of it is equally bright.',
   together: 'Set for the stains together. For one stain: “Only”, then Auto.',
 };
 /**

@@ -10,6 +10,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { openData } from './controls.mjs';
+import { COLOR_DEFAULT, colorDisplay, drawnColor } from '../core.js';
 import { GW, GH, tissue, BF, DF, grayAt, chan, CP, GP, archive } from './made_images.mjs';
 const PORT = +(process.env.PORT || 8459), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
@@ -55,10 +56,12 @@ const before = await panel(A), differ = now.filter((v, i) => v !== before[i]).le
   await shot(N, 'annotate'); await N.click('#ci-auto'); await N.waitForFunction(() => +document.getElementById('ci-white').value < 1, null, { timeout: 20000 }).catch(() => {}); check('   and act on the image', (await val(N, 'ci-white')) < 1 && await N.isVisible('#ci-black'), `${await val(N, 'ci-white')}`); await N.context().close(); }
 // ---- the controls
 await A.click('#ci-auto'); await A.waitForFunction(() => +document.getElementById('ci-white').value < 1, null, { timeout: 20000 }).catch(() => {}); await still(A); let c = await seen(A, PLACES); await shot(A, 'bright_auto');
-check('Auto in bright field: the glass becomes white, light and dark tissue are far apart, and the hue stays', c[0].every((v) => v > 246) && LUM(c[1]) - LUM(c[2]) > 80 && c[1][0] > c[1][1] && c[1][2] > c[1][0], JSON.stringify([c, await val(A, 'ci-black'), await val(A, 'ci-white')]));
+check('Auto in bright field: the glass becomes white, light and dark tissue are far apart, and the hue stays', c[0].every((v) => v > 246) && LUM(c[1]) - LUM(c[2]) > 80 && c[1][0] > c[1][1] && c[2][2] > c[2][0] && c[2][0] > c[2][1], JSON.stringify([c, await val(A, 'ci-black'), await val(A, 'ci-white')]));
 await A.click('#ci-reset'); await still(A); check('Reset brings back the stored colors, and nothing stays in the layer', ...same(await seen(A, PLACES), want(BF))); check('   the layer has no settings left', !Object.keys((await layer(A)).shaderControls || {}).length, JSON.stringify((await layer(A)).shaderControls));
 const f = (g) => want(BF).map((v) => g(v.map((x) => x / 255)).map((x) => Math.round(255 * Math.min(1, Math.max(0, x))))), lum = LUM;
-for (const [id, v, g] of [['ci-white', 0.7, (q) => q.map((x) => x / 0.7)], ['ci-brightness', -0.2, (q) => q.map((x) => x - 0.2)], ['ci-contrast', 1.5, (q) => q.map((x) => (x - 0.5) * 1.5 + 0.5)], ['ci-gamma', 2, (q) => { const m = Math.max(...q); return q.map((x) => (x * m ** 2) / m); }], ['ci-saturation', 0, (q) => q.map(() => lum(q))]]) { await set(A, id, v); check(`${id.slice(3)} at ${v}`, ...same(await seen(A, PLACES), f(g), 5)); await A.click('#ci-reset'); await still(A); }
+for (const [k, v] of [['white', 0.7], ['black', 0.5], ['brightness', -0.2], ['contrast', 1.5], ['gamma', 2], ['saturation', 0], ['saturation', 2]]) {   // what the graphics card draws is what the function says that Auto measures with
+  await set(A, `ci-${k}`, v); check(`${k} at ${v}`, ...same(await seen(A, PLACES), f((q) => drawnColor(q, { ...COLOR_DEFAULT, [k]: v })), 5)); await A.click('#ci-reset'); await still(A); }
+{ await A.click('#ci-auto'); await A.waitForFunction(() => +document.getElementById('ci-white').value < 1, null, { timeout: 20000 }).catch(() => {}); await still(A); const d = colorDisplay((await layer(A)).shaderControls); check('   and also what Auto sets, which says that the ground is light', ...same(await seen(A, PLACES), f((q) => drawnColor(q, d)), 5)); check('   ', d.ground === 2, JSON.stringify(d)); await A.click('#ci-reset'); await still(A); }
 for (const [k, g] of [[1, (q) => q[0]], [2, (q) => q[1]], [3, (q) => q[2]], [4, lum]]) { await set(A, 'ci-gray', k); check(`view ${k}: one color as gray`, ...same(await seen(A, PLACES), f((q) => Array(3).fill(g(q))), 5)); }
 await A.check('#ci-invert'); await still(A); check('inverted', ...same(await seen(A, PLACES), f((q) => Array(3).fill(1 - lum(q))), 5)); await A.click('#ci-reset');
 await set(A, 'ci-white', 0.3); await set(A, 'ci-black', 0.6); check('black and white point do not cross', (await val(A, 'ci-white')) > (await val(A, 'ci-black')), `${await val(A, 'ci-black')} ${await val(A, 'ci-white')}`); await A.click('#ci-reset');

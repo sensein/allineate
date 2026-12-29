@@ -17,6 +17,8 @@ import {
   withColorDisplay,
   type SanitizeContext,
   type VolumeInfo,
+  drawnColor,
+  lightnessOf,
 } from '../src/index.js';
 
 const stack = (...contrasts: (string | undefined)[]): Pick<VolumeInfo, 'planes' | 'size' | 'shape'> => ({
@@ -108,25 +110,60 @@ describe('automatic black point, white point and gamma', () => {
       return [n / 100, [rgb[0] * k, rgb[1] * k, rgb[2] * k]];
     });
   const glass = shades(9000, [230, 230, 230], 0.98);
-  it('spreads the tissue over the grays, and the glass is white', () => {
-    const r = colorLook(pixels(...glass, ...shades(6000, [150, 120, 160])), 15000, 255)!;
-    expect(r.of).toBe('tissue');
-    expect(r.white).toBeLessThan(200 / 255);
-    expect(r.white).toBeGreaterThan(115 / 255);
-    expect(r.black).toBeLessThan(85 / 255);
+  it('stretches pale tissue on glass by one amount, and the glass is white', () => {
+    const r = colorLook(pixels(...glass, ...shades(6000, [200, 188, 204], 0.96)), 15000, 255)!;
+    expect(r).toMatchObject({ of: 'tissue', ground: 2, gamma: 1 });
+    expect(1 / (r.white - r.black)).toBeCloseTo(2.94, 1);
+    expect(drawnColor([228 / 255, 228 / 255, 228 / 255], { ...COLOR_DEFAULT, ...r })).toEqual([1, 1, 1]);
+  });
+  it('stretches dark tissue on glass less', () => {
+    const r = colorLook(pixels(...glass, ...shades(6000, [110, 70, 130])), 15000, 255)!;
+    expect(1 / (r.white - r.black)).toBeLessThan(1.5);
+    expect(1 / (r.white - r.black)).toBeGreaterThanOrEqual(1);
   });
   it('takes neither black nor white around a scan for the image', () => {
     const image = [...glass, ...shades(6000, [150, 120, 160])];
     const alone = colorLook(pixels(...image), 15000, 255)!;
     expect(colorLook(pixels([5000, [0, 0, 0]], ...image, [5000, [255, 255, 255]]), 25000, 255)).toEqual(alone);
   });
-  it('stretches a dark image to its brightest tissue', () => {
-    const r = colorLook(pixels(...shades(7000, [5, 5, 5]), ...shades(3000, [40, 20, 10], 0.4)), 10000, 255)!;
-    expect(r.white).toBeLessThan(45 / 255);
+  it('stretches a faint stain more, so that it does not vanish', () => {
+    const r = colorLook(pixels(...glass, ...shades(6000, [214, 208, 216], 0.98)), 15000, 255)!;
+    expect(1 / (r.white - r.black)).toBeGreaterThan(3.5);
+    expect(1 / (r.white - r.black)).toBeLessThanOrEqual(6.01);
+  });
+  it('does not take pale tissue for the glass, also when there is more of it', () => {
+    const pale = shades(20000, [204, 202, 205], 0.99);
+    const r = colorLook(pixels(...glass, ...pale, ...shades(9000, [190, 180, 195], 0.97)), 38000, 255)!;
+    expect(r.white).toBeGreaterThan(lightnessOf([215 / 255, 215 / 255, 215 / 255]));
+  });
+  it('leaves a photo of light tissue on a dark grid as it is', () => {
+    const grid: typeof glass = [...shades(5000, [70, 72, 74], 0.8), ...shades(1500, [175, 175, 175], 0.97)];
+    expect(colorLook(pixels(...grid, ...shades(8000, [225, 205, 180], 0.85)), 14500, 255)).toMatchObject({
+      black: 0,
+      white: 1,
+      gamma: 1,
+      of: 'stored',
+    });
+  });
+  it('lifts dim tissue clear of a dark ground, and by the same distance whatever it is', () => {
+    for (const tissue of [
+      [8, 10, 18],
+      [16, 20, 34],
+      [40, 45, 60],
+    ] as const) {
+      const r = colorLook(pixels(...shades(7000, [4, 4, 5], 0.9), ...shades(3000, tissue, 0.9)), 10000, 255)!;
+      expect(r.ground).toBe(1);
+      const p = tissue.map((v) => (v * 0.95) / 255) as unknown as readonly [number, number, number];
+      expect(Math.abs(lightnessOf(drawnColor(p, { ...COLOR_DEFAULT, ...r })) - 0.41)).toBeLessThan(0.05);
+    }
+  });
+  it('leaves an image that is bright enough as it is', () => {
+    const r = colorLook(pixels(...shades(7000, [2, 2, 2], 0.9), ...shades(3000, [120, 130, 160], 0.9)), 10000, 255)!;
+    expect(r).toMatchObject({ black: 0, white: 1, gamma: 1, of: 'stored' });
   });
   it('reads one color when one is shown', () => {
     const r = colorLook(pixels(...shades(7000, [5, 5, 5]), ...shades(3000, [200, 20, 10], 0.4)), 10000, 255, 2)!;
-    expect(r.white).toBeLessThan(25 / 255);
+    expect(r.white).toBeLessThan(lightnessOf([25 / 255, 25 / 255, 25 / 255]));
   });
   it('says nothing about an empty image', () => {
     expect(colorLook([], 0, 255)).toBeNull();

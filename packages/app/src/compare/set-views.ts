@@ -7,6 +7,7 @@ import {
   colorLook,
   grayAuto,
   type Auto,
+  type ColorLook,
   imageReady,
   lookFrom,
   slicePanels,
@@ -1214,7 +1215,7 @@ export function installSetViews(o: SetViewsOptions) {
       return out;
     },
     /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
-    autoLook(role: Role): Auto | null {
+    autoLook(role: Role): Auto | ColorLook | null {
       const b = beside.find((q) => q.role === role);
       const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
       const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;

@@ -230,7 +230,9 @@ if (PARTS.includes('continuous')) {
   pans.push(await pan(t, -300)); await sleep(1500);                              // a pan during that run, then one more run
   await waitTile(t, 120000).catch(() => {});
   pans.push(await pan(t, 200));
-  await sleep(1000);
+  // its run starts once the view settles, on a busy machine later than any fixed time: before that, nothing runs and the page seems idle
+  await t.page.waitForFunction((from) => { const s = window.__hwNg.runtime.scheduler; return [...s.history, ...s.running, ...s.queued].some((j) => j.lane === 'view' && j.submitted > from); }, pans[pans.length - 1], { timeout: 60000, polling: 50 })
+    .catch(() => console.log('TIMEOUT  no run within 60 s after the last pan'));
   await waitIdle(t, 900000);
   // writing the result is not a view change: no further run starts on the unchanged view (and the view stays where it was)
   const nJobs = (await viewJobs(t)).length;

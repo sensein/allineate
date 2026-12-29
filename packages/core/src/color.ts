@@ -1,14 +1,16 @@
 // How a color image (a slide in bright or dark field) is shown: black and white point, brightness, contrast, gamma, saturation, or one color
 // as gray. Display only: labels, exports and what a model reads take the stored values. The defaults show the stored values as they are.
+// Black point to gamma act on the lightness of a pixel, not on red, green and blue, so the hue stays (lightness.ts).
 // The settings are the shader controls of the image layer, so links and project files carry them. A stack can hold several contrasts of the
 // same sections (Nissl, bright field, dark field), and what suits one is wrong for the other: its shader has COLOR_SETS sets of controls, one
 // per contrast. Pure, but for contrastPerPart, which touches Neuroglancer's layers.
-import { autoLook, type Auto, type Range } from './autolook.js';
+import { autoLook, type Auto } from './autolook.js';
+import { GROUND, lightnessOf, toLightness, toned, TONED_GLSL } from './lightness.js';
 import type { PlaneInfo, VolumeInfo } from './source.js';
 import type { ManagedLayerLike } from './viewer.js';
 
 export interface ColorDisplay {
-  /** parts of the range, 0 to 1 */
+  /** lightness, 0 to 1 */
   black: number;
   white: number;
   brightness: number;
@@ -19,6 +21,8 @@ export interface ColorDisplay {
   gray: number;
   /** 1: gray turned to its negative */
   invert: number;
+  /** what lies around the tissue, as Auto found it: GROUND (lightness.ts) */
+  ground: number;
 }
 export const COLOR_DEFAULT: Readonly<ColorDisplay> = {
   black: 0,
@@ -29,6 +33,7 @@ export const COLOR_DEFAULT: Readonly<ColorDisplay> = {
   saturation: 1,
   gray: 0,
   invert: 0,
+  ground: 0,
 };
 /** smallest and largest value of each control, and its step */
 export const COLOR_RANGE: Readonly<Record<keyof ColorDisplay, readonly [number, number, number]>> = {
@@ -40,12 +45,13 @@ export const COLOR_RANGE: Readonly<Record<keyof ColorDisplay, readonly [number, 
   saturation: [0, 3, 0.05],
   gray: [0, 4, 1],
   invert: [0, 1, 1],
+  ground: [0, 2, 1],
 };
 const KEYS = Object.keys(COLOR_DEFAULT) as (keyof ColorDisplay)[];
 export const COLOR_GRAYS = ['Color', 'Red', 'Green', 'Blue', 'Luminance'] as const;
 /** contrasts of a stack with settings of their own; further ones share the last */
 export const COLOR_SETS = 4;
-const TAG = '// allineate color image v1';
+const TAG = '// allineate color image v2';
 const name = (k: keyof ColorDisplay, set: number) => (set ? `${k}_${set}` : k);
 const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
@@ -65,21 +71,16 @@ export function colorShader(stack: boolean): string {
     ...sets.flatMap((s) =>
       KEYS.map((k) => {
         const [lo, hi, step] = COLOR_RANGE[k];
-        return k === 'gray' || k === 'invert'
+        return k === 'gray' || k === 'invert' || k === 'ground'
           ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})`
           : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
       }),
     ),
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(', ')});`,
-    'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {',
+    ...TONED_GLSL,
+    'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert, int ground) {',
     '  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));',
-    '  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are',
-    '  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);',
-    '  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;',
-    '  v = clamp(v, 0.0, 1.0);',
-    '  float m = max(v.r, max(v.g, v.b));',
-    '  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;',
-    '  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);',
+    '  v = toned(v, black, white, brightness, contrast, gamma, saturation, gray > 0, ground);',
     '  return gray > 0 && invert > 0 ? 1.0 - v : v;',
     '}',
     'void main() {',
@@ -87,6 +88,12 @@ export function colorShader(stack: boolean): string {
     `  emitRGB(tone(v, ${KEYS.map(value).join(', ')}));`,
     '}',
   ].join('\n');
+}
+/** A stored color (0 to 1) as the shader draws it with these settings. */
+export function drawnColor(p: Rgb, d: ColorDisplay): Rgb {
+  const v = d.gray ? grayOf(p, d.gray) : 0;
+  const out = toned(d.gray ? [v, v, v] : p, d, d.gray > 0);
+  return d.gray && d.invert ? [1 - out[0], 1 - out[1], 1 - out[2]] : out;
 }
 export const isColorShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(TAG);
 
@@ -131,15 +138,15 @@ export function withColorDisplay(controls: Controls | undefined, change: Partial
   const out: Record<string, unknown> = { ...controls };
   for (const k of KEYS) {
     const v = Math.round(Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], now[k])) * 1000) / 1000;
-    if (v === COLOR_DEFAULT[k]) delete out[name(k, set)];
+    if (v === COLOR_DEFAULT[k] || (k === 'ground' && isAsStored(now))) delete out[name(k, set)];
     else out[name(k, set)] = v;
   }
   return out;
 }
-export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 'invert' || d[k] === COLOR_DEFAULT[k]);
+export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 'invert' || k === 'ground' || d[k] === COLOR_DEFAULT[k]);
 
-/** what Auto sets for a color image */
-export type ColorLook = Auto;
+/** what Auto sets for a color image; `of` is `stored` when it needs no change */
+export type ColorLook = Omit<Auto, 'of'> & { of: Auto['of'] | 'stored'; ground: number };
 /** from here on in all colors: white where nothing was scanned; next to an edge, lossy compression makes it a little darker */
 const BLANK = 0.98;
 type Rgb = readonly [number, number, number];
@@ -152,19 +159,71 @@ function scanned(data: ArrayLike<number>, n: number, most: number): Rgb[] {
   }
   return out;
 }
-/** what the shader takes for the value of a pixel: its luminance, or the color that is shown as gray (ColorDisplay.gray) */
-const valueOf = (p: Rgb, gray: number): number =>
-  gray > 0 && gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+/** the color that is shown as gray (ColorDisplay.gray), or the luminance */
+const grayOf = (p: Rgb, gray: number): number =>
+  gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
 /** whether more of these values are light than dark, by the most common one */
 function isBright(values: readonly number[]): boolean {
   const n = new Float64Array(100);
   for (const v of values) n[Math.min(99, Math.floor(v * 100))]!++;
   return n.indexOf(Math.max(...n)) >= 50;
 }
+const middle = (v: readonly number[]): number => Float64Array.from(v).sort()[Math.floor(v.length / 2)]!;
+
+/** how much a color image is stretched, and how far its tissue may then be from black or white: one stretch for bright and dark field */
+const STRETCH = 2.94;
+const FAR = 0.41;
+/** on glass: a faint stain is stretched more, up to so much, until its tissue is this far from white */
+const MOST = 6;
+const NEAR = 0.2;
+/** on a dark ground: where the ground is drawn, and how much lighter the tissue is than the ground */
+const DIM = 0.172;
+const STEP = 0.24;
+/** colors weaker than this are gray, as glass is */
+const PALE = 0.02;
+const AS_IT_IS: ColorLook = { black: 0, white: 1, gamma: 1, of: 'stored', ground: GROUND.unknown };
+/** too few to tell from */
+const FEW = 100;
 
 /**
- * What suits a color image (autolook.ts), from its pixels in view and those of the whole plane, coarser. On a light background the glass
- * is the empty part. Null when there is nothing to see.
+ * The lightness of glass: the most common one at the light end, where most is nearly gray. Pale tissue is a little darker than that. Null when
+ * the light end is something else, such as the tissue of a slab that was photographed on a dark grid.
+ */
+function glassOf(all: readonly (readonly [number, number])[]): number | null {
+  const light = Float64Array.from(all, (p) => p[0]).sort()[Math.floor(0.97 * all.length)]! - 0.015;
+  const n = new Float64Array(200);
+  let [gray, some] = [0, 0];
+  for (const [l, color] of all) {
+    if (l < light) continue;
+    some++;
+    if (color < PALE && ++gray) n[Math.min(199, Math.floor(l * 200))]!++;
+  }
+  return gray < Math.max(FEW, 0.5 * some) ? null : (n.indexOf(Math.max(...n)) + 0.5) / 200;
+}
+/** the lightness that parts dim from light pixels best (Otsu) */
+function partedAt(values: readonly number[]): number {
+  const BINS = 256;
+  const top = values.reduce((a, b) => Math.max(a, b), 1e-6);
+  const n = new Float64Array(BINS);
+  for (const v of values) n[Math.min(BINS - 1, Math.floor((v / top) * BINS))]!++;
+  const sum = n.reduce((t, k, b) => t + k * b, 0);
+  let [best, at, below, part] = [-1, 0, 0, 0];
+  for (let b = 0; b < BINS - 1; b++) {
+    below += n[b]!;
+    part += n[b]! * b;
+    if (!below || below === values.length) continue;
+    const apart = below * (values.length - below) * (part / below - (sum - part) / (values.length - below)) ** 2;
+    if (apart > best) [best, at] = [apart, b + 1];
+  }
+  return (at / BINS) * top;
+}
+
+/**
+ * What suits a color image, from its pixels in view and those of the whole plane, coarser: one stretch of the lightness, gentle enough that the
+ * colors stay calm. On a light ground glass becomes white; on a dark one the ground stays nearly black, and dim tissue is lifted until it is
+ * clear of it. An image that is far enough from its ground already is left as it is, and so is a light one without glass, such as a photo.
+ * Shown as gray, it has the rule of every gray image
+ * (autolook.ts). Null when there is nothing to see.
  */
 export function colorLook(
   data: ArrayLike<number>,
@@ -173,25 +232,42 @@ export function colorLook(
   gray = 0,
   plane: { data: ArrayLike<number>; n: number } = { data, n },
 ): ColorLook | null {
-  const seen = scanned(data, n, most);
-  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
-  const w = autoLook(
-    seen.map((p) => valueOf(p, gray)),
-    all,
-    {
-      bright: isBright(all),
-      next: true,
-      ...(gray ? {} : { gray: (i: number, r: Range) => luminanceOf(seen[i]!, r), top: seen.map((p) => Math.max(...p)) }),
-    },
-  );
-  return w && { ...w, white: Math.min(1, w.white) };
-}
-/** how bright the shader draws a pixel: gamma counts for its brightest color, and the others follow */
-function luminanceOf(p: Rgb, r: Range): number {
-  const at = (v: number) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black)));
-  const v = [at(p[0]), at(p[1]), at(p[2])] as const;
-  const m = Math.max(...v);
-  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
+  const here = scanned(data, n, most);
+  const everything = plane.data === data ? here : scanned(plane.data, plane.n, most);
+  if (here.length < FEW || everything.length < FEW) return null;
+  if (gray) {
+    const value = (p: Rgb) => lightnessOf([grayOf(p, gray), grayOf(p, gray), grayOf(p, gray)]);
+    const all = everything.map(value);
+    const w = autoLook(here.map(value), all, { bright: isBright(all), next: true });
+    return w && { ...w, white: Math.min(1, w.white), ground: GROUND.unknown };
+  }
+  const all = everything.map((p) => {
+    const [l, a, b] = toLightness(p);
+    return [l, Math.hypot(a, b)] as const;
+  });
+  const lights = all.map((p) => p[0]);
+  const seen = here.map(lightnessOf);
+  if (isBright(lights)) {
+    const glass = glassOf(all);
+    if (glass === null) return AS_IT_IS;
+    const tissue = seen.filter((l) => l < glass - 0.02);
+    if (tissue.length < FEW) return null;
+    const white = Math.min(1, glass - 0.008); // the noise of glass is white as well
+    const away = Math.max(white - middle(tissue), 0.001);
+    const stretch = Math.max(1, Math.min(MOST, FAR / away, Math.max(STRETCH, NEAR / away)));
+    return { black: Math.max(0, white - 1 / stretch), white, gamma: 1, of: 'tissue', ground: GROUND.light };
+  }
+  const edge = partedAt(lights);
+  const [under, over] = [lights.filter((l) => l < edge), lights.filter((l) => l >= edge)];
+  if (under.length < FEW || over.length < FEW) return null;
+  const lit = seen.filter((l) => l >= edge);
+  const [ground, tissue] = [middle(under), middle(lit.length < FEW ? over : lit)];
+  const stretch = Math.max(1, STEP / Math.max(tissue - ground, 0.001));
+  if (stretch === 1) return AS_IT_IS;
+  // a ground that is nearly black stays black, and the tissue is lifted as far
+  const black = ground - DIM / stretch;
+  const range = black < 0 ? Math.min(1, tissue / FAR) : 1 / stretch;
+  return { black: Math.max(0, black), white: Math.min(1, Math.max(0, black) + range), gamma: 1, of: 'tissue', ground: GROUND.dark };
 }
 
 interface ControlsLike {
