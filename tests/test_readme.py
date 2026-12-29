@@ -10,7 +10,7 @@ ROW = re.compile(r"^\| `(?P<id>[a-z0-9_]+)` \| (?P<status>stable|experimental|re
 
 
 def test_readme_model_table_matches_registry():
-    registry = json.loads((ROOT / "demo/models/registry.json").read_text())
+    registry = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())
     want = {m["id"]: m["status"] for m in registry["models"] if m["role"] == "menu" and m["status"] in ("stable", "experimental")}
     got = {m["id"]: m["status"] for m in ROW.finditer((ROOT / "README.md").read_text())}
     assert got == want, f"README model table {got} != registry {want}: update the table in README.md"

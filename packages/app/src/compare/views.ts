@@ -52,7 +52,7 @@ export interface OutlineLike {
 }
 export interface ViewsOptions {
   core: ViewerCore;
-  /** the shapes drawn, by image (demo/trace-ui.js) */
+  /** the shapes drawn, by image (packages/app/site/trace-ui.js) */
   outlines(): readonly OutlineLike[];
   /** why an image cannot be shown */
   problem(plane: number): string | null;

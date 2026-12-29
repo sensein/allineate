@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/sensein/allineate/demo/models/registry.schema.json",
+  "$id": "https://github.com/sensein/allineate/packages/app/site/models/registry.schema.json",
   "title": "allineate model registry",
-  "description": "Every model the viewer knows about, with its card fields, its status and the acceptance-gate thresholds. The model menu is generated from this file: stable models are listed, experimental ones only behind a toggle, retired ones never. Validated by src/allineate/registry.py and demo/registry.js (the same subset of JSON Schema in both).",
+  "description": "Every model the viewer knows about, with its card fields, its status and the acceptance-gate thresholds. The model menu is generated from this file: stable models are listed, experimental ones only behind a toggle, retired ones never. Validated by src/allineate/registry.py and packages/app/site/registry.js (the same subset of JSON Schema in both).",
   "type": "object",
   "required": ["schema_version", "gates", "models"],
   "additionalProperties": false,

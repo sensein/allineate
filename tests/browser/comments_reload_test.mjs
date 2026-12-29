@@ -4,8 +4,8 @@
 // alone loaded again (#568), also twice, and with what is done before the shapes are back. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { act } from '../comments.js';
-import { readProject, resolveView, writeProject } from '../project.js';
+import { act } from '../../packages/app/site/comments.js';
+import { readProject, resolveView, writeProject } from '../../packages/app/site/project.js';
 import { watchCsp } from './csp_watch.mjs';
 import { textIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8457), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';

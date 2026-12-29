@@ -1,15 +1,15 @@
 // The record of the archive's lists (archive_lists.json) against the archive itself, without a browser (#414). The browser tests get these
 // lists from the record (archive_lists.mjs), so this test is what tells us when the archive has changed.
-//   node demo/test/archive_lists_test.mjs                    compare: one list for each strip, four at a time
-//   node demo/test/archive_lists_test.mjs --write            write the record again, for the strips it holds
-//   node demo/test/archive_lists_test.mjs --write <id> ...   the same, with these strips too (the last lines of a browser test name them)
+//   node tests/browser/archive_lists_test.mjs                    compare: one list for each strip, four at a time
+//   node tests/browser/archive_lists_test.mjs --write            write the record again, for the strips it holds
+//   node tests/browser/archive_lists_test.mjs --write <id> ...   the same, with these strips too (the last lines of a browser test name them)
 // A slab is recorded whole: a page that closes early has asked for some of its strips only, and the next run asks for the others.
 // When to write it again: when the nightly check names a difference, and a person agrees that the archive has changed. Until then the
 // difference is a finding, not a reason to change the record. And when a test opens a strip that is not in the record.
 // It runs every night in .github/workflows/live-check.yml, whose tests are those that name process.env.LIVE; a failure goes into its issue.
 // Env: RESULT_JSON
 import fs from 'node:fs';
-import { Zarr } from '../zarr.js';
+import { Zarr } from '../../packages/app/site/zarr.js';
 import { LISTS, listOf, pieces, recordedFiles, strips, wanted } from './archive_lists.mjs';
 
 const RECORD = new URL('./archive_lists.json', import.meta.url), AT_ONCE = 4, WAITS = [0, 10000, 30000], MOST = 300000;   // ms before each round (the later ones only for strips without an answer), and for all of it
@@ -43,7 +43,7 @@ async function ask(ids) {
 const at = process.argv.indexOf('--write');
 if (at > 0) {
   const ids = [...Object.keys(strips), ...process.argv.slice(at + 1)], out = {}, slab = (a) => [a.sub, a.session, a.sample, a.stain].join();
-  const catalog = JSON.parse(fs.readFileSync(new URL('../assets.json', import.meta.url), 'utf8')), slabs = new Set(catalog.filter((a) => ids.includes(a.zarr)).map(slab));
+  const catalog = JSON.parse(fs.readFileSync(new URL('../../packages/app/site/assets.json', import.meta.url), 'utf8')), slabs = new Set(catalog.filter((a) => ids.includes(a.zarr)).map(slab));
   ids.push(...catalog.filter((a) => slabs.has(slab(a))).map((a) => a.zarr)); ids.splice(0, ids.length, ...[...new Set(ids)].sort());
   await ask(ids);
   const none = ids.filter((id) => !said.has(id)); if (none.length) { console.error(`no answer for ${none.length} strips, nothing is written: ${none.join(' ')}`); process.exit(1); }

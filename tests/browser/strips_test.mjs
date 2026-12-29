@@ -3,7 +3,7 @@
 // Needs the network (DANDI). Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { writeProject } from '../project.js';
+import { writeProject } from '../../packages/app/site/project.js';
 import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { ctl, runNamed, toAnnotate } from './controls.mjs';

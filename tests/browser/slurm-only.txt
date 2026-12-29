@@ -1,4 +1,4 @@
-# End-to-end tests (demo/test/*_test.mjs) that CI does not run, one per line: <name without _test.mjs> <reason>.
+# End-to-end tests (tests/browser/*_test.mjs) that CI does not run, one per line: <name without _test.mjs> <reason>.
 # Every other test must be run in .github/workflows/ci.yml; tests/test_e2e_coverage.py checks both ways (docs/dev/E2E.md).
 # scripts/e2e.sh runs the tests listed here on Slurm or locally. A reason that starts with "manual:" marks a diagnostic that
 # prints results for a person to read (no pass/fail verdict) or needs inputs: scripts/e2e.sh runs it only with --all or --only.

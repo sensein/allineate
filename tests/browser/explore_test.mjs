@@ -1,5 +1,5 @@
 // Explore mode (issue #150), where the page opens: a browser for DANDI 000108. The list shows every sample with its stains and
-// key metadata (listed live from the DANDI API, kept for the session; the snapshot demo/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
+// key metadata (listed live from the DANDI API, kept for the session; the snapshot packages/app/site/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout.
 // Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a

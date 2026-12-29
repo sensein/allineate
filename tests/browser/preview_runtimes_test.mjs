@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
-import { ORT_ONNX, PYODIDE, runtimeDir } from '../vendor/runtime.js';
+import { ORT_ONNX, PYODIDE, runtimeDir } from '../../packages/app/site/vendor/runtime.js';
 import { resolveRequest } from '../../scripts/serve_site.mjs';
 import { fetchWeights } from '../../scripts/fetch_weights.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';

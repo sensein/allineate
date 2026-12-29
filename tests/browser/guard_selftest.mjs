@@ -1,8 +1,8 @@
-// Self-test of the Playwright call time limit (demo/test/guard.mjs, issue #184) with a real headless Chromium and no site: a hanging
+// Self-test of the Playwright call time limit (tests/browser/guard.mjs, issue #184) with a real headless Chromium and no site: a hanging
 // page.evaluate / frame.evaluate and a frozen renderer fail within the limit with a message naming the call and the last check,
 // the browser console tail and a screenshot are reported, later calls on that page fail at once, and other pages and calls with a
 // timeout of their own are left alone. Not an e2e test (no page of the site; not run by scripts/e2e.sh): a few seconds.
-// Run: node demo/test/guard_selftest.mjs   (needs the npm packages and Playwright's Chromium, as the e2e tests do)
+// Run: node tests/browser/guard_selftest.mjs   (needs the npm packages and Playwright's Chromium, as the e2e tests do)
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';

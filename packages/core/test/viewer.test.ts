@@ -749,7 +749,7 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
     const location = { hash: '', href: 'https://site.example/ng/' };
     // opened without a link (hash-gate.test.ts: with one)
     const win = Object.assign(new EventTarget() as EventTarget & { __hwHashGate?: Gate }, { location, history: { state: null } });
-    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
+    const src = fs.readFileSync(new URL('../../../packages/app/site/ng-early.js', import.meta.url), 'utf8');
     vm.runInNewContext(src, { window: win, URL, URLSearchParams, location }); // a plain script
     const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
     win.addEventListener('hashchange', ng);

@@ -8,7 +8,7 @@
 // - in Annotate one draws and changes shapes in the views of the stains only, with the mouse and with a finger;
 // - Space and the middle button move the image in every view, with every tool, and a finger does so after a pen;
 // - the photo of the slab, from DANDI: the color under the mouse is that of the upright photo, as the browser itself reads it, at the place
-//   that demo/photo-places.json gives; nothing of it is read before, and its words and its warning are there;
+//   that packages/app/site/photo-places.json gives; nothing of it is read before, and its words and its warning are there;
 // - the photo is read once and whole, before the parts of the slab, and its view says how much of it has come;
 // - the stains do not wait for the places of the MRI, and an MRI or a photo that does not come is said;
 // - of the MRI only the levels that fit the screen are read, and coarse ones until the stains are there;
@@ -30,7 +30,7 @@ const FIT = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(impo
 // the later place of a slab, laid on the matrix of the fit
 const MOVES = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../docs/models/runs/stack/moves.json'))).slabs;
 const moved = (sample, A) => { const m = MOVES[`${sample} ${FIT[sample].session}`]; return m ? m.map((r) => [0, 1, 2, 3].map((i) => r[0] * A[0][i] + r[1] * A[1][i] + r[2] * A[2][i] + (i === 3 ? r[3] : 0))) : A; };
-const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
+const PHOTOS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../packages/app/site/photo-places.json'))), SHOTS = Object.values(PHOTOS.photos).map((q) => q.asset);
 // what the archive says of the photos shown here: asset, content, acquisition, bytes, checksum. The photos themselves come from its store
 const ARCHIVE = {
   99: ['058c8244-47ec-4739-98c6-ad8149c5bb06', 'c35c99fe-24eb-4b38-ba6d-fa9abf39f5ff', 'ses-20211008h20m03s57', 2956817, '5cb9fcd4df33bd7bd1d8ef4bf47fef0d-1'],

@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { LOOK, MARKS, sectionTiff, tissue, toPixel, toTissue } from './sections.mjs';
 import { openData } from './controls.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`;

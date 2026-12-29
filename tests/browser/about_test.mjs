@@ -9,7 +9,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { CATEGORIES, counts, grouped, words } from '../about.js';
+import { CATEGORIES, counts, grouped, words } from '../../packages/app/site/about.js';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431), SHOTS = process.env.SHOT_DIR || '';
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);

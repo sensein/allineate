@@ -3,8 +3,8 @@
 // writes. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
-import { act, threadsOf } from '../comments.js';
+import { readProject } from '../../packages/app/site/project.js';
+import { act, threadsOf } from '../../packages/app/site/comments.js';
 import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);

@@ -1,4 +1,4 @@
-// scripts/check_syntax.mjs (issue #404): `npm run lint` fails when Node cannot read a script in demo/, and names the file.
+// scripts/check_syntax.mjs (issue #404): `npm run lint` fails when Node cannot read a script in packages/app/site/, and names the file.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,7 @@ const check = (files: Record<string, string>) => {
 };
 const GOOD = "import { b } from './b.js';\nexport const a = b;\n";
 
-describe('the syntax check of demo/', () => {
+describe('the syntax check of packages/app/site/', () => {
   it('fails on a name declared twice and on a missing bracket, in any folder, and names the files', () => {
     const r = check({ 'good.js': GOOD, 'twice.js': 'const x = 1;\nconst x = 2;\n', 'nd/open.js': 'f(1;\n', 'test/open.mjs': 'if (1) {\n' });
     expect(r.status).toBe(1);

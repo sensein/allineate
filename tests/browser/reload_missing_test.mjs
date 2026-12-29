@@ -3,7 +3,7 @@
 // waits for those that the redraw brings. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8459), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.', TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'reload-missing-'));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);

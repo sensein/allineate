@@ -14,11 +14,11 @@
 //   limit, and the tissue mask the runtime decodes equal to the reference's on every voxel whose reference probability is
 //   farther than that limit from the threshold (nearer ones may flip within the limit); with webgpu, no fallback to WASM.
 // Both visits on one provider must give identical labels.
-// CI runs it (issue #109) on the committed reference, demo/test/onnx_csp/ (one 4 x 64 x 64 crop of a parity patch and ONNX
+// CI runs it (issue #109) on the committed reference, tests/browser/onnx_csp/ (one 4 x 64 x 64 crop of a parity patch and ONNX
 // Runtime's CPU output on it: scripts/onnx_csp_golden.py), on WASM and on software WebGPU (SwiftShader), with the weights
 // restored from its cache by their SHA-256 (WEIGHTS). By hand it also takes the PyTorch references of
 // scripts/onnx_parity_golden.py (GOLDEN=<dir>, EPS=auto: scripts/run_onnx_browser.sh).
-// Env: SITE (assembled tree with ng/); GOLDEN (dir with index.json, default demo/test/onnx_csp); PATCH (default the index's only
+// Env: SITE (assembled tree with ng/); GOLDEN (dir with index.json, default tests/browser/onnx_csp); PATCH (default the index's only
 // patch, else YO-L4-0035-cortex-0-L4: about half tissue); WEIGHTS (a dir with the registry's unet3d.onnx / unet3d.fp16.onnx,
 // which then answer the registry's Hugging Face downloads: scripts/weights_route.mjs; unset: the files the run needs are
 // downloaded once into WEIGHTS_CACHE, default build/weights-cache, and checked by size and SHA-256, scripts/fetch_weights.mjs;
@@ -31,8 +31,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
-import { serialize, WORKER } from '../csp.js';
-import { ORT_ONNX } from '../vendor/runtime.js';
+import { serialize, WORKER } from '../../packages/app/site/csp.js';
+import { ORT_ONNX } from '../../packages/app/site/vendor/runtime.js';
 import { routeWeights } from '../../scripts/weights_route.mjs';
 import { fetchWeights } from '../../scripts/fetch_weights.mjs';
 

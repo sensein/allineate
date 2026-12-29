@@ -1,7 +1,7 @@
 # Tissue, inner region and depth from level sets (issue #188 pipeline, docs/models/LEVELSET-PIPELINE.md): normalization (tile
 # steps, slow bias field, edge falloff, robust z-score), features at scales in micrometres, then multiphase Chan-Vese for the
 # tissue and for an inner region nested in it. Built for views of several mm (it was tested at bank levels 5-6); NumPy and
-# SciPy only (demo/py/levelsets_lite.py, a port of src/allineate/levelsets kept equal to it by tests/test_levelsets_lite.py).
+# SciPy only (packages/app/site/py/levelsets_lite.py, a port of src/allineate/levelsets kept equal to it by tests/test_levelsets_lite.py).
 import numpy as np
 import levelsets_lite as ls
 

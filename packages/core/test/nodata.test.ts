@@ -1,4 +1,4 @@
-// No data in crops (demo/zarr.js): a raw value of 0 is no data (strip padding, a chunk missing from the
+// No data in crops (packages/app/site/zarr.js): a raw value of 0 is no data (strip padding, a chunk missing from the
 // store, outside every strip of a slab). Crops report it in their optional `valid` mask, a stitched slab leaves it out of the
 // overlap blend when asked for that mask, failed fetches are retried and then rejected, never read as no data, and fovNorm leaves it out of its window.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

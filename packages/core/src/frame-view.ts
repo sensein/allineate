@@ -1,7 +1,7 @@
 // How a view gets from the app page into its frame of Neuroglancer (ng/index.html; issue #366): in the frame's address, where Neuroglancer
 // reads it as it starts. But browsers load no very long address, and then show an empty frame without a word: Chromium none over 2,097,152
 // characters, Firefox none over 1,048,576, and Firefox writes none either. Such a view goes onto the frame element, and the hook
-// (demo/ng-hook.js) takes it from there. The app page has checked a view before it gives it, whichever way (sanitize.ts), and only a page of
+// (packages/app/site/ng-hook.js) takes it from there. The app page has checked a view before it gives it, whichever way (sanitize.ts), and only a page of
 // this site can put something onto that element. The address of the frame then has no hash, so the gate (hash-gate.ts) has nothing to keep;
 // a hash that somebody else gives the frame is kept and checked as ever, and counts before a view on the element.
 //

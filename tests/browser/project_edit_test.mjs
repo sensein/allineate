@@ -3,7 +3,7 @@
 // "editor-b") loads it: the loaded shapes come with their own voxels and can be edited with the shape tools (#147): B moves
 // the first, inserts a vertex and deletes one, and the fill follows; it deletes the second with the right panel's Delete
 // button (two shapes changed: the count says 2); the third is not touched. B saves. In Node, with the page's reader
-// (demo/project.js): the edited shape keeps its id, author, created time and label, and its history records who edited it,
+// (packages/app/site/project.js): the edited shape keeps its id, author, created time and label, and its history records who edited it,
 // when, what kind of edit and what it replaced (properties.records, label schema 1.5.0; issue #451); the deleted one is gone; the
 // untouched ones are written byte for byte as A wrote them; the export that omits the current name names editor-b nowhere, not
 // even as who edited the shape. A third profile (C) loads B's
@@ -23,7 +23,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { ctl, press, VIEW } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
 

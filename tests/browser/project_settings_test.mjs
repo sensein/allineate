@@ -2,7 +2,7 @@
 // draws two polygons in Annotate, hides one in the list of annotations, and changes every Annotate setting the page keeps: the label
 // set, class and stroke (palette, Add / Subtract), fill, outline simplification and smoothing, the edit tolerance, a free-text
 // label for new shapes, the ontologies searched and blind. It saves the project; the file is read in Node with the page's
-// reader (demo/project.js). A fresh browser profile (B) loads it with "Load project": every setting comes back in the controls,
+// reader (packages/app/site/project.js). A fresh browser profile (B) loads it with "Load project": every setting comes back in the controls,
 // in the tracing module and in the modes UI (palette, blind), Annotate opens with Select as always (the tool is not kept), and
 // the hidden shape is hidden again
 // (the list of annotations, the tracing module); B's own save holds the same settings. A third profile (C) loads the same file
@@ -19,7 +19,7 @@ import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
 import zlib from 'zlib';
-import { readProject, resolveView, writeProject } from '../project.js';
+import { readProject, resolveView, writeProject } from '../../packages/app/site/project.js';
 import { ctl, press, VIEW } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
 

@@ -1,17 +1,17 @@
 // Drawing on the MRI that stands beside the stains of a slab (issue #461), with a real slab of DANDI 000108 and a made-up MRI, served at the address
 // of the real one, in which every voxel holds its own number. Checked: a shape drawn with the mouse in the view of the MRI lies on the plane on screen,
-// at the places that demo/slab-places.json gives and in the voxels that Neuroglancer shows there; its fill and outline are over the MRI only, dashed over the stains, and only on the
+// at the places that packages/app/site/slab-places.json gives and in the voxels that Neuroglancer shows there; its fill and outline are over the MRI only, dashed over the stains, and only on the
 // planes that pass through the same voxels; it is chosen, changed, deleted and brought back; the list says "MRI"; a link, a reload and a
 // project file bring it back, and the file has the voxels that the label library fills. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { ctl, filled } from './controls.mjs';
 import { viewIn, withView } from './link.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 const PORT = +(process.env.PORT || 8496), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
-const PLACES = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))), SLAB = PLACES.slabs['99 20211008h20m03s57'], MRI = PLACES.mri;
+const PLACES = JSON.parse(fs.readFileSync(path.join(HERE, '../../packages/app/site/slab-places.json'))), SLAB = PLACES.slabs['99 20211008h20m03s57'], MRI = PLACES.mri;
 // where the MRI lies as the strips stand at their corrected places: um in the MRI (x, y, z) -> um of the slab
 const LIES = SLAB.stains[SLAB.page.by].slab_from_mri_um.map((q, i) => (i === 1 ? [q[0], q[1], q[2], q[3] + (SLAB.page.down_um || 0)] : q));
 // the made-up MRI: 0.96 mm, 8 times the real one, from the same place on; voxel (x, y, z) holds x + 80 y + 16000 z

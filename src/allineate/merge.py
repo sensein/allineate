@@ -314,7 +314,7 @@ def same_grid(a: VolumeRef, b: VolumeRef) -> bool:
 
 def _same_corner(a: VolumeRef, b: VolumeRef) -> bool:
     """Whether ``a`` and ``b`` are two levels of one volume, with the center of the first voxel as ``origin_um``, as the
-    page writes it (demo/trace-ui.js, ``volumeDict``): their origins differ by half the difference of their voxel sizes."""
+    page writes it (packages/app/site/trace-ui.js, ``volumeDict``): their origins differ by half the difference of their voxel sizes."""
     oa, va, _ = _vol_arrays(a)
     ob, vb, _ = _vol_arrays(b)
     return bool(not np.allclose(va, vb, rtol=0, atol=_TOL) and np.allclose(oa - va / 2, ob - vb / 2, rtol=0, atol=1e-6))
@@ -337,7 +337,7 @@ def common_grid(volumes: Sequence[VolumeRef]) -> VolumeRef:
 
     A coarser level of the same volume often ends a little later, because sizes are rounded up to whole voxels. In a slab
     that happens twice: each strip is rounded up, and then the slab, as its strips do not begin at whole voxels of the
-    coarser level (demo/zarr.js, ``Slab``). Each time it is less than one voxel. So an end that is less than two coarse
+    coarser level (packages/app/site/zarr.js, ``Slab``). Each time it is less than one voxel. So an end that is less than two coarse
     voxels later does not make the grid larger, and the merged grid is a level that the page opens.
 
     All inputs must refer to the same asset (a ``None`` asset is accepted as "same"). Equal grids give that grid."""

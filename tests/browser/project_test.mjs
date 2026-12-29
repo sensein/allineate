@@ -2,7 +2,7 @@
 // view, runs a model (the tiny network of the unit tests) and a Python segmentation, and draws with the tool rail, the class palette and Add /
 // Subtract: a freehand region, an erase inside it, a click-placed polygon with a free-text label and an open line recolored in
 // the regions list (vector shapes, #145-#149). It puts marked code in the Python panel and clicks Annotate's "Save to project".
-// The downloaded file is read in Node with the same reader (demo/project.js). A fresh browser profile (B) then loads it by
+// The downloaded file is read in Node with the same reader (packages/app/site/project.js). A fresh browser profile (B) then loads it by
 // dropping it on the page, and another (C) through "Load project" under the top bar's Project button. Checks: the view
 // (position, zoom, layout, dimensions, layers and their run parameters) comes back; the traced labels and shapes are identical
 // (counts, served voxels, every shape with its kind, plane, vertices, label, author and color, the regions list, re-export);
@@ -18,7 +18,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { isDeepStrictEqual } from 'util';
-import { readProject, resolveView, writeProject } from '../project.js';
+import { readProject, resolveView, writeProject } from '../../packages/app/site/project.js';
 import { ctl, press, VIEW } from './controls.mjs';
 import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
@@ -84,7 +84,7 @@ const runsOf = (j) => Object.fromEntries((j.layers || []).filter((l) => l.type =
  * The chunk with labels nearest to the center of the first segmentation layer of `kind` (the center itself can lie in a crack of
  * the slab; `center` is its count), fetched through the service worker as Neuroglancer does.
  * The page runs the probe on its own and the test waits for its answer: a volume being regenerated can keep the request open
- * for minutes, longer than one Playwright call may take (demo/test/guard.mjs), so no single call waits for the fetch.
+ * for minutes, longer than one Playwright call may take (tests/browser/guard.mjs), so no single call waits for the fetch.
  */
 let probeN = 0;
 async function probeSeg(f, kind) {
@@ -287,7 +287,7 @@ await A.ctx.close();
 // ---------------------------------------------------------------- B: a fresh profile, the file dropped on the page
 // B and C open the file in fresh profiles, where the pages regenerate the model runs. A page computing one can leave a call unanswered for minutes on a CI runner (a poll of the probe, a click: past
 // the guard's default of 90 s), which is a model run being slow, not a hang. From here on each Playwright call may
-// take 10 minutes (demo/test/guard.mjs reads E2E_CALL_TIMEOUT_S at every call; a value set for the run is kept), and the
+// take 10 minutes (tests/browser/guard.mjs reads E2E_CALL_TIMEOUT_S at every call; a value set for the run is kept), and the
 // watchdog still bounds the whole test.
 if (process.env.E2E_CALL_TIMEOUT_S === undefined) process.env.E2E_CALL_TIMEOUT_S = '600';
 const answerB = (msg) => /^Load the project file/.test(msg);                     // Python goes through the review panel, never a dialog

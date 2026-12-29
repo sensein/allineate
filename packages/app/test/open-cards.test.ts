@@ -4,7 +4,7 @@ import { parseEntries } from '../src/entries.js';
 import { samplesOf, slabsOfEntries, parseCatalog } from '../src/modes/catalog.js';
 import { alongTheCut, findSamples, meaningsIn, wordsOf } from '../src/open-cards.js';
 
-const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8'));
+const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../datasets/${f}`, import.meta.url), 'utf8'));
 const row = (sub: string, sample: string, stain: string) => ({ sub, sample, stain, sessions: ['s1'], strips: 2, bytes: 1 });
 const slabs = samplesOf(parseCatalog({ slabs: ['133', '33', '3'].flatMap((n) => [row('A', n, 'YO'), row('A', n, 'NN')]) }).slabs);
 

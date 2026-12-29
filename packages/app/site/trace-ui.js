@@ -13,7 +13,7 @@
 //              shape); drag inside a closed shape (or Shift-drag on any part) to move the whole shape; Esc deselects. Simplify
 //              and open / close act on the selection (api.edit). Each edit is one undo step, the fill is derived again, and the
 //              shape keeps its plane.
-//   fill     - Python in Pyodide (ng.trace.fill in demo/py/ng_prelude.py, numpy only; redefine it in the Python panel to change it)
+//   fill     - Python in Pyodide (ng.trace.fill in packages/app/site/py/ng_prelude.py, numpy only; redefine it in the Python panel to change it)
 //              rasterizes a closed shape with fill on, on its plane, on the voxel grid of the label level. Lines never fill.
 //   output   - a painted segmentation layer per task ("trace: <task>"), served from memory by the service worker like the model
 //              layers, accumulating strokes across planes, with undo / redo; the outlines as a polyline annotation layer; export and
@@ -51,7 +51,7 @@ const LINK_MAX_OUTLINES = 500, LINK_MAX_VOXELS = 64e6, LINK_MAX_BOXES = 192 * 2 
 // for oblique panels: hide). The layer's dimensions keep their order when the global dimension order changes (its source maps
 // them by name), and the layer is rebuilt in its own order (outlineDims), so the axis index stays right. uModelClipBounds (the
 // view's position in the layer's coordinates), uModelViewProjection and uSubspaceMatrix are the annotation shaders' own uniforms
-// in the pinned Neuroglancer (src/annotation/type_handler.ts); demo/test/trace_plane_test.mjs and shapes_test.mjs check the result.
+// in the pinned Neuroglancer (src/annotation/type_handler.ts); tests/browser/trace_plane_test.mjs and shapes_test.mjs check the result.
 // Annotations without these properties (drawn with Neuroglancer's own tools) keep the default trace_half 0 and Neuroglancer's
 // depth range.
 // The regions list (issue #149) adds each outline's color (trace_color) and whether it is hidden in this view (trace_hidden).
@@ -1497,7 +1497,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),
       ...talked([...b].filter(([k, e]) => a.has(k) && onlyTalk(a.get(k), e)).map(([, e]) => e)), ...tell([...b].filter(([k, e]) => a.has(k) && a.get(k) !== e && !onlyTalk(a.get(k), e)).map(([, e]) => e), (n) => (what === 'undo' ? `${n ? 'are' : 'is'} as before the last change` : `${n ? 'are' : 'is'} changed again`))].join('; ');
   }
-  // One step of the page that is no shape: a class took the place of a typed label (demo/shell.js). Undo reaches it once all that came after it is
+  // One step of the page that is no shape: a class took the place of a typed label (packages/app/site/shell.js). Undo reaches it once all that came after it is
   // undone, so it never takes a shape back in its place; redo only while nothing else has happened.
   let aside = null; const place = () => store.depth + making.length + refills + (drawing && drawing.clicks ? drawing.pts.length / 1e6 : 0);
   const asideNext = (what) => !!aside && aside.store === store && !(drawing && !drawing.clicks) && (aside.undone ? what === 'redo' && aside.rev === store.rev && place() === aside.place : what === 'undo' && place() <= aside.place);

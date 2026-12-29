@@ -7,7 +7,7 @@
 // that merge (the page opens a merged file only with #515). Last, a file with two copies of one shape (#469). Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 const PORT = +(process.env.PORT || 8473), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = path.join(HERE, '../../tests/fixtures/history');
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -128,7 +128,7 @@ check('Cy exports it: every record of Ben stays, and her color is one more recor
 const fixed = ['draft.json', 'edited.json', 'merged.json'].map((f) => path.join(FIX, f));
 if (!fixed.every((f) => fs.existsSync(f))) check('the merge of the files this test saved once is in tests/fixtures/history', false, 'copy history-draft.json and history-edited.json there, then UPDATE_HISTORY_FIXTURES=1 pytest tests/test_shape_history.py');
 else {
-  const { historyLine, historySteps, isHistory, madeOf } = await import('../comments.js');
+  const { historyLine, historySteps, isHistory, madeOf } = await import('../../packages/app/site/comments.js');
   const [edited, merged] = [fs.readFileSync(fixed[1], 'utf8'), fs.readFileSync(fixed[2], 'utf8')], E = JSON.parse(edited), M = JSON.parse(merged);
   /** the line and the steps (who, what, when) of a shape of a document, as the panel makes them */
   const read = (doc, id) => { const a = doc.annotations.find((x) => x.id === id), l = (a.properties.records || []).filter(isHistory);

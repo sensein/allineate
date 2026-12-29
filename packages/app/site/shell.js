@@ -53,7 +53,7 @@ function fillSessions() {
 }
 function fillStrips() { $('strip').replaceChildren(); sel().forEach((a) => $('strip').add(new Option('strip ' + a.chunk, a.zarr))); }
 
-// ---- models: generated from the registry (demo/models/registry.json). Stable models are listed (none yet, so the menu is just None); experimental ones only with the
+// ---- models: generated from the registry (packages/app/site/models/registry.json). Stable models are listed (none yet, so the menu is just None); experimental ones only with the
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
@@ -1069,7 +1069,7 @@ try {                                                                           
   let stored = null; try { stored = localStorage.getItem('hw-py-code'); } catch (e) { /* private mode */ }
   if (!stored) { $('pydemo').value = '03_blobs.py'; $('pydemo').onchange(); }                // a new visitor starts on a demo that works at any zoom
 } catch (e) { $('pydemo').add(new Option('(demos unavailable)', '')); }
-// ---- tracing (issue #21; vector shapes, #145): the controls drive window.__hwNg.trace inside the Neuroglancer frame (demo/trace-ui.js)
+// ---- tracing (issue #21; vector shapes, #145): the controls drive window.__hwNg.trace inside the Neuroglancer frame (packages/app/site/trace-ui.js)
 const TRACE_CLS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
 const CLS_NAME = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white matter', 7: 'layer I', 8: 'layer II', 9: 'layer III', 10: 'layer IV', 11: 'layer V', 12: 'layer VI', 254: 'unknown', 255: 'ignore (artefact)' };
 const fillTraceCls = () => { $('trace-cls').replaceChildren(); TRACE_CLS[$('trace-task').value].forEach((c) => $('trace-cls').add(new Option(`${CLS_NAME[c]} (${c})`, String(c)))); };
@@ -1107,7 +1107,7 @@ const syncTrace = () => { const t = traceApi(); if (t) t.set(traceOpts()); retur
 const traceDo = async (f) => { const t = syncTrace(); if (!t) { banner.log('the Neuroglancer view is not ready yet', 'error'); return; } try { await f(t); } catch (e) { banner.log('trace: ' + (e.message || e), 'quiet'); tell(`${String(e.message || e).replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(e.message || e) ? '' : '.'}`, 'error'); } };
 $('trace-task').onchange = () => { fillTraceCls(); showLabel(); syncTrace(); };
 for (const id of ['trace-on', 'trace-tool', 'trace-fill', 'trace-cls', 'trace-mode', 'trace-simplify', 'trace-smooth']) $(id).onchange = () => { $('trace-edit').hidden = $('trace-tool').value !== 'edit'; showLabel(); syncTrace(); };
-// shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, demo/trace-ui.js)
+// shape editing (#147): the buttons act on the selected shape (the pointer gestures are in the frame, packages/app/site/trace-ui.js)
 const traceEdit = (op) => traceDo(async (t) => { const s = t.selection(); if (!s) throw new Error('select a shape first (Select, then click it on its plane)'); await t.edit(s.id, typeof op === 'function' ? op(s, t) : op); });
 $('trace-del-vertex').onclick = () => traceEdit((s) => { if (s.vertex === null) throw new Error('click a point of the selected shape first'); return { op: 'delete', i: s.vertex }; });
 $('trace-simplify-shape').onclick = () => traceEdit({ op: 'simplify', tol: +$('trace-edit-tol').value });
@@ -1503,7 +1503,7 @@ setInterval(() => {
 }, 500);
 
 // ---- Python the person did not type (issue #67): code that came with the view (a link's or a project file's Python layers, a project
-// file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (demo/review.js) shows it
+// file's editor code) never runs or enters the editor by itself. A banner says it is there; the review panel (packages/app/site/review.js) shows it
 // in full with the data it reads, and the person allows it on that data until reload, ignores it, or (editor code) puts it in the editor.
 // Refused while the page is framed by another site. Layers of the view with data from other sites, custom shaders or more to compute than
 // a view starts by itself wait in the same panel (issue #119, state-guard.js).
@@ -1538,7 +1538,7 @@ function offerEditorCode(code, source) {
   editorOffers.set(sha256Hex(code), { code, source, decision: 'pending' }); viewSource = source[0].toUpperCase() + source.slice(1); review.refresh();
 }
 
-// deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (demo/project-ui.js) is restored the same way
+// deep link: #s=<shared view>, ?stain=YO&sample=98  (or #id=<zarr id>); a project file (packages/app/site/project-ui.js) is restored the same way
 const from = window.__hwStart || location, otherLink = otherAddress(from.at ?? location.hash);                                        // the address; after a reload, what was on screen (#483, packages/app/src/again.ts)
 const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), hashId = hashValue(from.hash, 'id');   // each from its own part: a long link is read quickly (#369)
 const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS, from.again ? Infinity : undefined) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
@@ -1659,7 +1659,7 @@ window.__shell.takeFile = (f) => project.takes(f);                             /
 // or until the start is over: a review set and a list open images one after the other (#387)
 let started; waitForStart(new Promise((r) => { started = r; }));
 try {                                                                            // the start: also when it stops with an error, a file that waits goes on
-// UI modes (issues #19, #176), the page's only layout: demo/modes.js lays the page out in three modes and
+// UI modes (issues #19, #176), the page's only layout: packages/app/site/modes.js lays the page out in three modes and
 // takes some of the controls above. A link opens the mode it names (ui.app or ?app=), else Explore; start.js drew the page in it (#367). Should the module
 // fail to load, the controls go back to the sidebar, with the error in the status line.
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, log: (m) => banner.log(m, 'error'), css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }

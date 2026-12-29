@@ -1,6 +1,6 @@
 """Snapshot bank (issue #8): stratified multi-zoom views streamed from DANDI 000108. See src/allineate/snapshot.py.
 
-  plan      python scripts/snapshot_bank.py plan --out OUT [--config cfg.json] [--assets demo/assets.json]
+  plan      python scripts/snapshot_bank.py plan --out OUT [--config cfg.json] [--assets packages/app/site/assets.json]
   sample    python scripts/snapshot_bank.py sample --out OUT --task N [--stride S]   (Slurm array task; restart safe)
   assemble  python scripts/snapshot_bank.py assemble --out OUT [--commit-dir bank-manifests/v1]
 
@@ -135,7 +135,7 @@ def main(argv=None):
     p = sp.add_parser("plan")
     p.add_argument("--out", required=True)
     p.add_argument("--config")
-    p.add_argument("--assets", default=os.path.join(ROOT, "demo", "assets.json"))
+    p.add_argument("--assets", default=os.path.join(ROOT, "packages", "app", "site", "assets.json"))
     p = sp.add_parser("sample")
     p.add_argument("--out", required=True)
     p.add_argument("--task", type=int, required=True)

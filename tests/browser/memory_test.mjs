@@ -13,7 +13,7 @@ const csp = watchCsp(browser), errors = []; let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const until = async (f, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (await f()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
 const ng = (page) => page.frames().find((f) => /\/ng\/index/.test(f.url()));
-const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../slab-places.json'))).mri.url.split('|')[0];
+const MRI = JSON.parse(fs.readFileSync(path.join(HERE, '../../packages/app/site/slab-places.json'))).mri.url.split('|')[0];
 async function open(look, at = '&sub=MITU01&stain=NN&sample=99') {
   const ctx = await browser.newContext({ viewport: { width: 1210, height: 760 }, ...look });
   await ctx.route((u) => u.href.startsWith(MRI), () => {});                       // the MRI never comes

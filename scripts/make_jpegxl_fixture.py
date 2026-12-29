@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["imagecodecs==2026.11.11", "numpy>=2"]
 # ///
-"""Small made-up Zarr v3 stores with JPEG XL chunks for demo/test/jpegxl_test.mjs (#242), written to demo/test/jpegxl/.
+"""Small made-up Zarr v3 stores with JPEG XL chunks for tests/browser/jpegxl_test.mjs (#242), written to tests/browser/jpegxl/.
 
     uv run scripts/make_jpegxl_fixture.py
 
@@ -27,7 +27,7 @@ from pathlib import Path
 import imagecodecs
 import numpy as np
 
-OUT = Path(__file__).resolve().parents[1] / "demo/test/jpegxl"
+OUT = Path(__file__).resolve().parents[1] / "tests/browser/jpegxl"
 H, W, C, S = 96, 160, 64, 128
 LOSSLESS = {"lossless": True, "distance": 0, "effort": 7, "decodingspeed": 0, "photometric": "rgb", "primaries": "srgb",
             "transfer": "srgb", "bitspersample": 8, "usecontainer": False}

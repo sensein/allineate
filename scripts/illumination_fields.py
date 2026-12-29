@@ -1,10 +1,10 @@
 """The illumination fields the web app applies to stitched slabs (issue #236): one small JSON per acquisition of DANDI:000108
-under demo/illumination/, and index.json, which names every acquisition and why some have no correction. No image data.
+under datasets/000108/illumination/, and index.json, which names every acquisition and why some have no correction. No image data.
 
     python scripts/illumination_fields.py fit   --work DIR [sub-MITU01:128:YO[:session] ...]
     s5cmd --no-sign-request run DIR/level2.txt
-    python scripts/illumination_fields.py write --work DIR --out demo/illumination
-    python scripts/illumination_fields.py empty --out demo/illumination
+    python scripts/illumination_fields.py write --work DIR --out datasets/000108/illumination
+    python scripts/illumination_fields.py empty --out datasets/000108/illumination
 
 ``fit`` reads level 5 (over HTTP, or from the local copy named in DANDI_ZARR) and estimates the model; it also lists the few
 level-2 chunks that ``write`` needs for the fine rows. ``empty`` adds to the files the strips that hold no image data at any
@@ -29,7 +29,7 @@ import numpy as np
 from allineate import illumination as IL
 
 S3 = "https://dandiarchive.s3.amazonaws.com/zarr/"
-ASSETS = os.path.join(os.path.dirname(__file__), "..", "demo", "assets.json")
+ASSETS = os.path.join(os.path.dirname(__file__), "..", "packages", "app", "site", "assets.json")
 FINE, PLANES, CROPS, MIN_CROPS = 2, 6, 8, 3
 # Accepted by the estimate, but the pictures show false patches that none of its measures separates from good slabs: where the
 # faces are wrong the depth gain is too, by less than the measures can tell from tissue (docs/models/ILLUMINATION.md).
@@ -228,7 +228,7 @@ def main():
     p.add_argument("what", choices=("fit", "write", "empty"))
     p.add_argument("slabs", nargs="*", help="sub-X:sample:stain[:session]; default all")
     p.add_argument("--work", help="directory of fit and write")
-    p.add_argument("--out", default="demo/illumination")
+    p.add_argument("--out", default="datasets/000108/illumination")
     p.add_argument("--step", type=float, default=1000.0, help="grid of the two faces, um")
     p.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     a = p.parse_args()

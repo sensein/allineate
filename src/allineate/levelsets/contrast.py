@@ -367,7 +367,7 @@ def view_spacing(row):
 
 
 def slab_strips(row, assets):
-    """Every strip (DANDI zarr id) of the view's acquisition in the app's asset list (``demo/assets.json``), in
+    """Every strip (DANDI zarr id) of the view's acquisition in the app's asset list (``packages/app/site/assets.json``), in
     strip order; the manifest's ``strip_zarr`` names only the strips at the box centre, and a bank view is cut from
     the whole slab."""
     key = (row["subject"], row["acquisition"], row["sample"], row["stain"])

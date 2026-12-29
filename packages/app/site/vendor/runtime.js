@@ -29,10 +29,10 @@ export const PYODIDE = {
   name: 'pyodide',
   version: '314.0.8',
   license: 'MPL-2.0 (Pyodide); numpy and scipy: BSD-3-Clause; the license files are inside each wheel',
-  /** the license text, committed in demo/vendor/ and served next to the files as LICENSE (the npm package ships none) */
+  /** the license text, committed in packages/app/site/vendor/ and served next to the files as LICENSE (the npm package ships none) */
   licenseFile: 'LICENSE-pyodide',
   /**
-   * License texts of code inside these files under other licenses, committed in demo/vendor/ and served next to the files
+   * License texts of code inside these files under other licenses, committed in packages/app/site/vendor/ and served next to the files
    * under the same names (issue #109): python_stdlib.zip is CPython 3.14.2's standard library (PSF-2.0), and the interpreter
    * in pyodide.asm.wasm is CPython too.
    */

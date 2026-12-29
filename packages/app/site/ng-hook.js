@@ -73,7 +73,7 @@ window.addEventListener('mousemove', () => { if (!entered.size || typingAround()
 const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
 if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
-// the site's list of strips (demo/assets.json), read once
+// the site's list of strips (packages/app/site/assets.json), read once
 let assetsP = null;
 const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`); return r.json(); })
   .catch((e) => { assetsP = null; throw e; }));
@@ -102,7 +102,7 @@ function evenAnswer(z) {
     p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
   return p;
 }
-// how the strips of a slab lie and meet (demo/joins.json): a StripJoin, or null when nothing is known for it, or the table can't be used
+// how the strips of a slab lie and meet (packages/app/site/joins.json): a StripJoin, or null when nothing is known for it, or the table can't be used
 // (joinFailed: why); then the strips are where the archive states them, until the page is loaded again. One view of the slab for each
 // set of values, so that chunks of one request after another come from the same object.
 const joins = new Joins(new URL('./', import.meta.url).href, () => siteAssets()), joinsOf = new WeakMap(), joinViews = [new WeakMap(), new WeakMap()], joinKnown = new Map(), joinFailed = new Map();
@@ -168,7 +168,7 @@ function refuseRun(P, levels) {
   if (e.length) throw new VolumeError(422, 'run parameters refused: ' + e.slice(0, 3).join('; '));
 }
 const layerOf = (id) => (core ? core.layers().find((l) => sourceUrlsHave(coreSourceUrls([l]), 'seg', id)) : null);
-function askRun(id, P, why, req) {                                              // a layer waits for the person (the shell asks, demo/state-guard.js)
+function askRun(id, P, why, req) {                                              // a layer waits for the person (the shell asks, packages/app/site/state-guard.js)
   if (runPending.some((p) => p.id === id)) return;
   const text = runWaitText(why, req), l = layerOf(id);
   runPending.push({ id, kind: P.kind, name: l ? l.name : P.kind, why, text });
@@ -316,7 +316,7 @@ try { REG = await loadRegistry(HERE('models/')); } catch (e) {
 }
 window.__hwNg.registryError = REG_ERROR;
 const needRegistry = () => { if (REG_ERROR) throw new Error(REG_ERROR); };
-// The runtime runs the backends in a module Web Worker (demo/runtime-worker.js; the page stays responsive) or, where a worker
+// The runtime runs the backends in a module Web Worker (packages/app/site/runtime-worker.js; the page stays responsive) or, where a worker
 // cannot run them, on the page. Python code reads the view through the page's Python bridge, so its backend lives here.
 // Exported networks (backend 'onnx', issue #15): where weights listed by `name` are fetched from (?weights=<base URL>; entries with a
 // pinned `url`, as the U-Net's Hugging Face files, ignore it; sha256-checked wherever they come from), a forced execution provider
@@ -400,8 +400,8 @@ function setFillAlpha(a) { fillAlpha = Math.max(0, Math.min(1, +a)); return core
 // Replace the app's result layers (`allineate ...`). The viewer core restores only the
 // layer list: view, layout and display dimensions are never reset, and the mouse hover state cannot break on the new layers.
 function applyHwLayers(specs) { core.setLayers((cur) => replaceLayers(cur, (l) => isHwLayer(l.name), specs)); }
-// ---- Python bridge: Pyodide runs inside this page; `ng` (demo/py/ng_prelude.py) reads the current view and writes back layers
-// Pyodide is served by this site (issue #70): <site>/vendor/pyodide/<version>/ holds the files pinned in demo/vendor/runtime.js. The
+// ---- Python bridge: Pyodide runs inside this page; `ng` (packages/app/site/py/ng_prelude.py) reads the current view and writes back layers
+// Pyodide is served by this site (issue #70): <site>/vendor/pyodide/<version>/ holds the files pinned in packages/app/site/vendor/runtime.js. The
 // script tag carries the pinned digest, and the lock file comes from that module, so each wheel is fetched with `integrity`.
 const PYO = runtimeUrl(PYODIDE);
 let pyP = null, pyCtx = null, pyCode = '', pyQ = Promise.resolve(), lastPyView = null;
@@ -443,7 +443,7 @@ async function pyRead(level, depth, margin) {
   const src = await openSource(view.src), L = src.z.levels[view.level], [y0, y1, x0, x1] = view.box;
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
   // no data (outside every strip of a stitched slab, chunks missing from the store, the strips' raw 0 padding) reads as NaN, so
-  // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
+  // Python statistics and thresholds see only the image (ng.read docstring, packages/app/site/py/ng_prelude.py)
   const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), own = pyCtx && (pyCtx.shapes || pyCtx.layers), { signal } = new AbortController(); let done = 0, total = 0;
   if (own) { await stepOf(own.o, { step: 'read' }); PARTS.set(signal, (came, asked) => { done += came; total += asked; if (own.o.onProgress) own.o.onProgress({ step: 'read', done, total }); }); }
   const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid, own ? signal : undefined);
@@ -498,7 +498,7 @@ window.__hwPy = {
     say(`python: ${ann.length} annotations "py: ${name}"`);
   },
 };
-// Python modules this site ships next to the prelude (demo/py/<name>.py), written into Pyodide's file system the first time code
+// Python modules this site ships next to the prelude (packages/app/site/py/<name>.py), written into Pyodide's file system the first time code
 // names one (anywhere, e.g. `import levelsets_lite as ls`); the packages they import (scipy) load with them. A layer regenerated
 // from its saved code finds them the same way.
 const PY_MODULES = ['levelsets_lite'], pyLoaded = new Set();

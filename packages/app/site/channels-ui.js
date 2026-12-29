@@ -1,8 +1,8 @@
-// The stains of a slab as channels (issue #18), for the panel that shows the settings of every image (demo/color-ui.js, #374): which stains are
+// The stains of a slab as channels (issue #18), for the panel that shows the settings of every image (packages/app/site/color-ui.js, #374): which stains are
 // there, how each is shown, the colors of all of them (#549), the way back to the start (#482), and the model results of the view. It offers the other stains
 // imaged in the same acquisition as the main stain (the Data section's stain; same voxel grid). Edits go to the live layers through the viewer
 // core (core.patchLayer: the image is not reloaded); adding or removing a channel rebuilds the layer list (core.setLayers). The pure logic
-// (state, colors, shader, link form) is demo/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
+// (state, colors, shader, link form) is packages/app/site/channels.js, built from packages/app/src/channels.ts. Docs: docs/user/CHANNELS.md.
 import {
   CHANNEL_SHADER, acquisitionStains, asChannelLayer, autoWindow, channelControls, channelFromLayer, channelState, channelVolume,
   distinctColors, isDistinct, isOriginal, isStainReset, isOpeningRange, isShown, isWhite, fitted, showOnly, openedAs, originalColors, rangesKept, resetStain, setShown, layerPatches, memoryOf, offsetTransform, paletteColor, parseChannelState, parseStainList, sameSpacing, sampleBox, serializeChannelState, SP_TOL, STAIN_NOTES,
@@ -34,7 +34,7 @@ export const AUTO_SAYS = {
   together: 'Set for the stains together. For one stain: “Only”, then Auto.',
 };
 /**
- * o.root: the <details id="chanpanel"> element; o.assets: demo/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
+ * o.root: the <details id="chanpanel"> element; o.assets: packages/app/site/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
  * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
  * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind).
  */
@@ -336,7 +336,7 @@ export function installChannels(o) {
     fitRanges();
   }, 700);
 
-  /** what the panel shows of a slab, and what it does with it (demo/color-ui.js) */
+  /** what the panel shows of a slab, and what it does with it (packages/app/site/color-ui.js) */
   const panel = {
     parts: { said, results },
     onChange(f) { changedView = f; },

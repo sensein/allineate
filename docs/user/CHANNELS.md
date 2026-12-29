@@ -6,7 +6,7 @@ viewer can show them on top of each other, each in its own color. This page desc
 this (issue #18), and has the viewing settings of every other image too (#374). For the rest of the page, see the [README](../../README.md) and the modes design
 ([`docs/design/UI-MODES.md`](../design/UI-MODES.md)).
 
-The screenshots were taken on 2026-12-16 from branch `issue-18-multichannel` by `demo/test/channels_test.mjs`, in headless
+The screenshots were taken on 2026-12-16 from branch `issue-18-multichannel` by `tests/browser/channels_test.mjs`, in headless
 Chromium with software WebGPU (SwiftShader), a 1440 x 900 window and a device scale factor of 2. The data are subject MITU01, sample 90, stains YO and NN, streamed from DANDI; the view is
 zoomed into cortex, with **auto** pressed on both channels. Pictures of the panel from before 26 December 2026 show an earlier layout of it.
 
@@ -254,7 +254,7 @@ An image from another dataset or from your computer has the same controls whatev
 - **Links and saved views** keep the settings.
 - They change only what you see. Labels, exports and what a model reads keep the stored values.
 
-The code is `packages/core/src/color.ts` (color images), `packages/core/src/gray.ts` (all others) and `demo/color-ui.js` (the panel).
+The code is `packages/core/src/color.ts` (color images), `packages/core/src/gray.ts` (all others) and `packages/app/site/color-ui.js` (the panel).
 
 ## The background
 
@@ -339,7 +339,7 @@ two stains in one expression (for example a ratio) is not possible. Nothing here
 The code is split as the [architecture notes](../dev/ARCHITECTURE.md) describe: the pure part (channel shader, reading a
 layer list into channels, their colors, solo and mute, the layer edits that show a state, the JSON form, the automatic window)
 is `packages/app/src/channels.ts` with unit tests; the viewer core applies display edits to the live layers
-(`ViewerCore.patchLayer` in `packages/core`); the panel is `demo/color-ui.js`, and `demo/channels-ui.js` gives it the stains.
+(`ViewerCore.patchLayer` in `packages/core`); the panel is `packages/app/site/color-ui.js`, and `packages/app/site/channels-ui.js` gives it the stains.
 
 ## Not built yet
 

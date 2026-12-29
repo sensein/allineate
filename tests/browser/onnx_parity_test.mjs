@@ -12,14 +12,14 @@
 // acquisition reference as in training; weights from the registry's pinned Hugging Face URLs, or from WEIGHTS when set
 // (scripts/weights_route.mjs answers the downloads from local copies; the backend checks size and sha256 either way).
 // Env: GOLDEN=<dir with index.json>, WEIGHTS=<dir with unet3d.onnx, unet3d.fp16.onnx> (optional), SITE=<assembled site> (default:
-// demo/, with ONNX Runtime Web from node_modules), GPU=hw|swiftshader|none, EPS=auto,wasm (auto: the backend's own choice;
+// packages/app/site/, with ONNX Runtime Web from node_modules), GPU=hw|swiftshader|none, EPS=auto,wasm (auto: the backend's own choice;
 // webgpu / wasm: forced), PRECISIONS=fp32,fp16, ISOLATE=1 (cross-origin isolation: WASM threads), PATCHES=<names>,
 // OUT=<results JSON>, PORT. Thresholds: see LIMITS. Runs on Slurm: jobs in docs/dev/ONNX-BROWSER.md.
 // NOT RUN IN CI: it needs the PyTorch references (tens of MB from scripts/onnx_parity_golden.py and the run's checkpoint,
-// neither hosted). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
+// neither hosted). It is listed as manual in tests/browser/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
 // network, which checks the runtime's plumbing but not agreement with PyTorch. Run it by hand (npm ci, Playwright's Chromium):
 //   PYTHONPATH=src python scripts/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
-//   GOLDEN=<golden dir> WEIGHTS=<dir with the Hub files> node demo/test/onnx_parity_test.mjs
+//   GOLDEN=<golden dir> WEIGHTS=<dir with the Hub files> node tests/browser/onnx_parity_test.mjs
 // or on Slurm with scripts/run_onnx_browser.sh (hardware WebGPU and CPU nodes; docs/dev/ONNX-BROWSER.md).
 import { chromium } from 'playwright';
 import http from 'http';
@@ -29,11 +29,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { benchRecord, hardwareOf } from '../../scripts/bench_record.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';
-import { ORT_ONNX } from '../vendor/runtime.js';
+import { ORT_ONNX } from '../../packages/app/site/vendor/runtime.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
-const SITE = path.resolve(process.env.SITE || path.join(REPO, 'demo'));
+const SITE = path.resolve(process.env.SITE || path.join(REPO, 'packages/app/site'));
 const GOLDEN = path.resolve(process.env.GOLDEN || '');
 const WEIGHTS = process.env.WEIGHTS || '';
 const GPU = process.env.GPU || 'swiftshader';
@@ -42,7 +42,7 @@ const PRECISIONS = (process.env.PRECISIONS || 'fp32,fp16').split(',');
 const ISOLATE = process.env.ISOLATE === '1';
 const PORT = +(process.env.PORT || 8467);
 const OUT = process.env.OUT || null;
-const PIN = ORT_ONNX;                                                              // the build the site vendors (demo/vendor/runtime.js)
+const PIN = ORT_ONNX;                                                              // the build the site vendors (packages/app/site/vendor/runtime.js)
 // pass limits (per precision): float outputs, thresholded masks, nuclei instances
 // (measured 2026-12-20 on the unet3d-inlog files, docs/dev/ONNX-BROWSER.md: fp32 at most 1.3e-3 on WASM and 5.8e-6 on WebGPU,
 // fp16 3.0e-3; fp32 agreement at 0.5 down to 0.99993 on WASM, close to its limit)

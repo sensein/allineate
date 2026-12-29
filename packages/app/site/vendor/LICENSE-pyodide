@@ -1,4 +1,4 @@
-Pyodide 314.0.8, served by this site under vendor/pyodide/314.0.8/ (pinned in demo/vendor/runtime.js; scripts/vendor_runtime.mjs
+Pyodide 314.0.8, served by this site under vendor/pyodide/314.0.8/ (pinned in packages/app/site/vendor/runtime.js; scripts/vendor_runtime.mjs
 also writes this file there as LICENSE). Pyodide is licensed under the Mozilla Public License 2.0; the text below is
 the LICENSE file of the Pyodide repository at the release tag (https://github.com/pyodide/pyodide/blob/314.0.8/LICENSE).
 The numpy and scipy wheels carry their own license files (BSD-3-Clause) inside them.

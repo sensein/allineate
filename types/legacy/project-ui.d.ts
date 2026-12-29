@@ -1,4 +1,4 @@
-// Types for the page glue demo/project-ui.js (issue #22), so tests can drive its real load and save handlers.
+// Types for the page glue packages/app/site/project-ui.js (issue #22), so tests can drive its real load and save handlers.
 export interface ProjectUiHook {
   ready: boolean;
   viewState: () => unknown;

@@ -1,7 +1,7 @@
 #!/bin/bash
 # One command to (re)build the snapshot bank on ORCD (issue #8):
 #   ALLINEATE_WORK=/your/scratch/allineate-work bash scripts/snapshot_bank.sh [OUT]
-# 1. plan (bookkeeping over demo/assets.json, no network, < 1 s), 2. a Slurm array, one restart-safe shard per acquisition,
+# 1. plan (bookkeeping over packages/app/site/assets.json, no network, < 1 s), 2. a Slurm array, one restart-safe shard per acquisition,
 # streaming chunks from DANDI S3 (preemptible first, --requeue; finished shards are skipped on requeue or rerun),
 # 3. assemble on mit_quicktest after the array: manifest, counts, contact sheet, public sample, checksums -> bank-manifests/.
 # Env: ALLINEATE_WORK (scratch root; required), VENV (python env with numpy/scipy/zarr>=3.1/fsspec/aiohttp), PARTITIONS, MEM (per shard, default 32G), TMPDIR_BANK,

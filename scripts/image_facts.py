@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixel sizes measured on images of the archive -> demo/open-data.json, which "Open data" reads (issue #269).
+"""Pixel sizes measured on images of the archive -> packages/app/site/open-data.json, which "Open data" reads (issue #269).
 
 The file also holds the examples of the dialog; they are kept as they are. Images the source calls doubtful are left out.
 
@@ -11,7 +11,7 @@ import argparse
 import json
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "demo" / "open-data.json"
+OUT = Path(__file__).resolve().parents[1] / "packages" / "app" / "site" / "open-data.json"
 
 
 def pixel_sizes(doc: dict) -> dict[str, list[float]]:

@@ -1,4 +1,4 @@
-CPython 3.14.2, inside Pyodide 314.0.8, which this site serves under vendor/pyodide/314.0.8/ (pinned in demo/vendor/runtime.js;
+CPython 3.14.2, inside Pyodide 314.0.8, which this site serves under vendor/pyodide/314.0.8/ (pinned in packages/app/site/vendor/runtime.js;
 scripts/vendor_runtime.mjs also writes this file there, next to python_stdlib.zip). python_stdlib.zip is CPython's standard
 library and pyodide.asm.wasm holds the interpreter, both under the license below (PSF-2.0 and the older licenses it lists);
 Pyodide's own license is LICENSE in that directory. Pyodide 314.0.8 is built from CPython 3.14.2 (PYVERSION in its

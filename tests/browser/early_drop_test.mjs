@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { ctl, press, VIEW } from './controls.mjs';
 import { watchCsp } from './csp_watch.mjs';
 

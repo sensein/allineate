@@ -1,6 +1,6 @@
 // The project file (issue #22): one downloadable ZIP that holds a session's view, model runs, painted labels, traced shapes
 // (lines, polygons, freehand regions: label schema 1.2 annotations) and provenance, and reloads into the viewer. Pure: no
-// DOM, no Neuroglancer, no Pyodide. The page glue is demo/project-ui.js; the Python reader and writer is
+// DOM, no Neuroglancer, no Pyodide. The page glue is packages/app/site/project-ui.js; the Python reader and writer is
 // src/allineate/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
 //
 // Layout of the ZIP (entries stored, not compressed again):
@@ -68,7 +68,7 @@ export const PROJECT_LIMITS = {
   chunks: 50000,
   chunkVoxels: 256 ** 3,
   provenance: 65535,
-  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  /** points of one polygon or polyline annotation (packages/app/site/trace-ui.js draws and loads outlines up to this many) */
   outlinePoints: 10000,
   codeBytes: 1 << 20,
   runs: 64,
@@ -81,7 +81,7 @@ export const PROJECT_LIMITS = {
 export type ProjectLimits = { -readonly [K in keyof typeof PROJECT_LIMITS]: number };
 
 /**
- * The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. `beside`: the
+ * The tracing module's layers (packages/app/site/trace-ui.js): its painted labels and outlines travel as the label document instead. `beside`: the
  * outlines on an image that stands beside the first one.
  */
 export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', beside: 'trace outlines: ', annotationId: /^trace-/ } as const;
@@ -578,7 +578,10 @@ function chunkBytes(a: ArrayJson, key: string): number {
 
 // ---------------------------------------------------------------------------------------------------- Annotate's settings
 
-/** The choices of Annotate's menus (demo/index.html): outline simplification and the edit tolerance in label voxels, smoothing passes, ontologies searched. */
+/**
+ * The choices of Annotate's menus (packages/app/site/index.html): outline simplification and the edit tolerance in label voxels,
+ * smoothing passes, ontologies searched.
+ */
 export const ANNOTATE_CHOICES = {
   simplify: [0, 0.5, 1, 2],
   smooth: [0, 1, 2],

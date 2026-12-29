@@ -18,7 +18,7 @@ const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.m
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-')), SET = path.join(HERE, '../reviews/example.json');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-')), SET = path.join(HERE, '../../packages/app/site/reviews/example.json');
 const FILES = {
   labels: { on: path.join(FIX, 'labels/legacy-1.3.json'), name: 'legacy-1.3.json', mimeType: 'application/json', buffer: fs.readFileSync(path.join(FIX, 'labels/legacy-1.3.json')), why: /earlier version of the label format \(1\.3\.0\).*The file is unchanged/ },
   project: { on: path.join(FIX, 'project/ts-anon-legacy-v1.allineate.zip'), name: 'ts-anon-legacy-v1.allineate.zip', mimeType: 'application/zip', buffer: fs.readFileSync(path.join(FIX, 'project/ts-anon-legacy-v1.allineate.zip')), why: /earlier version of the label format \(1\.0\.0\)/ },

@@ -1,12 +1,16 @@
 # Sources of the built files: LF everywhere, so that a build gives the same bytes on every system.
 datasets/** text eol=lf
 packages/** text eol=lf
+# but not the page and its data, which are served as they are
+packages/app/site/** !text !eol
+datasets/collections/** !text !eol
+datasets/000108/** !text !eol
 types/** text eol=lf
 scripts/*.mjs text eol=lf
 scripts/neuroglancer/* text eol=lf
 # Binary test fixtures (ONNX networks): never converted
 *.onnx binary
-# The stored reference of the real-weights test (demo/test/onnx_csp/, #109): raw float32 and uint8 arrays
+# The stored reference of the real-weights test (tests/browser/onnx_csp/, #109): raw float32 and uint8 arrays
 *.f32 binary
 *.u8 binary
 # images the reader tests open, byte for byte

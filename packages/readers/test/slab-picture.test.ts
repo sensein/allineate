@@ -1,5 +1,5 @@
 // The small pictures of slabs (issue #407): what is read for one, that nothing of it is kept, and what the page does when no worker
-// starts or one ends. The canvases and the packing are in demo/test/thumbnails_test.mjs.
+// starts or one ends. The canvases and the packing are in tests/browser/thumbnails_test.mjs.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHUNK_CACHE, outOfMemory, Zarr } from '@legacy/zarr.js';
 import { Reader, SlabPictures, type WorkerLike } from '../src/index.js';

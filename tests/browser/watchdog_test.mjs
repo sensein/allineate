@@ -1,9 +1,9 @@
-// The per-test time limit (demo/test/watchdog.mjs, issue #95), without a browser: child node processes preload the watchdog the
-// way CI does and run small scripts from a scratch demo/test/ folder. A hanging *_test.mjs is stopped within its limit with a line
-// naming it; a test that finishes is not kept alive; scripts that are not demo/test/*_test.mjs, and a limit of 0, are left alone.
-// Also the time limit of each Playwright call (demo/test/guard.mjs, issue #184), on a stand-in for a Playwright class that never
-// answers; demo/test/guard_selftest.mjs does the same with a real browser.
-// Run: node demo/test/watchdog_test.mjs (a few seconds)
+// The per-test time limit (tests/browser/watchdog.mjs, issue #95), without a browser: child node processes preload the watchdog the
+// way CI does and run small scripts from a scratch tests/browser/ folder. A hanging *_test.mjs is stopped within its limit with a line
+// naming it; a test that finishes is not kept alive; scripts that are not tests/browser/*_test.mjs, and a limit of 0, are left alone.
+// Also the time limit of each Playwright call (tests/browser/guard.mjs, issue #184), on a stand-in for a Playwright class that never
+// answers; tests/browser/guard_selftest.mjs does the same with a real browser.
+// Run: node tests/browser/watchdog_test.mjs (a few seconds)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,8 +15,8 @@ const WATCHDOG = pathToFileURL(fileURLToPath(new URL('./watchdog.mjs', import.me
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
 const write = (rel, text) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
 const HANG = "console.log('started'); setInterval(() => {}, 1000);\n";            // an await on the browser that never returns, as far as node can tell
-const hangTest = write('demo/test/hang_test.mjs', HANG), quickTest = write('demo/test/quick_test.mjs', "console.log('done');\n");
-const hangHelper = write('demo/test/hang.mjs', HANG), hangElsewhere = write('scripts/hang_test.mjs', HANG);
+const hangTest = write('tests/browser/hang_test.mjs', HANG), quickTest = write('tests/browser/quick_test.mjs', "console.log('done');\n");
+const hangHelper = write('tests/browser/hang.mjs', HANG), hangElsewhere = write('scripts/hang_test.mjs', HANG);
 
 let fails = 0;
 const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
@@ -56,8 +56,8 @@ check('a test that finishes exits at once with its own status and no watchdog ou
   !r.killed && r.code === 0 && r.out === 'done\n' && r.err === '' && r.ms < 3000, brief(r));
 r = await run(quickTest, { E2E_TEST_MINUTES: 'soon' });
 check('a limit that is not a number is reported and the default is used', !r.killed && r.code === 0 && /E2E_TEST_MINUTES="soon" is not a number of minutes; using 20/.test(r.err), brief(r));
-for (const [name, script, env] of [['a script in demo/test that is not *_test.mjs', hangHelper, { E2E_TEST_MINUTES: '0.02' }],
-  ['a *_test.mjs outside demo/test', hangElsewhere, { E2E_TEST_MINUTES: '0.02' }], ['a test with E2E_TEST_MINUTES=0 (limit off)', hangTest, { E2E_TEST_MINUTES: '0' }]]) {
+for (const [name, script, env] of [['a script in tests/browser that is not *_test.mjs', hangHelper, { E2E_TEST_MINUTES: '0.02' }],
+  ['a *_test.mjs outside tests/browser', hangElsewhere, { E2E_TEST_MINUTES: '0.02' }], ['a test with E2E_TEST_MINUTES=0 (limit off)', hangTest, { E2E_TEST_MINUTES: '0' }]]) {
   r = await run(script, env, { viaNodeOptions: true, killAfterMs: 3000 });
   check(`${name} is left alone`, r.killed && r.out === 'started\n' && !/TIMEOUT/.test(r.err), brief(r));
 }

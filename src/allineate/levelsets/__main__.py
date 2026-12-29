@@ -532,7 +532,7 @@ def main(argv=None):
     p.add_argument("--bench")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_report)
-    assets = os.path.join(os.path.dirname(__file__), "..", "..", "..", "demo", "assets.json")
+    assets = os.path.join(os.path.dirname(__file__), "..", "..", "..", "packages", "app", "site", "assets.json")
 
     def contrast_parser(name, fn, help_):
         p = sub.add_parser(name, help=help_)

@@ -1,5 +1,5 @@
 // Zooming out of a slab: the coarse picture comes at once, and the fine chunks of the view left behind are not read to the end
-// (packages/core/src/router.ts, host.ts; demo/zarr.js LINE). Counts requests, not seconds. And when the archive stops answering for a while,
+// (packages/core/src/router.ts, host.ts; packages/app/site/zarr.js LINE). Counts requests, not seconds. And when the archive stops answering for a while,
 // the reads that get nothing are tried again (READS). Needs the network (DANDI).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';

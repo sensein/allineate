@@ -1,4 +1,4 @@
-/* UI modes (issue #19, docs/design/UI-MODES.md): loaded by demo/modes.js only behind ?ui=modes. A mode is a CSS grid of
+/* UI modes (issue #19, docs/design/UI-MODES.md): loaded by packages/app/site/modes.js only behind ?ui=modes. A mode is a CSS grid of
    the same #app container; the Neuroglancer frame (main) never moves, only its grid area changes. */
 html[data-page="app"] body { visibility:visible; }   /* an index.html from before #498, kept by the browser after a deploy, hides the page until this shows it (#426) */
 body.hw-modes { font-size:13px; }

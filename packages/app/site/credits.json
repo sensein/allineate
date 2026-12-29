@@ -1,5 +1,5 @@
 {
- "about": "Credits for allineate (issue #161): the one machine-readable source for the About panel (demo/about.js). tests/test_credits.py fails when a bundled or vendored package or a registry model has no entry, or a licence file is missing. Citations were checked against Crossref, DataCite, arXiv and the DANDI API on 2026-12-20.",
+ "about": "Credits for allineate (issue #161): the one machine-readable source for the About panel (packages/app/site/about.js). tests/test_credits.py fails when a bundled or vendored package or a registry model has no entry, or a licence file is missing. Citations were checked against Crossref, DataCite, arXiv and the DANDI API on 2026-12-20.",
  "updated": "2026-12-26",
  "project": {
   "name": "allineate",
@@ -180,7 +180,7 @@
    "version": "314.0.8",
    "licence": "MPL-2.0",
    "url": "https://pyodide.org",
-   "pinned_in": "demo/vendor/runtime.js",
+   "pinned_in": "packages/app/site/vendor/runtime.js",
    "licence_file": "vendor/LICENSE-pyodide",
    "doi": "10.5281/zenodo.5135071",
    "citation": "The Pyodide development team. Pyodide, Zenodo (all versions): https://doi.org/10.5281/zenodo.5135071",
@@ -211,7 +211,7 @@
    "version": "2.4.6",
    "licence": "BSD-3-Clause",
    "url": "https://numpy.org",
-   "pinned_in": "demo/vendor/runtime.js",
+   "pinned_in": "packages/app/site/vendor/runtime.js",
    "cites": [
     "harris2020"
    ],
@@ -223,7 +223,7 @@
    "version": "1.18.0",
    "licence": "BSD-3-Clause",
    "url": "https://scipy.org",
-   "pinned_in": "demo/vendor/runtime.js",
+   "pinned_in": "packages/app/site/vendor/runtime.js",
    "cites": [
     "virtanen2020"
    ],
@@ -235,7 +235,7 @@
    "version": "1.31.1",
    "licence": "MIT",
    "url": "https://onnxruntime.ai",
-   "pinned_in": "demo/vendor/runtime.js",
+   "pinned_in": "packages/app/site/vendor/runtime.js",
    "licence_file": "vendor/LICENSE-onnxruntime-web-1.31.1",
    "citation": "ONNX Runtime developers. ONNX Runtime. https://onnxruntime.ai (as its CITATION.cff asks)",
    "used_for": "Runs the exported 3-D U-Net and the synthetic-data detectors (unet3d_tissue, unet3d_nuclei, synth_det3d, synth_det2d; WebGPU or WebAssembly): served from vendor/onnxruntime-web/1.31.1/, pinned by size and SHA-256"
@@ -306,7 +306,7 @@
    "licence": "MIT",
    "url": "https://esbuild.github.io",
    "pinned_in": "package.json",
-   "used_for": "Builds packages/ into demo/ and bundles the vendored npm modules"
+   "used_for": "Builds packages/ into packages/app/site/ and bundles the vendored npm modules"
   },
   {
    "id": "vitest",
@@ -716,7 +716,7 @@
    },
    {
     "area": "Code",
-    "text": "The TypeScript packages, the page modules in demo/, the Python package (src/allineate), and the build, CI and Slurm scripts were written mostly by agents."
+    "text": "The TypeScript packages, the page modules in packages/app/site/, the Python package (src/allineate), and the build, CI and Slurm scripts were written mostly by agents."
    },
    {
     "area": "Tests",
@@ -747,7 +747,7 @@
    "The app sends no data to an AI service, and no generative model runs in the page.",
    "No AI-generated image or label is used as ground truth: there are no labels yet, and outputs of models and programs are recorded as pseudo-labels (docs/labels/DECISION-pseudo-labels.md)."
   ],
-  "models_in_app": "The segmentation models listed in the model registry (demo/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view. Each maps an image to labels or detections; none produces text or new images.",
+  "models_in_app": "The segmentation models listed in the model registry (packages/app/site/models/registry.json) are not generative AI. Those in the menu are convolutional networks trained in this repository, run with ONNX Runtime Web. The retired hand-programmed models are fixed numerical programs with hand-set weights that WebGPU runs on the current view. Each maps an image to labels or detections; none produces text or new images.",
   "checking": [
    {
     "how": "Maintainer review",

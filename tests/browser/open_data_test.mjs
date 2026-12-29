@@ -9,7 +9,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { freehand, openData } from './controls.mjs';
 import { textIn, viewIn, withView } from './link.mjs';
 const PORT = +(process.env.PORT || 8451), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
@@ -172,7 +172,7 @@ const odd = async (name, change, want = /does not fit the image it names/) => {
 const image = (s) => s.ng.layers.find((l) => l.type === 'image');
 await odd('a link with a slab in place of the image', (s) => { image(s).source = `precomputed://${URL0.replace('index.html', '')}virtual/slab/1a3b8260-6b9a-4c4a-ae60-c59cf8ab9156`; }); await odd('a link with another pixel size in the address', (s) => { image(s).source = `zarr://${URL0.replace('index.html', '')}virtual/vol/${s.ui.image.id}.7_7_7/`; }); await odd('a link that names another section', (s) => { s.ui.image.planes.section = ['s1', 's77', 's10']; }, /says "section s77, Nissl" for the file sub-A_sample-s2_stain-Nissl_BF.tif/);
 check('a dandiset that does not hold the files is left out, and so is a name', (await odd('a link with a false dandiset and name', (s) => { s.ui.image.name = 'another brain'; image(s).name = 'another brain'; long(s.ui.image); for (const f of s.ui.image.files) f.dandiset = '000999'; }, null)) === '');
-// ---- a dandiset with a list of the site (demo/collections): its sections in order, named as the list says; the other images on request
+// ---- a dandiset with a list of the site (datasets/collections): its sections in order, named as the list says; the other images on request
 { const G = await fresh(URL0 + '?app=explore&sub=MITU01'), D1 = '000001', one = (n, facts, more) => ({ ...more, id: id(n), path: files.find((f) => f.asset_id === id(n)).path, props: { subject: 'A' }, facts, open: { assets: [{ asset: id(n) }] } });
   const list = { 'index.json': { v: 1, datasets: [{ id: D1, name: 'Made up', entries: 'a.json', license: 'CC-BY-4.0', citation: 'Nobody.', contrasts: [{ id: 'DF', meaning: 'dark field' }] }] }, 'a.json': { v: 1, dataset: D1, version: '0.1.2', entries: [one(1, { section: 'c2s1', contrast: 'DF', position: 700, from: 'assumed' }, { thumb: 'small.png' }), one(2, { section: 'c1s2', contrast: 'BF', position: -300, from: 'assumed' }), one(3, { section: 'c1s9', contrast: 'Nissl' })] } };
   await G.context().route('**/collections/**', (r) => { const j = list[r.request().url().split('/collections/')[1]]; if (r.request().url().endsWith('/collections/small.png')) return r.fulfill({ contentType: 'image/png', body: png16(200, 100, () => 65535) }); return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });

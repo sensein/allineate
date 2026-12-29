@@ -8,7 +8,7 @@ z, y, x) and ``cls_prob`` (batch, 1). The network is one 3 x 3 x 3 convolution w
 sigmoid, with fixed weights, so a test can compute the expected output in a few lines of JavaScript. ``tiny3d.fp16.onnx``
 is its fp16 copy, made the way the U-Net export makes its fp16 file (fp32 inputs and outputs). ``cells3d.onnx``
 finds bright spots, and ``slow3d.onnx`` gives the same values after more work, so that a tile takes seconds on a software GPU: the
-browser tests run them (demo/test/tiny_model.mjs). All are under 2 kB
+browser tests run them (tests/browser/tiny_model.mjs). All are under 2 kB
 and committed; rerun this script only if the contract changes (the tests check the sha256 they pin)."""
 from __future__ import annotations
 

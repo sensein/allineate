@@ -3,10 +3,10 @@
 The page shows the strips of a slab either where the archive states them or, with even illumination on, where they fit
 together. A label file says which: ``volume.places`` is "corrected 3.4" (the version of
 the places, ``places`` of the table) or "stated" (absent: stated). This module converts
-between the voxels of the slab on the page and the stored voxels of the strips, with the same table (demo/joins.json) and the
+between the voxels of the slab on the page and the stored voxels of the strips, with the same table (packages/app/site/joins.json) and the
 same rules as packages/core/src/join.ts. Only the standard library and NumPy are used::
 
-    slab = StripPlaces(json.load(open("demo/joins.json")), "MITU01/20210702h14m55s34/152", "NN", strips)
+    slab = StripPlaces(json.load(open("packages/app/site/joins.json")), "MITU01/20210702h14m55s34/152", "NN", strips)
     chunk, voxel = slab.voxel_at((z, y, x))       # a voxel of the page -> strip and stored voxel
     slab.to_stated((z, y, x))                     # -> voxel of the slab with the strips as the archive states them
 
@@ -22,7 +22,7 @@ EVEN_FROM = 0.01   # from this change of size along y on, it is spread evenly
 
 
 def slab_scale(scales) -> np.ndarray:
-    """Voxel size of a slab: that of its first strip. Where one strip states 1 um and all others (two or more) agree, theirs, as on the page (agreedSize in demo/zarr.js)."""
+    """Voxel size of a slab: that of its first strip. Where one strip states 1 um and all others (two or more) agree, theirs, as on the page (agreedSize in packages/app/site/zarr.js)."""
     sizes = [tuple(np.asarray(v, float).tolist()) for v in scales]
     others = [v for v in sizes if v != (1.0, 1.0, 1.0)]
     if len(sizes) - len(others) == 1 and len(others) > 1 and np.allclose(others, others[0], rtol=1e-3, atol=0):

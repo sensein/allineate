@@ -1,6 +1,6 @@
 // Our own Neuroglancer build on the assembled Pages tree: the hook reads the view, runs the model on it, writes annotations back.
 import { chromium } from 'playwright';
-import { ngState } from '../ng-state.js';
+import { ngState } from '../../packages/app/site/ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8261), ASSET = process.env.ASSET;

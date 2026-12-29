@@ -22,7 +22,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
-import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
+import { writeProject } from '../../packages/app/site/project.js';   // the page's own project writer (packages/annotate), as project_test uses it
 import { packedHash, viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8491), FRAME_PORT = PORT + 1, T0 = Date.now();

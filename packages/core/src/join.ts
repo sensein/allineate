@@ -2,7 +2,7 @@
  * Joining the strips of a slab (issue #295): where each strip is shown, and which of two strips is shown where they overlap.
  *
  * Places. The archive states where every strip lies. For many slabs it leaves out that the stage moves a little sideways and in
- * depth from strip to strip, or states it wrongly. `demo/joins.json` holds what was measured, for all stains of an acquisition
+ * depth from strip to strip, or states it wrongly. `packages/app/site/joins.json` holds what was measured, for all stains of an acquisition
  * together: at the seams of each stain, and by finding the same strip of one stain in the others.
  *
  * There are three places for a voxel of a strip:
@@ -72,7 +72,7 @@ export interface SlabRow {
   stains: Record<string, StainRow>;
 }
 
-/** `demo/joins.json`: every acquisition, by `sub/session/sample`. */
+/** `packages/app/site/joins.json`: every acquisition, by `sub/session/sample`. */
 export interface JoinTable {
   v: 2;
   /** version of the places: shapes and links made at another one may lie beside the tissue */
@@ -347,7 +347,7 @@ export interface JoinAsset {
   chunk: number;
 }
 
-/** What a slab (demo/zarr.js) tells of its strips */
+/** What a slab (packages/app/site/zarr.js) tells of its strips */
 export interface SlabStrips {
   ids: readonly string[];
   members: readonly StripLevels[];

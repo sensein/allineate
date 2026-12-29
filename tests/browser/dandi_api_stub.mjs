@@ -1,6 +1,6 @@
 // The e2e tests must not depend on the live DANDI API: Explore (issue #150), the mode every page opens in, lists DANDI 000108
 // from it. watchCsp (csp_watch.mjs) calls stubDandiApi on every browser context a test opens, so the API host is routed to
-// a stub that answers every request with an empty listing: Explore lists the snapshot, demo/catalog.json, at once and
+// a stub that answers every request with an empty listing: Explore lists the snapshot, packages/app/site/catalog.json, at once and
 // without a failed request. A test that needs a listing (explore_test) calls stubDandiApi(ctx, serve) on the same context
 // to answer with its own (the route added last wins). Each context counts the requests the stubs answered and the
 // requests the browser made to the host; reached() lists the contexts where a request went past the stubs, which watchCsp

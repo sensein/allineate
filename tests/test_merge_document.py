@@ -244,7 +244,7 @@ def test_common_grid_takes_the_finest_level_and_the_union_extent():
 
 def _page_level(level, base=(131, 475, 963), first=3):
     """A level of a volume as the page writes it: each level half the size of the one before, rounded up, and the center of the
-    first voxel as origin (demo/trace-ui.js, volumeDict)."""
+    first voxel as origin (packages/app/site/trace-ui.js, volumeDict)."""
     f = 2 ** (level - first)
     size = (2.5 * f, 1.8 * f, 1.8 * f)
     off = (100.0, -36.0, 0.0)  # where a slab begins in the volume

@@ -32,7 +32,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { ngState } from '../ng-state.js';
+import { ngState } from '../../packages/app/site/ng-state.js';
 import { watchCsp } from './csp_watch.mjs';
 import { tinyModels } from './tiny_model.mjs';
 import { routeWeights } from '../../scripts/weights_route.mjs';

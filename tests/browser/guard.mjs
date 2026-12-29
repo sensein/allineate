@@ -10,8 +10,8 @@
 // of the call) get E2E_SLOW_CALL_TIMEOUT_S (default 1800, the 30 min the tests allow a model run) instead. E2E_CALL_TIMEOUT_S=0 turns the guard off; a value that is not
 // a number of seconds stops the test at start. The error says "or the call was legitimately slow: raise E2E_CALL_TIMEOUT_S".
 // watchdog.mjs installs it in every test process (CI preloads that); run locally with
-//   NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs
-// Self-test with a real browser: node demo/test/guard_selftest.mjs. Without a browser: demo/test/watchdog_test.mjs.
+//   NODE_OPTIONS=--import=$PWD/tests/browser/watchdog.mjs node tests/browser/smoke_test.mjs
+// Self-test with a real browser: node tests/browser/guard_selftest.mjs. Without a browser: tests/browser/watchdog_test.mjs.
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -244,7 +244,7 @@ export async function installGuard() {
   trackOutput();
   for (const m of ['launchPersistentContext', 'connect', 'connectOverCDP']) {   // not guarded: say so, once, when a test uses them
     const orig = chromium[m];
-    if (typeof orig === 'function') chromium[m] = (...a) => { process.stderr.write(`guard: chromium.${m} is not covered by the Playwright call time limit (demo/test/guard.mjs)\n`); return orig.apply(chromium, a); };
+    if (typeof orig === 'function') chromium[m] = (...a) => { process.stderr.write(`guard: chromium.${m} is not covered by the Playwright call time limit (tests/browser/guard.mjs)\n`); return orig.apply(chromium, a); };
   }
   callTimeoutMs(); slowCallTimeoutMs();                                       // a bad E2E_CALL_TIMEOUT_S stops the test here, loudly
   const launch = chromium.launch.bind(chromium);

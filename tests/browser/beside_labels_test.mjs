@@ -4,7 +4,7 @@
 // beside another image of the project the shapes are the same ones, also after a change there. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { watchCsp } from './csp_watch.mjs';
 /** the files of a ZIP that holds them as they are */
 const stored = (b) => { const out = []; for (let o = 0; b.readUInt32LE(o) === 0x04034b50; ) { const n = b.readUInt32LE(o + 18), at = o + 30 + b.readUInt16LE(o + 26); out.push({ name: b.toString('utf8', o + 30, at), text: b.toString('utf8', at, at + n) }); o = at + n; } return out; };

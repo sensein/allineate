@@ -3,7 +3,7 @@
 // before it in the page's Python queue. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { freehand, filled } from './controls.mjs';
 import { copyOnlyInClick, viewIn } from './link.mjs';
 import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)

@@ -1,8 +1,8 @@
 // No HTML string sinks in the page (security review F9, issue #74). Status lines, layer names, Python output and, later, peer
 // names and messages reach the page's panels; written through innerHTML they would be parsed as markup. ESLint refuses the
-// sinks in packages/ and in the page sources in demo/ (eslint.config.js), in the same blocks as the code-from-strings rules of
+// sinks in packages/ and in the page sources in packages/app/site/ (eslint.config.js), in the same blocks as the code-from-strings rules of
 // #107: flat config replaces a rule two entries set for the same file, so the last part checks that both families fire in a
-// page source and in a package. The line scan below also covers demo/*.html, which ESLint does not lint, and it is strict on
+// page source and in a package. The line scan below also covers packages/app/site/*.html, which ESLint does not lint, and it is strict on
 // purpose: the sink names may not appear in a page source at all (a property, a bracket, a string or a comment; say "HTML
 // string sink" in prose), and no write() or writeln() call is allowed on any receiver.
 import fs from 'node:fs';
@@ -17,12 +17,12 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SINK = /\b(innerHTML|outerHTML|insertAdjacentHTML)\b|\.\s*write(ln)?\s*\(|\[\s*(['"`])write(ln)?\3\s*\]/;
 /**
  * Lines allowed to keep a sink, as '<file>: <trimmed line>' -> why. Keep it short and justified: static markup only, never
- * text from a file, a link, Python, a model or another person. Empty: every sink in demo/ was replaced.
+ * text from a file, a link, Python, a model or another person. Empty: every sink in packages/app/site/ was replaced.
  */
 const ALLOW: Record<string, string> = {};
 
-/** The page's own sources: demo/**.{js,mjs,html} except tests, Neuroglancer (ng/) and the modules scripts/build.mjs generates. */
-function pageSources(dir = path.join(ROOT, 'demo')): string[] {
+/** The page's own sources: packages/app/site/**.{js,mjs,html} except tests, Neuroglancer (ng/) and the modules scripts/build.mjs generates. */
+function pageSources(dir = path.join(ROOT, 'packages/app/site')): string[] {
   const out: string[] = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
@@ -34,10 +34,15 @@ function pageSources(dir = path.join(ROOT, 'demo')): string[] {
 }
 
 describe('HTML string sinks', () => {
-  it('none in the page sources in demo/ (DOM methods and textContent instead)', () => {
+  it('none in the page sources in packages/app/site/ (DOM methods and textContent instead)', () => {
     const files = pageSources();
     expect(files.map((f) => path.relative(ROOT, f))).toEqual(
-      expect.arrayContaining(['demo/banner.js', 'demo/shell.js', 'demo/ng-hook.js', 'demo/index.html']),
+      expect.arrayContaining([
+        'packages/app/site/banner.js',
+        'packages/app/site/shell.js',
+        'packages/app/site/ng-hook.js',
+        'packages/app/site/index.html',
+      ]),
     );
     const hits: string[] = [];
     for (const f of files) {
@@ -89,7 +94,7 @@ describe('HTML string sinks', () => {
   });
 });
 
-const PAGE = 'demo/shell.js'; // a page source, typed from tsconfig.demo.json
+const PAGE = 'packages/app/site/shell.js'; // a page source, typed from tsconfig.site.json
 const PKG = 'packages/app/src/modes/dom.ts'; // a package module, typed from tsconfig.json
 const CODE_FROM_STRINGS = ['no-eval', 'no-new-func', 'no-implied-eval', '@typescript-eslint/no-implied-eval'];
 const SINK_RULES = ['no-restricted-properties', 'no-restricted-syntax'];

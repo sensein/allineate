@@ -1,7 +1,7 @@
 // Third-party runtimes served by the site itself (issue #70): in the Neuroglancer page, Python (Pyodide, numpy, scipy) and the
 // runtime of the exported networks (onnxruntime-web) load from <site>/vendor/ and nothing comes from a CDN; a tampered pyodide.js or
 // numpy wheel is refused by the browser (the script tag's integrity, and Pyodide's integrity check on each wheel from the
-// lock file in demo/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. One tiny onnxruntime-web session
+// lock file in packages/app/site/vendor/runtime.js), and the zarr chunks decode with the bundled fzstd. One tiny onnxruntime-web session
 // runs on its WebAssembly backend (as the networks do on a software GPU), and each runtime's license is served next
 // to its files, as are the licenses of code inside them: CPython's next to python_stdlib.zip (#109).
 // Env: SITE (assembled tree), PORT.

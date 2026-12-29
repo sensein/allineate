@@ -1,4 +1,4 @@
-// Explore with more than the built-in dataset (issues #289, #272): datasets and entries from demo/collections (answered here, so the test
+// Explore with more than the built-in dataset (issues #289, #272): datasets and entries from datasets/collections (answered here, so the test
 // does not depend on what the site lists or on the archive), a link that filters the list, the dataset's license and citation, subjects of
 // the same name in two datasets, a stain that only Neuroglancer opens yet, an image opened by its asset with the list beside it, next and
 // previous past an image that cannot be opened, a link to a view that carries the filter, and a slab opened with the pickers while the list
@@ -85,7 +85,7 @@ check('a link with a dataset opens the list of that dataset', await until(p, () 
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
 check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
 // nothing of the built-in dataset is read beside another dataset's list; its first image opens, and the list stays open
-const SLABS = new Set(JSON.parse(fs.readFileSync(new URL('../assets.json', import.meta.url), 'utf8')).map((a) => a.zarr)), ofSlabs = (p) => p.asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
+const SLABS = new Set(JSON.parse(fs.readFileSync(new URL('../../packages/app/site/assets.json', import.meta.url), 'utf8')).map((a) => a.zarr)), ofSlabs = (p) => p.asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
 check('its first image that can be opened stands beside the list', await shows(p, 1) && await visible(p, '#hw-ex-list') && await p.evaluate(() => document.body.dataset.hwExplore === 'browse')); await p.waitForTimeout(2000);
 check('... and nothing of the built-in dataset was asked for', !ofSlabs(p).length, ofSlabs(p).slice(0, 3).join(' '));
 { const e = await fresh(listLink({ filter: { dataset: '000009' } })); check('a dataset without a list: no image, and the page says how to choose one', await until(e, () => !document.getElementById('openwait').hidden && /^No image is open\. Choose one/.test(document.getElementById('openwait').textContent), null, 40000) && await e.evaluate(() => !window.__shell.current), await e.textContent('#openwait')); await e.waitForTimeout(2000); check('... and nothing of the built-in dataset either', !ofSlabs(e).length, ofSlabs(e).slice(0, 3).join(' ')); await e.context().close(); }

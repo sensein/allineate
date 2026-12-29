@@ -3,7 +3,7 @@
 // and Save beside it presses "Save project". The format and every check of a file are
 // packages/annotate/src/project.ts (built to project.js);
 // this module is the page glue. Loading never runs code: Python segmentation layers and the Python editor's code wait in the
-// review panel (demo/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
+// review panel (packages/app/site/review.js, issue #67: shown in full with line numbers and SHA-256, decided per load and per code), and
 // editor code enters the editor only when the person puts it there from the panel.
 // Project files are never loaded from a URL. User guide: docs/user/PROJECT-FILE.md.
 // A project can hold several label documents, one for each image. The page has the one of the first image on screen (the one named "trace", else

@@ -1,4 +1,4 @@
-// The files of demo/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
+// The files of datasets/collections: the form of a dataset and of an entry (entries.ts), and the files that the site ships.
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { dandisetOf, differsFromName, factsIn, isOpen, parseEntries, parseIndex } from '../src/entries.js';
@@ -77,7 +77,7 @@ describe('two datasets of the site in one dandiset', () => {
     expect(one!.open).toEqual({ assets: [{ asset, dandiset: '000108', version: 'draft', path: 'a/b.ome.zarr' }], asCard: true });
   });
   it('an entry that opens as the card has the images of the card', () => {
-    const list = JSON.parse(readFileSync(new URL('../../../demo/collections/index.json', import.meta.url), 'utf8')) as {
+    const list = JSON.parse(readFileSync(new URL('../../../datasets/collections/index.json', import.meta.url), 'utf8')) as {
       datasets: {
         id: string;
         entries?: string;
@@ -86,7 +86,7 @@ describe('two datasets of the site in one dandiset', () => {
     };
     let n = 0;
     for (const d of list.datasets.filter((x) => x.entries)) {
-      const file = JSON.parse(readFileSync(new URL(`../../../demo/collections/${d.entries!}`, import.meta.url), 'utf8')) as unknown;
+      const file = JSON.parse(readFileSync(new URL(`../../../datasets/collections/${d.entries!}`, import.meta.url), 'utf8')) as unknown;
       for (const e of parseEntries(file, d.id).entries) {
         if (!('assets' in e.open) || !e.open.asCard) continue;
         n++;
@@ -246,7 +246,7 @@ describe('the same stain under several words', () => {
 });
 
 describe('the files of the site', () => {
-  const dir = new URL('../../../demo/collections/', import.meta.url);
+  const dir = new URL('../../../datasets/collections/', import.meta.url);
   const json = (f: string): unknown => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
   it('the photos of the slabs: one per sample, with a picture, and a note for the six whose slab shows another section', () => {
     const { entries, dropped } = parseEntries(json(BUILT_IN.entries), BUILT_IN.id);
@@ -260,7 +260,7 @@ describe('the files of the site', () => {
     expect([at('50') < at('57'), at('53') < at('57'), at('57') < at('59'), at('150') < at('151')]).toEqual([true, true, true, true]);
   });
   it('photos do not move the slabs: the real lists of the built-in dataset', () => {
-    const at = (f: string): unknown => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8'));
+    const at = (f: string): unknown => JSON.parse(readFileSync(new URL(`../../../packages/app/site/${f}`, import.meta.url), 'utf8'));
     const slabs = parseCatalog(at('catalog.json')).slabs;
     const photos = slabsOfEntries(parseEntries(json(BUILT_IN.entries), BUILT_IN.id).entries);
     const places = parsePositions(at('positions.json'));
@@ -308,7 +308,7 @@ describe('the files of the site', () => {
 
 describe('the macaque sections of 001762', () => {
   const { entries } = parseEntries(
-    JSON.parse(readFileSync(new URL('../../../demo/collections/001762.json', import.meta.url), 'utf8')),
+    JSON.parse(readFileSync(new URL('../../../datasets/collections/001762.json', import.meta.url), 'utf8')),
     '001762',
   );
   const all = sectionsOf(entries.map((e) => ({ id: e.id, path: e.path, props: { subject: e.subject }, facts: e.facts })));

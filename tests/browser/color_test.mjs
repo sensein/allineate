@@ -1,4 +1,4 @@
-// How opened images are shown (packages/core/src/color.ts, gray.ts, demo/color-ui.js) and the background, on the assembled site with small made-up slides:
+// How opened images are shown (packages/core/src/color.ts, gray.ts, packages/app/site/color-ui.js) and the background, on the assembled site with small made-up slides:
 // one section in bright and in dark field, opened alone and as a stack. The colors are read from the screen and compared with those the slides
 // were made from: as stored the screen shows the stored values, to the last pixel as with the plain shader that the page had before; each control
 // does what it says; a stack keeps the settings per contrast, also side by side (auto_open_test.mjs has Auto when an image opens, which is off here);
@@ -10,7 +10,7 @@ import jpeg from 'jpeg-js';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { openData } from './controls.mjs';
-import { COLOR_DEFAULT, colorDisplay, drawnColor } from '../core.js';
+import { COLOR_DEFAULT, colorDisplay, drawnColor } from '../../packages/app/site/core.js';
 import { GW, GH, tissue, BF, DF, grayAt, chan, CP, GP, archive } from './made_images.mjs';
 const PORT = +(process.env.PORT || 8459), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));

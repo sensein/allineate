@@ -1,16 +1,16 @@
 // Drawing on the photo that stands beside the stains of a slab (issue #461), with a real slab and its photo of DANDI 000108. Checked: a shape drawn
-// with the mouse in the view of the photo is in pixels of the upright photo, at the place that demo/photo-places.json gives; its fill and outline are
+// with the mouse in the view of the photo is in pixels of the upright photo, at the place that packages/app/site/photo-places.json gives; its fill and outline are
 // over the photo only, and over the stains it is a dashed line; it is chosen, changed, deleted and brought back there, and shapes of the stains are not; the list says "photo"; a
 // link, a reload and a project file bring it back, each file with a label document for each image. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { ctl, filled } from './controls.mjs';
 import { viewIn, withView } from './link.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 const PORT = +(process.env.PORT || 8494), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
-const PLACES = JSON.parse(fs.readFileSync(path.join(HERE, '../photo-places.json'))), SES = 'ses-20211008h20m03s57', LIES = PLACES.slabs['99 20211008h20m03s57'].stains.NN.slab_from_px_um;
+const PLACES = JSON.parse(fs.readFileSync(path.join(HERE, '../../packages/app/site/photo-places.json'))), SES = 'ses-20211008h20m03s57', LIES = PLACES.slabs['99 20211008h20m03s57'].stains.NN.slab_from_px_um;
 // what the archive says of the photo; the photo itself comes from its store
 const SAYS = { asset_id: '058c8244-47ec-4739-98c6-ad8149c5bb06', blob: 'c35c99fe-24eb-4b38-ba6d-fa9abf39f5ff', zarr: null, path: `sub-MITU01/${SES}/micr/sub-MITU01_${SES}_sample-99_photo.jpg`, size: 2956817, metadata: { digest: { 'dandi:dandi-etag': '5cb9fcd4df33bd7bd1d8ef4bf47fef0d-1' } } };
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);

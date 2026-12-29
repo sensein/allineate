@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { ngState, NG_SHADER } from '../demo/ng-state.js';
+import { ngState, NG_SHADER } from '../packages/app/site/ng-state.js';
 
 const env = process.env;
 const ROOT = env.SITE && path.resolve(env.SITE), OUT = env.OUT || '.', PORT = +(env.PORT || 8263), SETTLE = +(env.SETTLE_MS || 2500);

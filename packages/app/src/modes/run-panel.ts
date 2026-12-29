@@ -1,7 +1,7 @@
 // Run in Annotate (issue #450): the second tab of the column on the right. A person picks a model, the image it reads and its settings, and
 // goes on drawing while it runs. The controls are drawn from what the registry entry declares (`run`, packages/models/src/registry.ts), not
 // written for each model. What a run finds is only proposed: the shapes stand in the first tab until the person keeps or removes them
-// (demo/trace-ui.js `proposals`). Built with createElement and textContent only: names of layers can come from links and files.
+// (packages/app/site/trace-ui.js `proposals`). Built with createElement and textContent only: names of layers can come from links and files.
 import { labelKey as key } from '../../../annotate/src/labels.js';
 import { codeLines, PYTHON_EXAMPLE, pythonSettings } from '../../../annotate/src/python-run.js';
 import { shownText } from '../../../annotate/src/project.js';
@@ -73,7 +73,7 @@ export interface Proposal {
   here: boolean;
   chosen: boolean;
 }
-/** what demo/ng-hook.js gives */
+/** what packages/app/site/ng-hook.js gives */
 export interface RunHook {
   ready?: boolean;
   shapeModels?(): RunModel[];

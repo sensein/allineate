@@ -11,7 +11,7 @@ python scripts/scenes/pieces.py pieces WORK $S --part 0/1 --bend BENDS
 python scripts/scenes/pieces.py check WORK $S
 ```
 
-- **In:** the strips in the archive (one coarse level), their corrected places (`demo/joins.json`), and the fit to the MRI.
+- **In:** the strips in the archive (one coarse level), their corrected places (`packages/app/site/joins.json`), and the fit to the MRI.
 - **Out:** `WORK/pieces/<sample>_<session>_<stain>.npz` with `i` (voxel numbers), `v` (brightness, 1000 for typical tissue), `rim` (may only fill empty voxels) and `missing` (images are missing there). A JSON file for each slab tells what was found.
 - **What it does:** puts the strips at their places, evens the brightness, cuts at the two faces of the slab, and lays the slab into the MRI. With `--bend`, it also adds a smooth bend within the plane.
 - **`check`** lists what changed in the archive since `inputs`. A strip whose file changed is shown as its new file states it, until its place is measured again (`measured_on.json` holds the old checksums).

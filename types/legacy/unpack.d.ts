@@ -1,4 +1,4 @@
-// Types for demo/unpack.js, which packages/* tests import as '@legacy/unpack.js'.
+// Types for packages/app/site/unpack.js, which packages/* tests import as '@legacy/unpack.js'.
 /** what a pool needs of a Worker */
 export interface Port {
   onmessage: ((e: { data: { id: number; values?: Uint16Array; error?: string } }) => void) | null;

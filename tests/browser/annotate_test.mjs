@@ -5,7 +5,7 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { filled, label } from './controls.mjs';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { textIn } from './link.mjs';
 import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));

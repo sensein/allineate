@@ -5,7 +5,7 @@ import { GUEST_KEY, OPEN_KEY, PLAIN, drawFirst, firstLayout, reviewAsked, safeLa
 import { LIST_KEY } from '../src/modes/pane.js';
 import { MODES } from '../src/modes/state.js';
 
-vi.mock('../src/modes/loading.js', () => ({ showLoading: () => {} })); // it needs a page: demo/test/loading_text_test.mjs
+vi.mock('../src/modes/loading.js', () => ({ showLoading: () => {} })); // it needs a page: tests/browser/loading_text_test.mjs
 
 const store = (o: Record<string, string> = {}) => ({ getItem: (k: string) => o[k] ?? null });
 const view = (v: unknown) => '#s=' + encodeURIComponent(JSON.stringify(v));

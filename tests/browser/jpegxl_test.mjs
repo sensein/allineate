@@ -1,5 +1,5 @@
 // JPEG XL in Zarr v3 (issue #242, scripts/neuroglancer/zarr3-jpegxl.patch), in the assembled site under its policy: Neuroglancer
-// opens the made-up stores of demo/test/jpegxl/ (scripts/make_jpegxl_fixture.py) and every value it holds is compared with the
+// opens the made-up stores of tests/browser/jpegxl/ (scripts/make_jpegxl_fixture.py) and every value it holds is compared with the
 // formula the stores were made from. Both codec names, sharded with the index at the start and at the end and not sharded, the
 // color axis first and last, RGB and gray, a coarser level, a lossy store within a few gray levels, and a chunk cut in half, which
 // must not be shown. Images that are not what their array says (size, colors, alpha, bits, frames, one that declares gigabytes) are

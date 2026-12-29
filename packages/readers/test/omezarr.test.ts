@@ -1,5 +1,5 @@
 // The metadata of OME-Zarrs (issue #242): what each version states about axes, sizes and places, and what is refused. The values, and that
-// Neuroglancer puts them where this says, are tested in the browser (demo/test/open_zarr_test.mjs).
+// Neuroglancer puts them where this says, are tested in the browser (tests/browser/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@allineate/core';
 import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type ScenePlace } from '../src/omezarr.js';

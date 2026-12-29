@@ -1,5 +1,5 @@
 // A time limit per end-to-end test (issue #95). CI preloads this module into every node process of the e2e job
-// (NODE_OPTIONS=--import=<absolute path of this file>). It arms only in a process whose main script is demo/test/<name>_test.mjs,
+// (NODE_OPTIONS=--import=<absolute path of this file>). It arms only in a process whose main script is tests/browser/<name>_test.mjs,
 // so npm, the Playwright install and build scripts are unaffected. A test still running after E2E_TEST_MINUTES (default 20;
 // 0 turns the limit off) is stopped: one line names the test and the limit, and the process exits with status 124 (as
 // coreutils `timeout` does), so the step fails within minutes instead of using up the job. Playwright kills the browser it
@@ -11,9 +11,9 @@
 // Two more things, once Playwright is there (guard.mjs, issue #184): every Playwright call gets a time limit of its own
 // (E2E_CALL_TIMEOUT_S, default 90 s) and fails naming the call and the last check; and when this limit, or SIGTERM from
 // `timeout`, stops the test, the last check, the browser console tail and a screenshot (if the page answers) are printed first.
-// Run locally: NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs
+// Run locally: NODE_OPTIONS=--import=$PWD/tests/browser/watchdog.mjs node tests/browser/smoke_test.mjs
 const DEFAULT_MINUTES = 20;
-const test = /[\\/]demo[\\/]test[\\/]([^\\/]+_test\.mjs)$/.exec(process.argv[1] || '');
+const test = /[\\/]tests[\\/]browser[\\/]([^\\/]+_test\.mjs)$/.exec(process.argv[1] || '');
 if (test) {
   const raw = (process.env.E2E_TEST_MINUTES || '').trim();
   let minutes = raw === '' ? DEFAULT_MINUTES : Number(raw);

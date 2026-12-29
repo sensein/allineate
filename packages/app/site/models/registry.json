@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "about": "Model registry (issue #6). Edit statuses only together with a committed gate report; the menu is generated from this file (demo/registry.js).",
+ "about": "Model registry (issue #6). Edit statuses only together with a committed gate report; the menu is generated from this file (packages/app/site/registry.js).",
  "gates": {
   "empty": {
    "max_foreground_fraction": 0.001,

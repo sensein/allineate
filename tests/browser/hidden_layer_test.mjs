@@ -3,7 +3,7 @@
 // Save asks, and says how many. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject } from '../project.js';
+import { readProject } from '../../packages/app/site/project.js';
 import { watchCsp } from './csp_watch.mjs';
 import { viewIn, withView } from './link.mjs';
 const PORT = +(process.env.PORT || 8499), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';

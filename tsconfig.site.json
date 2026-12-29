@@ -10,6 +10,6 @@
     "skipLibCheck": true,
     "types": []
   },
-  "include": ["demo/**/*.js", "demo/**/*.mjs"],
-  "exclude": ["demo/test", "demo/ng"]
+  "include": ["packages/app/site/**/*.js", "packages/app/site/**/*.mjs"],
+  "exclude": ["packages/app/site/ng"]
 }

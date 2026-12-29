@@ -18,7 +18,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { headerPolicy, NG, serialize, SHELL, WORKER } from '../csp.js';
+import { headerPolicy, NG, serialize, SHELL, WORKER } from '../../packages/app/site/csp.js';
 import { checkNgIndex } from '../../scripts/check_ng_index.mjs';
 import { viewIn } from './link.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();

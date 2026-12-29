@@ -1,4 +1,4 @@
-// The panel with the settings of the image (demo/color-ui.js), as a person uses it: the same for a slab, a stack, an MRI or an X-ray volume.
+// The panel with the settings of the image (packages/app/site/color-ui.js), as a person uses it: the same for a slab, a stack, an MRI or an X-ray volume.
 import { createHash } from 'crypto';
 /** opens the panel over the image, or closes it: the button at the lower left, in every mode */
 export const open = async (p, on = true) => { if (await p.getAttribute('#hw-display', 'aria-expanded') !== String(on)) await p.evaluate(() => document.getElementById('hw-display').click()); };

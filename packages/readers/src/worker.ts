@@ -1,4 +1,4 @@
-// The reader worker (built into demo/reader-worker.js): opens files and decodes planes, so the page stays responsive.
+// The reader worker (built into packages/app/site/reader-worker.js): opens files and decodes planes, so the page stays responsive.
 import { filePicture } from './file-picture.js';
 import { fingerprint, OpenedImage } from './image.js';
 import type { ReaderReply, ReaderRequest } from './protocol.js';

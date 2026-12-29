@@ -4,7 +4,7 @@
 // the whole crop (before the fix, Otsu split the zeros from everything else and marked the whole data rectangle).
 // Env: SITE (assembled Pages tree), SHOT_DIR, STAINS (default YO,NN,LEC), PS (um per screen px, default 150,8,1.2)
 import { chromium } from 'playwright';
-import { ngState, ngStateVirtual } from '../ng-state.js';
+import { ngState, ngStateVirtual } from '../../packages/app/site/ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8411);

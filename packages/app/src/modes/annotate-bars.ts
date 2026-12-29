@@ -41,7 +41,7 @@ export function icon(name: string): SVGSVGElement {
   return svg;
 }
 
-/** a shape as the page's list has it (demo/trace-ui.js `regions()`) */
+/** a shape as the page's list has it (packages/app/site/trace-ui.js `regions()`) */
 export interface Region {
   id: string;
   axis: string;
@@ -55,7 +55,7 @@ export interface Region {
   hidden: boolean;
   chosen: boolean;
   loaded?: boolean;
-  /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
+  /** what of a shape loaded from a file cannot change, and why (packages/app/site/trace-ui.js `held`); its name and color always can */
   fixed?: string;
   keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
   /** who changed a shape loaded from a file last, as a file older than records says (#254) */

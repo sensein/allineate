@@ -1,4 +1,4 @@
-// Auto when an image opens (issue #545, demo/color-ui.js), on the assembled site: once for each image that is shown alone, and only where nobody has
+// Auto when an image opens (issue #545, packages/app/site/color-ui.js), on the assembled site: once for each image that is shown alone, and only where nobody has
 // set anything. Made-up slides and volumes: a dark slide, a stack with a bright and a dark contrast, a gray volume; Reset gives the stored values, moving
 // does not start it again, a link shows what was on screen, and the switch in Display turns it off for the next image, and on at once for what is open. Then slab 99 of DANDI 000108 in NN: with a second
 // stain it gets the range for that, also after a link; what a person sets stays; with views side by side each stain and picture that stands alone gets it. Env: SITE, SHOT_DIR, PORT

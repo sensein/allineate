@@ -529,7 +529,7 @@ def write_manifest(manifest: dict, folder: Path, *others: str) -> None:
 
 # ---- into the site: what the live site has too is loaded from there
 
-RUNTIME_JS = "runtime.js"  # demo/vendor/runtime.js: every address of a runtime comes from its runtimeDir() and runtimeUrl()
+RUNTIME_JS = "runtime.js"  # packages/app/site/vendor/runtime.js: every address of a runtime comes from its runtimeDir() and runtimeUrl()
 OWN_JS = "runtime.own.js"  # a preview's own runtime.js, when the one below takes its place
 SHARED_JS = """// Written by scripts/pr_previews.py when this preview was deployed. The runtimes named here are, byte for byte, the ones the
 // live site serves at the same address, so this preview has no copy and loads the live site's. All else is in %(own)s.

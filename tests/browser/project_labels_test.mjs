@@ -6,7 +6,7 @@
 // right ones, Save does not ask. Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { readProject, resolveView, writeProject } from '../project.js';
+import { readProject, resolveView, writeProject } from '../../packages/app/site/project.js';
 import { watchCsp } from './csp_watch.mjs';
 const PORT = +(process.env.PORT || 8463), HERE = path.dirname(fileURLToPath(import.meta.url)), SHOTS = process.env.SHOT_DIR || '.';
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);

@@ -1,5 +1,5 @@
 // The lists of files that the page asks the data archive for, answered from a record (#414). For the note on missing parts, the page asks
-// for one list of the three coarsest levels of each strip it opens (`held` in demo/zarr.js), some 3,500 lists in a run of all tests. An
+// for one list of the three coarsest levels of each strip it opens (`held` in packages/app/site/zarr.js), some 3,500 lists in a run of all tests. An
 // archive that is busy then failed tests that are about something else.
 //   recordedLists(browser);     on every context the browser opens. watchCsp (csp_watch.mjs) does it too, so most tests have it already
 // The record is archive_lists.json. A strip that is not in it is asked for in the archive, as before, and the last lines of the test name it
@@ -31,8 +31,8 @@ export const listOf = (files) => ({ status: 200, contentType: 'application/xml',
 
 const answered = new Set(), asked = new Set();                                      // strips: from the record; in the archive
 process.on('exit', () => {
-  if (answered.size) console.log(`LISTS  ${answered.size} strips answered from the record (demo/test/archive_lists.json)`);
-  if (asked.size) console.log(`LISTS  ${asked.size} NOT in the record, so the archive was asked: ${[...asked].join(' ')}\nLISTS  to record them: node demo/test/archive_lists_test.mjs --write ${[...asked].join(' ')}`);
+  if (answered.size) console.log(`LISTS  ${answered.size} strips answered from the record (tests/browser/archive_lists.json)`);
+  if (asked.size) console.log(`LISTS  ${asked.size} NOT in the record, so the archive was asked: ${[...asked].join(' ')}\nLISTS  to record them: node tests/browser/archive_lists_test.mjs --write ${[...asked].join(' ')}`);
 });
 const has = new WeakSet();
 /** the lists of one context; a route that the test adds later comes first, and passes on with route.fallback() */

@@ -73,7 +73,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | **6. Overview and links** | | | | |
 | 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md), `stack_volume.py` | slabs, matrices → volume | Trials | the public volumes were made with earlier versions of `pieces.py` and `stack_volume.py`, which now have settings. `pieces.py` needs two tables that are not public yet |
 | 6b Point in a slab ↔ in the MRI | A `src/allineate/section_transform.py`, `places.py` | matrix, point → point | General | library |
-| 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `demo/stack-slabs.json` |
+| 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `packages/app/site/stack-slabs.json` |
 | 6d Volume of all sections | M `atlas/vol3d.py` | sections → volume for the fit | Settings | left-out section; not published |
 | **7. BIDS and DANDI** | | | | |
 | 7a Names, side files, tables | M `bids/make_bids.py`, `atlas/dataset21.py` | stores, tables → study | Settings | subject, stains, names, authors, texts |
@@ -116,7 +116,7 @@ For other formats, make the same table by hand: path, bytes, SHA-256, width, hei
 python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'derivatives/sub-Hb2/*_XPCT.ome.zarr' --out trial
 ```
 
-This wrote four entries with small pictures into `trial/` when it was run for this guide. Without `--out` it writes into `demo/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
+This wrote four entries with small pictures into `trial/` when it was run for this guide. Without `--out` it writes into `datasets/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
 
 ## Gaps
 

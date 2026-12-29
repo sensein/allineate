@@ -1,10 +1,10 @@
 // Model registry, and menu generation (issue #6), as built, in node (no browser, no GPU, no network):
-//   node demo/test/registry_test.mjs
+//   node tests/browser/registry_test.mjs
 import fs from 'fs'; import path from 'path'; import assert from 'assert/strict'; import { fileURLToPath } from 'url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const R = await import(path.join(ROOT, 'demo/registry.js'));
+const R = await import(path.join(ROOT, 'packages/app/site/registry.js'));
 const read = (p) => JSON.parse(fs.readFileSync(path.join(ROOT, p), 'utf8'));
-const reg = read('demo/models/registry.json'), schema = read('demo/models/registry.schema.json');
+const reg = read('packages/app/site/models/registry.json'), schema = read('packages/app/site/models/registry.schema.json');
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 
 t('registry is valid', () => assert.deepEqual(R.checkRegistry(reg, schema), []));
