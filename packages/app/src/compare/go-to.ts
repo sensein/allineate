@@ -1,5 +1,5 @@
 // Goes to a point in an image that has just been opened: from the stack to a slab (stack-chip.ts), and from the map to a section (piece-map.ts).
-import type { ViewerCore } from '@hwseg/core';
+import type { ViewerCore } from '@allineate/core';
 import type { Point } from './in-stack.js';
 
 const XYZ = ['x', 'y', 'z'];
