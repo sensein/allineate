@@ -128,16 +128,7 @@ const NO_HTML_FROM_STRINGS = {
 
 export default tseslint.config(
   {
-    ignores: [
-      'demo/test/**',
-      'demo/ng/**',
-      ...GENERATED,
-      'build/**',
-      'node_modules/**',
-      'src/**',
-      'tests/**',
-      'scripts/model_gates/**',
-    ],
+    ignores: ['demo/test/**', 'demo/ng/**', ...GENERATED, 'build/**', 'node_modules/**', 'src/**', 'tests/**', 'scripts/model_gates/**'],
   },
   { ...js.configs.recommended, ignores: PAGE_SOURCES },
   ...tseslint.configs.recommended.map((c) => ({ ...c, ignores: PAGE_SOURCES })),

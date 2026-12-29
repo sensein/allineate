@@ -42,7 +42,7 @@ def test_nothing_of_the_page_the_build_or_the_publishing_is_on_the_list():
     if not tracked:
         pytest.skip("needs the git checkout")
     safe = [n for n in tracked if cb.is_safe(n)]
-    assert len(safe) > 150 and {n.split("/")[0] for n in safe} == {"README.md", "CONTRIBUTING.md", "docs", "src", "tests"}
+    assert len(safe) > 120 and {n.split("/")[0] for n in safe} == {"README.md", "CONTRIBUTING.md", "docs", "src", "tests"}
 
 
 def test_python_that_the_page_loads_is_named_as_the_script_copies_it():

@@ -7,6 +7,7 @@ import types
 
 import numpy as np
 import pytest
+from levelset_scores import score_labels
 
 from allineate.levelsets import features as FE
 from allineate.levelsets import normalize as N
