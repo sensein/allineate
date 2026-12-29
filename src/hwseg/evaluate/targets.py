@@ -1,8 +1,8 @@
-"""Dense training targets for the 3-D U-Net (issue #12), and the decoding of its nuclei head into instances.
+"""The rule-made targets the 3-D U-Net (issue #12) was trained on, and the decoding of its nuclei head into instances.
 
 There is no human annotation yet. Every target here is computed from the image by a hand-written rule, so by
-docs/labels/DECISION-pseudo-labels.md it is a weak label of source ``program``: training only, weighted by
-``hwseg.labels.PseudoLabelPolicy`` (program 0.1 by default), never evaluation truth. Agreement of a model with these
+docs/labels/DECISION-pseudo-labels.md it is a weak label of source ``program``: never evaluation truth, weighted for training by
+``hwseg.labels.PseudoLabelPolicy`` (program 0.1 by default). Agreement of a model with these
 rules is reported only as consistency with the rule, not as accuracy.
 
 - ``acquisition_stats``: per acquisition, the Otsu threshold of the smoothed log intensity and the robust centre and
@@ -50,7 +50,7 @@ def spacing_um(row):
 
 def program_provenance(kind: str, params: dict) -> dict:
     """The provenance record (hwseg.labels schema) of a rule-made target."""
-    return {"source": "program", "tool": f"hwseg.train.targets.{kind}_target", "tool_version": TARGETS_VERSION,
+    return {"source": "program", "tool": f"hwseg.evaluate.targets.{kind}_target", "tool_version": TARGETS_VERSION,
             "params": params}
 
 

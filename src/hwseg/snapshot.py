@@ -547,7 +547,7 @@ def provenance(argv=None, repo=None):
         zv = zarr.__version__
     except Exception:
         zv = None
-    # no host or node name (issue #78, as in train/runrecord.py): parts and summaries can be committed, and the Slurm job
+    # no host or node name (issue #78): parts and summaries can be committed, and the Slurm job
     # id is enough to find a run in the scheduler's accounting; a PI's partition is recorded as pi_* (#100, hwseg.slurm)
     return dict(git_commit=git("rev-parse", "HEAD"), git_dirty=bool(git("status", "--porcelain", "--untracked-files=no")),
                 command=" ".join(argv if argv is not None else sys.argv),

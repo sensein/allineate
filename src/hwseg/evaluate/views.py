@@ -101,10 +101,10 @@ def load_public_sample(path=None) -> list[View]:
 def load_bank(bank_dir, manifest=None, splits_path=None, splits=("heldout_subject", "heldout_slab"), stains=(),
               levels=(), tissues=(), max_stacks=0, verify=True, sha256sums=None) -> list[View]:
     """Views from snapshot-bank shards. Rows come from the manifest, their split from ``splits.json`` (via
-    ``hwseg.train.datasets.select_rows``, which never trusts the manifest column alone). ``max_stacks`` keeps the first
+    ``hwseg.evaluate.bank.select_rows``, which never trusts the manifest column alone). ``max_stacks`` keeps the first
     N zoom stacks per split (deterministic order) for quick runs."""
     from .. import snapshot as S
-    from ..train import datasets as D
+    from . import bank as D
 
     manifest = manifest or os.path.join(BANK, "manifest.csv.gz")
     rows = S.read_manifest_csv_gz(manifest)

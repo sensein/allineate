@@ -68,7 +68,7 @@ def test_flags_personal_paths_and_node_names(line):
 
 
 @pytest.mark.parametrize("line", [
-    "export HWSEG_WORK=" + ORCD + "scratch/<pi>/<nnn>/<you>/hwseg-work",   # train/README.md
+    "export HWSEG_WORK=" + ORCD + "scratch/<pi>/<nnn>/<you>/hwseg-work",
     ORCD + "scratch/orcd/<nnn>/<you>/x",
     ORCD + "home/<you>/x " + ORCD + "scratch/$USER/x " + ORCD + "scratch/${USER}/x " + ORCD + "scratch/.../x",
     "storage under " + ORCD + " and " + ORCD + "data",
