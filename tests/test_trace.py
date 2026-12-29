@@ -1888,3 +1888,12 @@ def test_groups_go_by_record_and_class_and_too_many_are_said_and_kept(ng, monkey
     # a set for each person in a merged file
     who = by_js(ng, [group([[0, 0, 0, 2, 1]], task="cells__ana")])
     assert shown(ng, who)[0]["task"] == "cells__ana" and L.LabelDocument.from_dict(json.loads(who)).label_sets["cells__ana"].task == "cells"
+
+
+def test_keep_and_the_reader_of_the_page_have_the_same_limits(ng):
+    """What Keep takes (packages/annotate/src/cells.ts) must be shown again: both sides count groups and runs of a set, cut at the sides of its chunks."""
+    ts = (ROOT.parents[1] / "packages/annotate/src/cells.ts").read_text()
+    at = lambda name: int(re.search(rf"export const {name} = ([\d_]+);", ts)[1])
+    assert (at("MAX_GROUPS"), at("MAX_RUNS")) == (ng.trace.CELL_GROUPS, ng.trace.CELL_RUNS)
+    (g,) = shown(ng, by_js(ng, [group([[0, 5, 120, 20, 1], [0, 6, 0, 290, 2]])]))
+    assert len(g["runs"]) == 5   # storedRuns of cells.ts counts them the same: 2 and 3

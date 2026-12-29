@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bytesOfRuns, boxOfRuns, cellsName, fitRuns, freeRuns, paintRuns, RUN, runsOf } from '../src/cells.js';
+import { boxOfRuns, cellsName, fitRuns, freeRuns, paintRuns, RUN, runsOf, StoredChunks, storedRuns, tooMuch } from '../src/cells.js';
 import { runProvenance } from '../src/proposals.js';
 import { changedVoxels, renderBox, taskBounds, TraceStore, type Edit, type Vec3 } from '../src/trace.js';
 
@@ -77,8 +77,37 @@ describe('objects beside those that are there', () => {
   });
   it('the room that they take is that of the chunks they touch, at the size they are stored', () => {
     const shape: Vec3 = [5, 200, 200];
-    expect(bytesOfRuns([new Uint32Array([0, 0, 127, 2, 1])], shape, [4, 128, 128])).toBe(4 * 4 * 128 * (128 + 72));
-    expect(bytesOfRuns([new Uint32Array([4, 0, 0, 1, 1]), new Uint32Array([4, 5, 5, 1, 1])], shape, [4, 128, 128])).toBe(4 * 128 * 128);
+    expect(storedRuns([new Uint32Array([0, 0, 127, 2, 1])], shape, [4, 128, 128]).bytes).toBe(4 * 4 * 128 * (128 + 72));
+    expect(storedRuns([new Uint32Array([4, 0, 0, 1, 1]), new Uint32Array([4, 5, 5, 1, 1])], shape, [4, 128, 128]).bytes).toBe(
+      4 * 128 * 128,
+    );
+  });
+  it('a run over the side of a chunk is two runs in the file', () => {
+    expect(storedRuns([new Uint32Array([0, 0, 120, 20, 1, 0, 1, 0, 5, 1])], [5, 200, 200]).runs).toBe(3);
+    expect(storedRuns([new Uint32Array([0, 0, 0, 300, 1])], [5, 200, 300]).runs).toBe(3);
+  });
+  it('a box takes every chunk that it touches, once', () => {
+    const room = new StoredChunks([40, 200, 200], [32, 128, 128], 3);
+    room.box([30, 100, 0, 4, 40, 10]);
+    room.box([0, 0, 0, 1, 1, 1]);
+    room.box([0, 0, 0, 0, 0, 0]);
+    expect(room.bytes).toBe(3 * (32 + 8) * (128 + 72) * 128);
+  });
+  it('what the page would not show again is refused, with the reason', () => {
+    const shape: Vec3 = [5, 3000, 3000];
+    const one = (y: number) => new Uint32Array([0, y, 0, 3, y + 1]);
+    const groups = Array.from({ length: 51 }, (_, i) => one(i));
+    expect(tooMuch(groups.slice(1), shape)).toBeNull();
+    expect(tooMuch(groups, shape)).toMatch(/at most 50 groups/);
+    // 400,000 runs that are 800,000 in the file, and then as many again
+    const many = (z: number) =>
+      Uint32Array.from({ length: 400_000 * RUN }, (_, i) => [z, Math.floor(i / RUN) % 3000, 120, 16, 1][i % RUN]!);
+    expect(tooMuch([many(0)], shape)).toBeNull();
+    expect(tooMuch([many(0), many(1)], shape)).toMatch(/with the nuclei in the list they are more than this page can show/);
+    expect(tooMuch([Uint32Array.from([...many(0), ...many(1)])], shape)).toMatch(/^they are more than this page can show/);
+    const bytes = storedRuns([one(1)], shape).bytes;
+    expect(tooMuch([one(1)], shape, undefined, 1000, bytes + 1000)).toBeNull();
+    expect(tooMuch([one(1)], shape, undefined, 1001, bytes + 1000)).toMatch(/with the other annotations they would take 1 MB/);
   });
 });
 

@@ -7,6 +7,8 @@ import type { Vec3 } from './trace.js';
 export const RUN = 5;
 /** more runs than this are not taken: drawing and saving them would hold the page up */
 export const MAX_RUNS = 1_000_000;
+/** and more groups than this in one label set are not shown: the reader of the page (CELL_GROUPS, CELL_RUNS of demo/py/ng_prelude.py) has both limits */
+export const MAX_GROUPS = 50;
 /** The chunks that a new set of objects is stored in (z, y, x): few planes, so that a result of a few planes does not take room for 32 */
 export const CELL_CHUNKS: Vec3 = [4, 128, 128];
 /** room that the objects may take once they are stored and read again: a part of what a label file may take in the page (labelBytes of project.ts) */
@@ -207,23 +209,62 @@ export function boxOfRuns(runs: Uint32Array): [number, number, number, number, n
   return b;
 }
 
-/** The bytes of the stored chunks that these objects touch: 4 for each voxel of a chunk (label_bytes of allineate.labels) */
-export function bytesOfRuns(lists: readonly Uint32Array[], shape: Vec3, chunks: Vec3 = CELL_CHUNKS): number {
-  const seen = new Set<string>();
-  let bytes = 0;
+/** The bytes of the stored chunks of one label set that something touches: a chunk is stored whole, `each` bytes a voxel (label_bytes of allineate.labels) */
+export class StoredChunks {
+  private readonly seen = new Set<string>();
+  bytes = 0;
+  constructor(
+    private readonly shape: Vec3,
+    private readonly chunks: Vec3,
+    private readonly each: number,
+  ) {}
+  chunk(cz: number, cy: number, cx: number): void {
+    const k = `${cz},${cy},${cx}`;
+    if (this.seen.has(k)) return;
+    this.seen.add(k);
+    this.bytes += this.each * [cz, cy, cx].reduce((v, c, a) => v * Math.min(this.chunks[a]!, this.shape[a]! - c * this.chunks[a]!), 1);
+  }
+  /** a box of voxels, [z0, y0, x0, nz, ny, nx] as an edit has it */
+  box(b: readonly number[]): void {
+    if (!b[3] || !b[4] || !b[5]) return;
+    const [z, y, x] = [0, 1, 2].map((a) => [Math.floor(b[a]! / this.chunks[a]!), Math.floor((b[a]! + b[a + 3]! - 1) / this.chunks[a]!)]);
+    for (let cz = z![0]!; cz <= z![1]!; cz++)
+      for (let cy = y![0]!; cy <= y![1]!; cy++) for (let cx = x![0]!; cx <= x![1]!; cx++) this.chunk(cz, cy, cx);
+  }
+}
+
+/** What these objects take in the file: the bytes of the chunks that they touch, and how many runs they are there (cut at the sides of the chunks) */
+export function storedRuns(lists: readonly Uint32Array[], shape: Vec3, chunks: Vec3 = CELL_CHUNKS): { bytes: number; runs: number } {
+  const room = new StoredChunks(shape, chunks, 4);
+  let n = 0;
   for (const runs of lists)
     for (let i = 0; i < runs.length; i += RUN) {
-      const cz = Math.floor(runs[i]! / chunks[0]);
-      const cy = Math.floor(runs[i + 1]! / chunks[1]);
       const end = Math.floor((runs[i + 2]! + runs[i + 3]! - 1) / chunks[2]);
-      for (let cx = Math.floor(runs[i + 2]! / chunks[2]); cx <= end; cx++) {
-        const k = `${cz},${cy},${cx}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
-        bytes += 4 * [cz, cy, cx].reduce((v, c, a) => v * Math.min(chunks[a]!, shape[a]! - c * chunks[a]!), 1);
-      }
+      for (let cx = Math.floor(runs[i + 2]! / chunks[2]); cx <= end; cx++, n++)
+        room.chunk(Math.floor(runs[i]! / chunks[0]), Math.floor(runs[i + 1]! / chunks[1]), cx);
     }
-  return bytes;
+  return { bytes: room.bytes, runs: n };
+}
+
+/**
+ * Why a label set with these groups in it (lists of runs, the new one with them) could not be shown again once it is saved, in words, or null.
+ * `others`: the bytes that the other label sets of the file take, and `cap` what the page opens (labelBytes of project.ts).
+ */
+export function tooMuch(lists: readonly Uint32Array[], shape: Vec3, chunks: Vec3 = CELL_CHUNKS, others = 0, cap = Infinity): string | null {
+  const mb = (n: number): string => Math.ceil(n / 2 ** 20).toLocaleString('en-US');
+  if (lists.length > MAX_GROUPS) return `the list holds at most ${MAX_GROUPS} groups of nuclei. Delete one first`;
+  const { bytes, runs } = storedRuns(lists, shape, chunks);
+  if (runs > MAX_RUNS)
+    return lists.length > 1
+      ? 'with the nuclei in the list they are more than this page can show again. Delete a group first, or save and clear the list'
+      : 'they are more than this page can show again. Zoom in, then run again on a smaller part';
+  if (bytes > MAX_CELL_BYTES) return 'they take more room than a file can hold here. Zoom in, then run again on a smaller part';
+  if (bytes + others > cap)
+    return (
+      `with the other annotations they would take ${mb(bytes + others)} MB, and this page opens files of up to ${mb(cap)} MB. ` +
+      'Save and clear the list first, or run again on a smaller part'
+    );
+  return null;
 }
 
 const NAMES: Record<number, string> = { 1: 'Marked as no nuclei', 2: 'Nuclei', 254: 'Not known', 255: 'Left out' };

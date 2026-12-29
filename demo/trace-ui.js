@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet, fitRuns, freeRuns, boxOfRuns, bytesOfRuns, cellsName, CELL_CHUNKS, MAX_CELL_BYTES } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet, fitRuns, freeRuns, boxOfRuns, StoredChunks, tooMuch, cellsName, CELL_CHUNKS, MAX_CELL_BYTES } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { placeTags } from './tags.js';
 import { runOf, runProvenance } from './proposals.js';
@@ -1172,7 +1172,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       if (!fit) return no('they are too many for the fine grid of the annotations here. Zoom in, then run again');
       let top = 0; store.holds((e) => { if (e.cells) top = Math.max(top, e.cells.last, e.cells.top || 0); return false; });
       const others = cellsOn().map((e) => e.cells), all = others.map((c) => c.runs), free = freeRuns(fit.runs, all, top + 1); if (!free.n) return no(fit.n ? 'all of them lie on nuclei that are in the list already' : 'they are smaller than the voxels of the annotations here');
-      if (bytesOfRuns([...all, free.runs], g.shape, (others.find((c) => c.chunks) || {}).chunks || CELL_CHUNKS) > MAX_CELL_BYTES) return no('they take more room than a file can hold here. Zoom in, then run again on a smaller part');
+      const set = setOf({ task: CELLS }), with_ = cellsOn().filter((e) => setOf(e) === set).map((e) => e.cells), much = tooMuch([...with_.map((c) => c.runs), free.runs], g.shape, (with_.find((c) => c.chunks) || {}).chunks || CELL_CHUNKS, bytesBeside(set), PROJECT_LIMITS.labelBytes); if (much) return no(much);   // what is kept must open here again
       if (at !== cleared || found !== p) return 0; if (g !== grid && !idle()) return no('the annotations changed meanwhile. Try again');
       if (g !== grid) { if (store.canRedo && !besides.size) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = g; }
       const left = [free.taken ? `${free.taken.toLocaleString('en-US')} lie on nuclei that are in the list already` : '', fit.lost ? `${fit.lost.toLocaleString('en-US')} are smaller than the voxels of the annotations here` : ''].filter(Boolean);
@@ -1183,6 +1183,22 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       note(`trace: kept ${free.n} of ${p.n} objects that a model found (level ${g.level})`, `${cellsName(cells)} added to the list.${left.length ? ` Left out: ${left.join(', and ')}.` : ''}`, left.length ? 'error' : 'undo');
       return free.n;
     } catch (e) { return no(String(e.message || e).replace(/\.$/, '')); } finally { keeping = false; refills--; heard(); }
+  }
+  /** the bytes that the labels here take in the file beside the label set `but`: what the opened file has of it, and what was drawn. At most a little more than the file will have */
+  const baseSets = new Map();
+  function bytesBeside(but) {
+    let n = 0; const add = (shape, edits) => {
+      const rooms = new Map(), room = (name, chunks, each) => { if (!rooms.has(name)) rooms.set(name, new StoredChunks(shape, chunks, each)); return rooms.get(name); };
+      for (const id of new Set(edits.map((e) => e.loaded).filter(Boolean))) {
+        const text = bases.get(id); if (!text) continue; let held = baseSets.get(id);
+        if (!held || held.text !== text) { const d = JSON.parse(text), l = d.schema === 'allineate.project' ? d.labels : d; baseSets.set(id, held = { text, sets: Object.entries(l.label_sets || {}).map(([name, s]) => ({ name, chunks: s.labels.chunks, each: s.prov ? 3 : 4, keys: Object.keys(s.labels.data).map((k) => k.split('.').map(Number)) })) }); }
+        for (const s of held.sets) if (s.name !== but) for (const k of s.keys) room(s.name, s.chunks, s.each).chunk(...k);
+      }
+      for (const e of edits) if (!e.cells && e.data.length && e.fill !== 0) room(setOf(e), [32, 128, 128], 3).box(e.box);   // a class and a record for each voxel
+      for (const r of rooms.values()) n += r.bytes;
+    };
+    if (grid) add(grid.shape, editsOn()); for (const b of besides.values()) if (b.volume) add(b.volume.shape, editsOn(b.asset));
+    return n;
   }
   /** Take a group out: one undo step. One of a file leaves a mark, so that the export takes it out of the file too */
   function removeCells(id) {
@@ -1555,7 +1571,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** what an undo or redo did, by name: the shape may be on another plane, and then this line is all that shows it */
   function whatChanged(was, now, what) {
     const by = (list) => new Map(list.filter((e) => !e.dropped).map((e) => [e.shape ? e.shape.id : e.cells ? e.cells.id : e.id, e])), a = by(was), b = by(now);
-    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; if (list.length === 1 && list[0].cells) return [`${cellsName(list[0].cells)} ${does(true)}`]; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} ${whereOf(s)}`} ${does(list.length > 1)}`]; };
+    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; if (list.length === 1 && list[0].cells) return [`${cellsName(list[0].cells)} ${does(list[0].cells.n > 1)}`]; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} ${whereOf(s)}`} ${does(list.length > 1)}`]; };
     const onlyTalk = (x, y) => x !== y && !!x.shape && !!y.shape && x.data === y.data && x.fill === y.fill && recordsOf(x.shape) !== recordsOf(y.shape) && JSON.stringify({ ...x.shape, records: 0 }) === JSON.stringify({ ...y.shape, records: 0 });
     const talked = (list) => (list.length ? [`the comments on ${list.length > 1 ? `${list.length} shapes` : `${named(list[0].shape.label)} ${whereOf(list[0].shape)}`} are ${what === 'undo' ? 'as before the last change' : 'changed again'}`] : []);
     return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),

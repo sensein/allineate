@@ -18,7 +18,7 @@ import { cutAxis, hashValue, openFrame, Joins, layByHand, memoryLimits, onThisSi
 import { SP_TOL, offsetTransform, sameSpacing, statedGap, gapText, zarrIdsOf } from './channels.js';
 import { specOf, shorten, withoutSources, imageLevels, withVoxel, fileNgState, fileVolumeAddress, ownImage, zarrSourceUrl, filesIn, zarrsIn } from './image.js';
 import { installProject, waitForStart } from './project-ui.js';
-import { readAnnotateSettings, writeZip } from './project.js';
+import { labelDocBytes, readAnnotateSettings, wontOpen, writeZip } from './project.js';
 import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, keepLost, keptHash, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
@@ -1211,6 +1211,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
     const q = describeKeptNames(JSON.parse(d.omitted), who), last = q.lines.pop(); if (!last) continue;   // its last line is the same for each file
     if (kept.lines.length) kept.lines.pop(); else kept.intro = q.intro; kept.lines.push(...q.lines.map((l) => `${of(d)}: ${l}`), last);
   }
+  for (const x of [text, ...more.map((d) => d.text)]) { const big = wontOpen({ labelBytes: labelDocBytes(JSON.parse(x)), json: x.length }); if (big) lines.unshift(big); }   // exported all the same
   const r = await askChoice({ doc: document, id: 'export-dialog', title: 'Export labels', intro: 'The file records:', lines: [...lines, ...(current && current.image && (current.image.planes || []).some((p) => p.pixel) ? ['lengths in pixels: the images have different pixel sizes, which this file does not hold (a project file does)'] : [])],
     sections: [{ id: 'kept', ...kept }],
     buttons: [{ id: 'named', label: named ? `Export as "${who}"` : 'Export', primary: true }, ...(named ? [{ id: 'omit', label: 'Omit my current name' }] : []), { id: 'cancel', label: 'Cancel' }],

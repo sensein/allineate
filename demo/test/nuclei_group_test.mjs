@@ -14,7 +14,8 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 
 // ---- a strip with rows of small bright discs; the model finds single objects
 const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), ID = 'e4500000-0000-4000-8000-000000000450', MODEL = 'tiny_cells';
-const bright = (y, x) => Math.hypot((y % 16) - 8, (x % 16) - 8) < 4 + (Math.floor(x / 16) % 2);
+// the rows and columns lie so that discs cross the borders of the tiles (96 voxels), and four tiles meet inside one disc: 11 rows of 15
+const DISCS = 11 * 15, bright = (y, x) => y > 4 && y < 188 && x > 4 && x < 250 && Math.hypot(((y + 8) % 16) - 8, ((x + 8) % 16) - 8) < 4 + (Math.floor((x + 8) / 16) % 2);
 const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, um('z'), um('y'), um('x')], shape: [1, 1, 8, 192, 256], chunk: [1, 1, 8, 64, 64],
   scale: [1, 1, 2, 1, 1], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
@@ -44,6 +45,7 @@ await p.keyboard.press('r'); await until(p, () => document.querySelector('#hw-ru
 check('the tab says that the result is one annotation', /one annotation, which you keep or remove as a whole/.test(await text('#hw-run-aslayer')), await text('#hw-run-aslayer'));
 const said = await run(), [first] = await found(), n = first && first.objects;
 check('it says how many it found, and that they are one entry', new RegExp(`^${n} objects found on \\d+ planes?\\.`).test(said) && /one entry in Annotations/.test(said), said);
+check('a disc over the border of two or four tiles is one object', n === DISCS, `${n} of ${DISCS}`);
 check('there is one proposal for all of them, with the count, the model and the area', (await found()).length === 1 && n > 20 && first.name === `Nuclei: ${n}` && first.model === MODEL && first.area > 0, JSON.stringify(first));
 check('the result is still over the image, and nothing is in the list yet', (await results()).length === 1 && !(await groups()).length && !(await T('t.unsaved()')));
 await p.click('#hw-run-see'); check('it is shown above the annotations: not saved until it is kept', await until(p, () => !document.getElementById('hw-found').hidden, 5000) && /^Nuclei: \d+ found by a modelNot saved until/.test(await text('#hw-found p')) && /from Tiny network of the unit tests · in [\d.]+ (mm|µm)²/.test(await text('#hw-found li .region-meta')), await text('#hw-found'));
@@ -103,6 +105,17 @@ await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.posit
 const coarse = (await T('t.info()')).grid.level; await p.keyboard.press('r'); if (!(await p.isVisible('#hw-run-panel'))) await p.keyboard.press('r'); await run(); const many = (await found())[0].objects; await p.click('#hw-run-see'); await p.click('#hw-found li .hw-found-keep'); await rowsAre(1); [g] = await groups();
 const onCoarse = JSON.parse(await T('t.exportJson()')), kept = onCoarse.provenance.find((x) => x.source === 'pseudo').params;
 check('on coarser labels they are kept too, and what has no room there is counted and said', coarse > 0 && onCoarse.volume.level === coarse && g.n === Object.keys(onCoarse.label_sets.cells.instances).length && g.n > many / 2 && g.n + (kept.objects_left_out || 0) === many && (g.n === many || /Left out: \d+/.test(await tell())), JSON.stringify([coarse, many, g.n, kept.objects_left_out, await tell()]));
+
+// ---- what the page would not show again is not kept, and it says why; a save is never refused
+await T('t.clear()'); const small = (i) => `{ runs: new Uint32Array([0, ${i}, 3, 5, 1]), n: 1, level: 0, src: { ids: ['${ID}'] }, layers: [], gone() {}, covered: 0.01, planes: [0, 0], y: ${i}, x: 5, run: { model: '${MODEL}', at: '${i}' } }`;
+const fill = async (from, to) => { for (let i = from; i < to; i++) { await p.evaluate(`window.__shell.hook().trace.proposeCells(${small(i)})`); await T('t.keep()'); } }; await fill(0, 51);
+check('50 groups are kept, and one more is refused with the reason', (await groups()).length === 50 && /^Not kept: the list holds at most 50 groups of nuclei\. Delete one first\.$/.test(await tell()), await tell());
+const full = await T('t.exportJson()'); await other.evaluate((x) => { const t = window.__shell.hook().trace; t.clear(); return t.loadJson(x); }, full); check('... and the file with 50 opens with all of them', (await groups(other)).length === 50);
+await T('t.clear()'); await fill(0, 1); await T('t.undo()'); check('Undo of one nucleus: "is", not "are"', /^Undo: Nuclei: 1 is taken away\.$/.test(await tell()), await tell()); await T('t.redo()');
+const limit = (v) => Promise.all(p.frames().map((f) => f.evaluate(async (n) => { const m = await import(new URL('/project.js', location.origin).href); const was = m.PROJECT_LIMITS.labelBytes; m.PROJECT_LIMITS.labelBytes = n; return was; }, v))), was = (await limit(100000))[0];   // as if the labels were large
+await fill(1, 2); check('nuclei that would make a file too large to open here are refused, with the sizes', (await groups()).length === 1 && /^Not kept: with the other annotations they would take \d+ MB, and this page opens files of up to \d+ MB\./.test(await tell()), await tell()); await T('t.discard()');
+const [down, made2] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.evaluate(() => window.__project.save().then(() => window.__project.last))]);
+check('Save still writes the file, and says that it will not open here', /\.zip$/.test(down.suggestedFilename()) && made2.ok && /This page cannot open the file again: its labels take/.test(made2.msg) && await until(p, () => /The file is saved\. This page cannot open the file again/.test(document.body.innerText), 5000), made2.msg); await limit(was);
 
 for (const q of [p, other]) check('no page errors', !q.errs.length, q.errs.join(' ; ')); check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); process.exit(fails ? 1 : 0);
