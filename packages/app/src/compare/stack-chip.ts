@@ -125,9 +125,9 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       const core = o.core();
       if (at && it && core) void openAt(it.stack, it.list, s.image!, core, at);
     };
-    // a mouse: after the viewer heard of its last move. A finger: the viewer lets no click through, and forgets the place when it lifts
+    // a mouse: after the viewer heard of its last move. A finger or a pen: the viewer lets no click through, and forgets the place when it lifts
     to.addEventListener('click', press, true);
-    to.addEventListener('pointerup', (e: PointerEvent) => void (e.pointerType === 'touch' && press(e)), true);
+    to.addEventListener('pointerup', (e: PointerEvent) => void (e.pointerType !== 'mouse' && press(e)), true);
   }
   function show(k: string, said: string, button: string, f: (() => Promise<void>) | null) {
     act = f;
