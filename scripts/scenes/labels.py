@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lib  # noqa: E402
 import pieces  # noqa: E402
 import strips as ST  # noqa: E402
-from hwseg import illumination as IL  # noqa: E402
+from allineate import illumination as IL  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 NEEDED = ("assets", "dandiset", "license", "mri", "names_file", "names", "white", "gray", "colors", "main", "sets", "bend_stains", "held_out")
@@ -100,7 +100,7 @@ def sources(a):
 
 def program(a):
     """what made a file: code, settings and tables, by their checksums"""
-    files = [*sorted(HERE.glob("*.py")), lib.ROOT / "src/hwseg/illumination.py", a.settings, *filter(None, (a.runs, a.decisions))]
+    files = [*sorted(HERE.glob("*.py")), lib.ROOT / "src/allineate/illumination.py", a.settings, *filter(None, (a.runs, a.decisions))]
     files += [lib.ROOT / p for p in (lib.SETTINGS["fit"], ST.SETTINGS["joins"], ST.SETTINGS["moves"]) if p]
     commit = subprocess.run(["git", "-C", str(lib.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     return dict(Name="allineate scripts/scenes/labels.py", CodeURL="https://github.com/sensein/allineate", Commit=commit, files={f.name: sha(f) for f in files})

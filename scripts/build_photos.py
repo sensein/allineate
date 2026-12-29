@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The photos of the slabs of DANDI:000108 as entries of Explore (issue #272): demo/collections/000108.json and its small pictures.
+"""The photos of the slabs of DANDI:000108 as entries of Explore (issue #272): datasets/collections/000108.json and its small pictures.
 
 The archive has one photo per slab for most of MITU01, 110 files. Three are copies of another file and are left out. What an entry is:
-packages/app/src/entries.ts. The place along the brain is that of the slab with the same number (demo/positions.json), except for the
+packages/app/src/entries.ts. The place along the brain is that of the slab with the same number (packages/app/site/positions.json), except for the
 six slabs that show another section than their photo (docs/models/STACK.md); those entries say so. The scale of the photos is in
-demo/open-data.json. The small pictures are turned as the camera noted, as the page shows the photo.
+packages/app/site/open-data.json. The small pictures are turned as the camera noted, as the page shows the photo.
 
-    uv run --with pillow python scripts/build_photos.py demo/collections [--cache DIR]
+    uv run --with pillow python scripts/build_photos.py datasets/collections [--cache DIR]
 """
 import argparse
 import io
@@ -55,8 +55,8 @@ def main():
     from PIL import Image, ImageOps
 
     slabs = json.loads((ROOT / "docs/models/runs/stack/slabs.json").read_text())["slabs"]
-    places = json.loads((ROOT / "demo/positions.json").read_text())["subjects"]["MITU01"]
-    sizes = json.loads((ROOT / "demo/open-data.json").read_text())["pixel_sizes"]
+    places = json.loads((ROOT / "packages/app/site/positions.json").read_text())["subjects"]["MITU01"]
+    sizes = json.loads((ROOT / "packages/app/site/open-data.json").read_text())["pixel_sizes"]
     known = {k for g in sizes for k in g["assets"]}
     shows = {k: str(v["place_as_number"]) for k, v in slabs.items()
              if str(v["place_as_number"]) != k and k not in ("158", "159")}  # those two are swapped with their photos

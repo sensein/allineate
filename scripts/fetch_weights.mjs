@@ -1,4 +1,4 @@
-// Put a registry model's weight file (demo/models/registry.json) into a directory, checked by its size and SHA-256 (issue #109),
+// Put a registry model's weight file (packages/app/site/models/registry.json) into a directory, checked by its size and SHA-256 (issue #109),
 // for test runs that answer the browser's Hugging Face downloads locally (scripts/weights_route.mjs routes them by file name).
 // A file already there with the registry's size and SHA-256 is used as it is: CI restores the directory from its cache, keyed
 // by that SHA-256, so it downloads the weights once and not on every run. A file that does not match is downloaded again, and
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { sha256, verify } from './vendor_runtime.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const REGISTRY = path.join(ROOT, 'demo', 'models', 'registry.json');
+export const REGISTRY = path.join(ROOT, 'packages/app/site', 'models', 'registry.json');
 
 /** The registry's file of `model` at `precision` (fp32 when a file names none): { url, bytes, sha256, name }. */
 export function weightsFile(model, precision = 'fp32', registry = JSON.parse(fs.readFileSync(REGISTRY, 'utf8'))) {

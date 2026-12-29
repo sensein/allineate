@@ -1,4 +1,4 @@
-// @hwseg/runtime: segmentation jobs. Run planning (plan.ts, the pilot's planner), job descriptions, tiling and blending,
+// @allineate/runtime: segmentation jobs. Run planning (plan.ts, the pilot's planner), job descriptions, tiling and blending,
 // a priority queue, a byte-bounded cache, cancellation, the job runner and the job scheduler, a link's jobs by layer; the pure
 // parts of running exported networks (onnx.ts). See docs/dev/ARCHITECTURE.md.
 export * from './plan.js';

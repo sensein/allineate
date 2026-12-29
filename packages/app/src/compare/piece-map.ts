@@ -1,5 +1,5 @@
 // The map beside a piece (a section, a slab): a cut through its reference where each piece is a line, to choose another one. The places are
-// those of slab-mri.ts, one matrix for each piece, so slabs and sections are drawn by the same code. Built into demo/piece-map.js.
+// those of slab-mri.ts, one matrix for each piece, so slabs and sections are drawn by the same code. Built into packages/app/site/piece-map.js.
 import { h } from '../modes/dom.js';
 import type { Point, StackSlabs } from './in-stack.js';
 import { apply, inverse, type Affine, type SlabPlaces } from './slab-mri.js';
@@ -68,7 +68,7 @@ export function piecesOf(p: SlabPlaces, cut: Pick<MapOf, 'axis' | 'at_um'>): Pie
     };
   });
 }
-/** the slabs of a stack (demo/stack-slabs.json), in the same map */
+/** the slabs of a stack (packages/app/site/stack-slabs.json), in the same map */
 export const piecesOfStack = (s: StackSlabs, cut: Pick<MapOf, 'axis' | 'at_um'>): Piece[] =>
   Object.entries(s.slabs).map(([key, q]) => ({ key, name: key, series: '', line: lineOf(q.mri_to_slab_um, q.box_um, cut) }));
 

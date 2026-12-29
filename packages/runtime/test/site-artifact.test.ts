@@ -99,14 +99,14 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 describe('ORT_PAIRS, the builds the site must carry', () => {
-  it('hold the onnxruntime-web build of demo/vendor/runtime.js (exported U-Nets): every pinned file, one JS/WASM pair', () => {
+  it('hold the onnxruntime-web build of packages/app/site/vendor/runtime.js (exported U-Nets): every pinned file, one JS/WASM pair', () => {
     expect(ORT_PAIRS).toHaveLength(1);
     const [unets] = ORT_PAIRS;
     expect(unets!.dir).toBe(runtimeDir(ORT_ONNX));
     expect(unets!.pins).toBe(ORT_ONNX.files);
     expect([...unets!.js, unets!.wasm].sort()).toEqual(Object.keys(ORT_ONNX.files).sort());
     expect(unets!.js[0]).toBe('ort.webgpu.bundle.min.mjs'); // the module backends/ort.ts imports
-    expect(unets!.notice).toEqual({ file: 'LICENSE', text: `demo/vendor/${ORT_ONNX.licenseFile}` });
+    expect(unets!.notice).toEqual({ file: 'LICENSE', text: `packages/app/site/vendor/${ORT_ONNX.licenseFile}` });
     for (const p of ORT_PAIRS) {
       expect(p.wasm).toMatch(/\.wasm$/);
       expect(fs.existsSync(path.join(REPO, p.notice.text))).toBe(true);

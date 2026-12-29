@@ -1,4 +1,4 @@
-// The featured datasets (issue #289), read from demo/collections/index.json, the list that Explore reads too; the build joins it
+// The featured datasets (issue #289), read from datasets/collections/index.json, the list that Explore reads too; the build joins it
 // from the files in datasets/ (datasets/dataset.schema.json). What only the front page uses is in `front` of each dataset. The file is
 // checked when it is read: a dataset that is hidden or not complete is left out. Pure.
 import { packedHash } from '../../../core/src/shared-view.js';

@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 
-from hwseg.section_transform import Sections
+from allineate.section_transform import Sections
 
 RUNS = os.path.join(os.path.dirname(__file__), "..", "docs", "models", "runs")
 REC = json.load(open(os.path.join(RUNS, "stack", "slabs.json")))

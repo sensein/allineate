@@ -17,8 +17,8 @@ viewer has started (freehand region tracing); collaboration is planned ([roadmap
 - **Modes.** The page is laid out in three modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
-  tools and the regions list; **Review** steps through items with the keyboard. Running models and Python moves into Annotate
-  ([#450](https://github.com/sensein/allineate/issues/450)); until then both are at `?app=workbench`. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
+  tools and the regions list; **Review** steps through items with the keyboard. Models and Python run in Annotate,
+  under **Run**. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
@@ -57,20 +57,17 @@ viewer has started (freehand region tracing); collaboration is planned ([roadmap
 
 ## Models: what is stable and what is experimental
 
-The menu is generated from the model registry, [`demo/models/registry.json`](demo/models/registry.json). The status page
+The menu is generated from the model registry, [`packages/app/site/models/registry.json`](packages/app/site/models/registry.json). The status page
 [`docs/models/STATUS.md`](docs/models/STATUS.md) is generated from the same file, together with the gate results and one
 card per model. A model is **stable** only when every automated gate passes: it covers the whole view, outputs nothing on
 empty, flat, dark or saturated views, stays consistent under brightness / contrast / gamma changes and across pyramid
 levels, and fits a time budget per view. **Experimental** models failed at least one gate, or the gates were not run. They
-are shown only behind "show experimental models", with a warning. **No model is stable today**: the menu shows only "none"
-(and a note pointing to the toggle) until one is. There is no model for vessels or for cortical regions at the moment.
+are listed in **Run** with the words "Experimental. Check every result." **No model is stable today.** There is no model for vessels or for cortical regions at the moment.
 
 | Model | Status | Task | Notes |
 |---|---|---|---|
 | `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
-| `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
-| `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
-| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
+| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Detector trained on synthetic data only (#157), run with ONNX Runtime Web, each plane on its own. On public labeled light-sheet data it finds cells, but its masks are too small; read it as detections. By eye it marks most of the bright cells in the cortex, with marks that are smaller than the cells, and some noise. Gates not run. |
 
 Read "stable" narrowly, once a model passes:
 
@@ -87,9 +84,9 @@ earlier ones of the pilot) are gone, and so are the Neurodesk reference models (
 
 | Area | State | Where |
 |---|---|---|
-| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
+| TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `packages/app/site/` (`registry.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `packages/app/site/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
-| 3-D U-Net baseline | A network (#12) trained on the snapshot bank with rule-made labels. The viewer offers it as an experimental model (`unet3d_tissue`, `unet3d_nuclei`); it was not checked against labels. The training code is no longer in the repository (#646); the card names the last commit with it. | [`unet3d_baseline.md`](docs/models/cards/unet3d_baseline.md) |
+| 3-D U-Net baseline | A network (#12) trained on the snapshot bank with rule-made labels. The viewer offers it as an experimental model (`unet3d_tissue`); it was not checked against labels. The training code is no longer in the repository (#646); the card names the last commit with it. | [`unet3d_baseline.md`](docs/models/cards/unet3d_baseline.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
 | Label schema | Schema v1.4.0 (vector shapes on a plane, with holes and pieces; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
@@ -102,13 +99,13 @@ the page says that detection is unavailable. To run the page from a checkout:
 
 ```bash
 bash scripts/build_neuroglancer.sh            # pinned Neuroglancer build into build/ng-dist (Node >= 22.18; not committed)
-bash scripts/assemble_pages.sh /tmp/site      # demo/ plus Neuroglancer under ng/, with our hook injected
+bash scripts/assemble_pages.sh /tmp/site      # packages/app/site/ and the data in datasets/, plus Neuroglancer under ng/, with our hook injected
 python -m http.server -d /tmp/site 8000       # then open http://localhost:8000
 ```
 
 Use `localhost`: at any other address the page needs https (`docs/dev/DEPLOY.md`, "https").
 
-The Python package and its tests (the package is still named `hwseg`, its pilot name; the project is now `allineate`):
+The Python package and its tests:
 
 ```bash
 uv sync --extra dev && uv run pytest -q       # or: pip install torch (CPU wheel), then pip install -e ".[dev]" and pytest
@@ -119,7 +116,7 @@ JavaScript checks, as in CI ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 ```bash
 npm ci --ignore-scripts    # replaces a symlinked node_modules; on a small-quota scratch see the recipe below
 npm run build && npm run typecheck && npm run lint && npm test
-node demo/test/registry_test.mjs
+node tests/browser/registry_test.mjs
 ```
 
 On a cluster checkout with a small file quota, install `node_modules` in a separate directory and link it, as in the
@@ -143,9 +140,9 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 
 | Path | What |
 |---|---|
-| `demo/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also model weight files, Python demos, golden outputs and browser tests. |
-| `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `demo/`. |
-| `src/hwseg/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
+| `packages/app/site/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also the model registry and Python demos. The browser tests are in `tests/browser/`, and the lists and pictures of the datasets in `datasets/`. |
+| `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `packages/app/site/`. |
+| `src/allineate/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
 | `tests/` | pytest suite, including engine checks and registry / status consistency. |
 | `scripts/` | Build and deploy, model export, golden outputs, model gates, the snapshot bank and the survey. |
 | `bank-manifests/` | Snapshot-bank manifests and splits. |
@@ -168,13 +165,13 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
   green.
 - **Models.** A model is listed as stable only through the registry and the gates (otherwise it is experimental, behind
   the toggle). Add an entry to
-  `demo/models/registry.json` (and credit it in `demo/credits.json`), run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
+  `packages/app/site/models/registry.json` (and credit it in `packages/app/site/credits.json`), run the gates, then run `scripts/model_gates/report.py`. Weights with restrictive licenses
   are not committed. Model cards state the license, training data and limits.
 
 ## License
 
 allineate is licensed under the [Apache License 2.0](LICENSE) (#98): the code, the docs and the hand-written weight files
-in `demo/models/` (the registry gives their license as "same as this repository"). The npm packages and `pyproject.toml`
+in `packages/app/site/models/` (the registry gives their license as "same as this repository"). The npm packages and `pyproject.toml`
 declare `Apache-2.0`.
 
 ## Data and third-party software
@@ -189,7 +186,7 @@ and is not committed.
 The **About** button, in the page's top bar and on the front page, shows the credits in five categories: About (what allineate
 is, how to cite it, the people and the funding), Data (with the ontologies), Models and papers, Software (in the page, for
 training and evaluation, design references and the license files) and AI use. A search looks in all of them, and each one has
-its own address, such as `?about=data`. It renders [`demo/credits.json`](demo/credits.json), the one machine-readable source;
+its own address, such as `?about=data`. It renders [`packages/app/site/credits.json`](packages/app/site/credits.json), the one machine-readable source;
 `tests/test_credits.py` fails when a bundled or vendored package or a registry model has no entry there. To cite
 allineate, use [`CITATION.cff`](CITATION.cff).
 

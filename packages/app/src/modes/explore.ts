@@ -1,6 +1,6 @@
 // Explore mode (issue #150): a browser for DANDI 000108. The list (subjects, samples, stains, key metadata, a thumbnail
 // each) is listed live from the DANDI API (paged and bounded, no credentials or referrer, checked in catalog.ts, kept for
-// the browser session), or from the snapshot demo/catalog.json when the API does not answer. A sample's zarr
+// the browser session), or from the snapshot packages/app/site/catalog.json when the API does not answer. A sample's zarr
 // metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
 // both are kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail comes with the site
@@ -14,7 +14,7 @@
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
 // DOM is built with createElement / textContent only (dom.ts): sample ids, stains and sidecar text are data.
-import { Reader, SlabPictures } from '@hwseg/readers';
+import { Reader, SlabPictures } from '@allineate/readers';
 import { Slab } from '@legacy/zarr.js';
 import {
   blobUrl,
@@ -133,7 +133,7 @@ export interface ExploreApi {
   /** where the viewing layout holds the panel with the settings of the image; the page moves it in */
   /** what the page says about the slab: strips without data, how sure its place is */
   noteSlot: HTMLElement;
-  /** where the information about the open image stands (demo/shell.js, updateInfo) */
+  /** where the information about the open image stands (packages/app/site/shell.js, updateInfo) */
   infoSlot: HTMLElement;
   readonly state: ExploreState;
   show(s: ExploreState): void;
@@ -377,7 +377,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     Object.entries({ dataset, sub: subject, stain: contrast, region, text }).filter(([, v]) => v !== undefined),
   );
   let arrangement: ExploreList = d.arrangement;
-  /** the built-in dataset, and those of demo/collections/index.json with their entries */
+  /** the built-in dataset, and those of datasets/collections/index.json with their entries */
   let datasets: Dataset[] = [BUILT_IN];
   let own: Sample[] = [];
   let others: CatalogSlab[] = [];
@@ -1189,7 +1189,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
-  /** the datasets of demo/collections/index.json; one that cannot be read is left out, and the page says so */
+  /** the datasets of datasets/collections/index.json; one that cannot be read is left out, and the page says so */
   async function loadCollections(): Promise<void> {
     const index = parseIndex(await get('index.json').catch(() => null));
     const more = index.filter((x) => x.id !== BUILT_IN.id && x.entries);

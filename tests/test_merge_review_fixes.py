@@ -1,11 +1,11 @@
-"""hwseg.merge: regressions found in review (coverage conventions, weak-only authors, gold check per view, strokes at
+"""allineate.merge: regressions found in review (coverage conventions, weak-only authors, gold check per view, strokes at
 the grid edge, float tolerance at thresholds, resampling at voxel boundaries, points without a radius, reproducible
 document ids). Each test failed before its fix."""
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-17"
 VOL = L.VolumeRef(shape=(4, 20, 40), voxel_size_um=(1.0, 1.0, 1.0), dandiset="000108", asset="sub-X/x.ome.zarr")

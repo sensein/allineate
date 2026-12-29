@@ -1,5 +1,5 @@
 // The URL hash of a Neuroglancer page is kept from Neuroglancer until the hook has checked it (packages/core/src/hash-gate.ts,
-// issues #69, #120): the hash a page is opened with, and every change after that. The browser side: demo/test/state_guard_test.mjs.
+// issues #69, #120): the hash a page is opened with, and every change after that. The browser side: tests/browser/state_guard_test.mjs.
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -265,8 +265,8 @@ describe('the plain form of an address', () => {
   });
 });
 
-describe('demo/ng-early.js, the script in the page', () => {
-  const source = (s: string) => fs.readFileSync(new URL(`../../../demo/${s}`, import.meta.url), 'utf8');
+describe('packages/app/site/ng-early.js, the script in the page', () => {
+  const source = (s: string) => fs.readFileSync(new URL(`../../../packages/app/site/${s}`, import.meta.url), 'utf8');
   /** a page at `href` that runs `scripts` in turn, as a browser does until stop() */
   const run = (href: string, scripts: string[], w = win(href)) => {
     const body = { text: '', replaceChildren: (p: { textContent: string }) => void (body.text = p.textContent) };

@@ -1,6 +1,6 @@
-// The MRI of the same brain in the space of a slab (issue #306): demo/slab-places.json says where it lies (scripts/slab_places.py), this
+// The MRI of the same brain in the space of a slab (issue #306): packages/app/site/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
-import { grayShader, windowControl, type LayerSpec } from '@hwseg/core';
+import { grayShader, windowControl, type LayerSpec } from '@allineate/core';
 import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];

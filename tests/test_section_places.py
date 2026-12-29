@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import section_places as sp  # noqa: E402
 
-TABLE = json.loads((ROOT / "demo/section-places.json").read_text())
+TABLE = json.loads((ROOT / "packages/app/site/section-places.json").read_text())
 
 
 def test_a_flat_map_gives_its_plane_and_a_bent_one_its_distance():
@@ -63,7 +63,7 @@ def test_the_table_of_the_page():
 
 
 def test_the_map_follows_the_order_of_the_list():
-    order = {e["facts"]["section"]: e["facts"]["order"] for e in json.loads((ROOT / "demo/collections/001762.json").read_text())["entries"]}
+    order = {e["facts"]["section"]: e["facts"]["order"] for e in json.loads((ROOT / "datasets/collections/001762.json").read_text())["entries"]}
     rows = {k: v["order"] for k, v in TABLE["slabs"].items()}
     assert len(set(rows.values())) == len(rows)
     assert {k: int(v) for k, v in rows.items()} == {k: order[sp.whole(k)] for k in rows}

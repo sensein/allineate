@@ -4,7 +4,7 @@
 
 Sections stand in the order of the numbers in their names; at the same number, Nissl first. The positions, what a section shows, and which
 sections have an order in question stand in derivatives/labels/sections.tsv, the table of the labels.
-`--sections FILE` takes that table from a file, before it is uploaded. It reads the public archive only otherwise, writes demo/collections/<dandiset>.json, a small picture of each image, and the name, license and
+`--sections FILE` takes that table from a file, before it is uploaded. It reads the public archive only otherwise, writes datasets/collections/<dandiset>.json, a small picture of each image, and the name, license and
 citation in datasets/<dandiset>.json; then run `npm run format` and `npm run build`. It stops when an image of the table is not in
 the archive or an image of rawbids/ is not in the table.
 The form is described in packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp, imagecodecs.
@@ -33,7 +33,7 @@ from PIL import Image
 
 API = "https://api.dandiarchive.org/api"
 ROOT = Path(__file__).resolve().parent.parent
-OUT, DATASETS = ROOT / "demo" / "collections", ROOT / "datasets"
+OUT, DATASETS = ROOT / "datasets" / "collections", ROOT / "datasets"
 STAINS = {"nissl": "Nissl"}
 
 

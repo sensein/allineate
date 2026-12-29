@@ -3,7 +3,7 @@
     python scripts/make_watershed_cases.py packages/runtime/test/fixtures/watershed_ift_cases.json
 
 Small random 3D cost arrays (uint16; few levels, so ties are common, and smooth fields) with object and background markers,
-and scipy's labels for them. The U-Net nuclei decoder (hwseg.evaluate.targets.decode_instances, issue #12) floods with
+and scipy's labels for them. The U-Net nuclei decoder (allineate.evaluate.targets.decode_instances, issue #12) floods with
 watershed_ift, whose results depend on its exact queue order and neighbor offsets; the port reproduces them."""
 from __future__ import annotations
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Where slabs lie along the cut, for the order of the list in Explore (issue #272): demo/positions.json.
+"""Where slabs lie along the cut, for the order of the list in Explore (issue #272): packages/app/site/positions.json.
 
 From the joint fit of all slabs of MITU01 to its MRI (docs/models/STACK.md): the height of a slab's plane along the axis of the
 block, in um from the first slab. A slab placed by its neighbors only is `assumed`. Held-out slabs have no fit and are not listed.
 
-    python3 scripts/build_positions.py demo/positions.json demo/slab-frames.json
+    python3 scripts/build_positions.py packages/app/site/positions.json packages/app/site/slab-frames.json
 
 The second file is for the review of structures (issue #288): for each slab its place, and what a step along x, y and z of its image is in the
 brain (right, front, up).

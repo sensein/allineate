@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Where the MRI of the same brain lies in the space of each slab -> demo/slab-places.json, which the views of a slab read (issue #306).
+"""Where the MRI of the same brain lies in the space of each slab -> packages/app/site/slab-places.json, which the views of a slab read (issue #306).
 
   python scripts/slab_places.py
   python scripts/slab_places.py --moves    only lays the later moves on the file that is there; needs no archive
-  python scripts/slab_places.py --map      only makes the map again: the order and the box of each slab, and demo/slab-map.webp
+  python scripts/slab_places.py --map      only makes the map again: the order and the box of each slab, and packages/app/site/slab-map.webp
 
-Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.json. When the fit is repeated, run it again: the file says
+Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and packages/app/site/assets.json. When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
 state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
 places, and how far the slab is moved down there.
-For the map (packages/app/src/compare/piece-map.ts) each slab has its `order` along the brain, that of demo/positions.json as in the list of
-Explore, and the box of its tissue in the space of its first matrix, from demo/stack-slabs.json. The map is a cut through the MRI.
+For the map (packages/app/src/compare/piece-map.ts) each slab has its `order` along the brain, that of packages/app/site/positions.json as in the list of
+Explore, and the box of its tissue in the space of its first matrix, from packages/app/site/stack-slabs.json. The map is a cut through the MRI.
 `moved_mm` lists the strips of a stain that the files put elsewhere than the corrected places have them. Needs the archive for the stated places.
 """
 
@@ -27,11 +27,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
 MOVES = "docs/models/runs/stack/moves.json"  # later places of 49 slabs, the ones that the labels and the stacked overview use
-OUT = ROOT / "demo" / "slab-places.json"
+OUT = ROOT / "packages" / "app" / "site" / "slab-places.json"
 MRI = {
     "name": "MRI of the same brain (DANDI:000026)",
     "url": "https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:",
@@ -101,8 +101,8 @@ def move(data):
 
 def with_map(data):
     """The order of the slabs along the brain, and the box of the tissue of each; then the cut through the MRI."""
-    stack = json.loads((ROOT / "demo" / "stack-slabs.json").read_text())["slabs"]
-    along = json.loads((ROOT / "demo" / "positions.json").read_text())["subjects"]["MITU01"]
+    stack = json.loads((ROOT / "packages/app/site" / "stack-slabs.json").read_text())["slabs"]
+    along = json.loads((ROOT / "packages/app/site" / "positions.json").read_text())["subjects"]["MITU01"]
     at = {k: v[0] for k, v in along.items()}
     # one without a position stands behind the slab of the same number
     row = sorted(data["slabs"], key=lambda k: (at.get(k.split()[0], at.get(re.match(r"\d+", k)[0], 0)), k.split()[0] not in at, k))
@@ -153,7 +153,7 @@ def place(entry, strip_number):
         return None, []
     m = json.loads(best)
     out = {strip_number[z] for z, t in zip(entry["strips"], text, strict=True) if t != best}
-    # A strip whose file states 1 um has a matrix of another scale. The page gives it the voxel size of the others (demo/zarr.js), so what
+    # A strip whose file states 1 um has a matrix of another scale. The page gives it the voxel size of the others (packages/app/site/zarr.js), so what
     # counts is where its middle comes out then.
     size = None
     for z, q in zip(entry["strips"], ms, strict=True):
@@ -211,7 +211,7 @@ def main():
     if "--map" in sys.argv[1:]:
         return write(with_map(json.loads(OUT.read_text())))
     fit = json.loads((ROOT / FIT).read_text())
-    assets = {a["zarr"]: a for a in json.loads((ROOT / "demo" / "assets.json").read_text())}
+    assets = {a["zarr"]: a for a in json.loads((ROOT / "packages" / "app" / "site" / "assets.json").read_text())}
     sessions = {}
     for a in assets.values():
         if a["sub"] == "MITU01":
@@ -242,7 +242,7 @@ def main():
             elif s["shown"] and sample in DOUBT:
                 row["doubt"] = DOUBT[sample]
     # With the corrected places on screen (docs/models/STRIPS.md) all stains stand where one of them is stated, moved down the page a little
-    table = json.loads((ROOT / "demo" / "joins.json").read_text())
+    table = json.loads((ROOT / "packages" / "app" / "site" / "joins.json").read_text())
     for key, row in slabs.items():
         sample, session = key.split()
         name = f"MITU01/{session}/{sample}"

@@ -1,6 +1,6 @@
 // A raw volume (one pyramid level): a little-endian float32 array of log(I+1), (z, y, x), fetched once from the site. For fixed
 // inputs that do not come from DANDI: the browser parity test of exported networks feeds the patches its PyTorch reference ran on
-// (demo/test/onnx_parity_test.mjs), and benchmarks can use fixed data. Only same-origin URLs are read, so a shared link cannot
+// (tests/browser/onnx_parity_test.mjs), and benchmarks can use fixed data. Only same-origin URLs are read, so a shared link cannot
 // make the page fetch from another host through this source.
 
 export interface RawSpec {

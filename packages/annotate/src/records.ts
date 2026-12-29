@@ -92,7 +92,7 @@ function joinFields(a: Record<string, unknown>, b: Record<string, unknown>): Rec
 /**
  * One record from two copies of it. They differ when one was saved without names, or lost the text that no longer stands: then, field by
  * field, a name goes before "anonymous" (`by`, `author`, `from.annotator`), a value before none, and else the larger one, whatever the order.
- * If even their times differ, the earlier one is taken whole. hwseg.labels join_records does the same (tests/fixtures/history/join.json)
+ * If even their times differ, the earlier one is taken whole. allineate.labels join_records does the same (tests/fixtures/history/join.json)
  */
 export function sameRec(a: Rec, b: Rec): Rec {
   if (a.at !== b.at) return cmp(a.at, b.at) < 0 ? a : b;

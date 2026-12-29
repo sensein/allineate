@@ -202,7 +202,7 @@ needs a host and a domain; the opaque-origin frame gives the same isolation from
   picks the DZI level from the zoom, so MicroDraw shows "the current level" without being told, the way Neuroglancer
   picks a level from its own zoom.
 - **Display window.** Tiles are 8-bit, windowed in the page with the same formula as the Neuroglancer shader
-  (`NG_SHADER` in `demo/ng-state.js`: log window lo/hi, contrast, brightness, gamma), with the values of the image layer's
+  (`NG_SHADER` in `packages/app/site/ng-state.js`: log window lo/hi, contrast, brightness, gamma), with the values of the image layer's
   shader controls. With several channels (#52), the visible channels are composited in their colors with additive
   blending, as Neuroglancer shows them. A window change gives the tile source a new key, so OpenSeadragon refetches.
 - **Neighbors.** MicroDraw's slices are a list of tile sources. The host gives the displayed plane and `n` planes on each
@@ -265,7 +265,7 @@ viewers are visible, the one under the pointer leads.
 
 ## 9. Annotations: mapping, rasterizing, import, export, project file
 
-- **One source of truth: the label document** (`hwseg.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
+- **One source of truth: the label document** (`allineate.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
   regions of its planes; it does not store anything itself.
 - **Region to annotation.** Each MicroDraw region becomes one or more `polygon` annotations with `id = "md-" + uid`,
   `class` from the region's label name (the host's label set is built from the schema's classes for the chosen task, with
@@ -323,7 +323,7 @@ A throwaway test page (kept outside the repo) served from the assembled site
 (`main`, pinned Neuroglancer 547848a) and driven by Playwright in a Slurm job (headless Chromium, software WebGPU, 1440 x 900,
 device scale factor 1):
 
-- The parent page opens the stitched slab of MITU01, YO, sample 90 with the demo's own reader (`demo/zarr.js`) and answers
+- The parent page opens the stitched slab of MITU01, YO, sample 90 with the demo's own reader (`packages/app/site/zarr.js`) and answers
   tile requests for plane `z = floor(Z / 2)` as the DZI pyramid of section 6 (square pixels, levels from the zarr pyramid,
   window lo 4, hi 9 as the shader's defaults), sending `ImageBitmap`s over a `MessageChannel`.
 - The frame is `<iframe sandbox="allow-scripts">` with the CSP of section 10, loading MicroDraw's vendored OpenSeadragon
@@ -385,7 +385,7 @@ vector editing is needed (#19 questionnaire).
    to zarr level mapping, square-pixel row resampling, edge tiles, window formula equal to `NG_SHADER` on a grid of values;
    a Playwright test that opens `virtual/dzi/<id>/image.dzi` in OpenSeadragon on the same origin.
 2. **Frame and protocol** (`packages/app/src/microdraw/`): message schemas and validation (pure), the shell side (port,
-   tile requests, view sync through `ViewerCore`), the vendored client-only MicroDraw build under `demo/vendor/microdraw/`
+   tile requests, view sync through `ViewerCore`), the vendored client-only MicroDraw build under `packages/app/site/vendor/microdraw/`
    with `LICENSE.md`, the commit and SHA-256s. Acceptance: message validators reject oversize and malformed messages
    (unit); in Playwright the frame's origin is `null`, it cannot read `parent.document`, `localStorage` or fetch, and no
    `securitypolicyviolation` other than the expected blocked fetch occurs.

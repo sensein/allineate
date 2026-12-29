@@ -1,6 +1,6 @@
 // Images that are open together (issue #242): the lines of the list, and how a link or project file names them.
 import { describe, expect, it } from 'vitest';
-import { fileNgState, SAME, type BesideImage, type FileRef, type VolumeInfo, type ZarrPart } from '@hwseg/core';
+import { fileNgState, SAME, type BesideImage, type FileRef, type VolumeInfo, type ZarrPart } from '@allineate/core';
 import { describe as described, readSpec, specOf } from '../src/image-spec.js';
 import { besideLayers, shortNames } from '../src/layer-list.js';
 import { ownImage } from '../src/own-image.js';

@@ -152,7 +152,7 @@
  "history": [
   {
    "author": "annotator-a",
-   "content_hash": "3fd74a99d477e2fc7730df38e625c0233b35b085e78a07f32cfc9b184f22cb70",
+   "content_hash": "bc1043bde01af9d6035c83c655245c8ee4b4df42836060571daa3ad9978df8f5",
    "date": "2026-12-15T12:00:00Z",
    "message": "first commit",
    "number": 1,
@@ -334,15 +334,15 @@
    "tool_version": "3.0.10"
   }
  ],
- "schema": "hwseg.labels",
+ "schema": "allineate.labels",
  "schema_version": "1.1.0",
  "version": {
   "author": "annotator-b",
-  "content_hash": "80bc3c2bd9fc6aadf9333ad529c8898fdfc1191b18aa9ba1f7aed8a2599e40a1",
+  "content_hash": "0d6a6e808615240126f70fa79c47e0dde3632998e4f67bb054637b50bab8036d",
   "date": "2026-12-16T12:00:00Z",
   "message": "second commit",
   "number": 2,
-  "parent": "3fd74a99d477e2fc7730df38e625c0233b35b085e78a07f32cfc9b184f22cb70"
+  "parent": "bc1043bde01af9d6035c83c655245c8ee4b4df42836060571daa3ad9978df8f5"
  },
  "volume": {
   "asset": "legacy-fixture",

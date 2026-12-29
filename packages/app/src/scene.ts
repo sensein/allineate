@@ -1,8 +1,18 @@
 // A scene file: a view that the makers of a dataset saved from Neuroglancer (issue #242), which puts several of its images together: a whole
 // hemisphere and finer and finer scans inside it. It is a file of the archive, so nothing in it is trusted: the page takes the ids of
 // Zarrs, numbers and short texts out of it, and builds its own view. Addresses, shaders and settings of the file are never loaded. Pure.
-import { applied, besideName, inverse, ZARR_BASE, zarrIdOf, type Affine, type DataType, type FileRef, type VolumeInfo } from '@hwseg/core';
-import type { ScenePlace } from '@hwseg/readers';
+import {
+  applied,
+  besideName,
+  inverse,
+  ZARR_BASE,
+  zarrIdOf,
+  type Affine,
+  type DataType,
+  type FileRef,
+  type VolumeInfo,
+} from '@allineate/core';
+import type { ScenePlace } from '@allineate/readers';
 
 type Three = [number, number, number];
 export interface SceneImage {

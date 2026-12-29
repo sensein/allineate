@@ -1,11 +1,11 @@
-// demo/test/failed_requests.mjs (issue #414): which answers to the requests of a page fail a browser test. An error of the data archive's
+// tests/browser/failed_requests.mjs (issue #414): which answers to the requests of a page fail a browser test. An error of the data archive's
 // server that the page read again does not; everything else of 400 or more does.
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 type Watch = (target: EventEmitter, problems: string[], options?: { tag?: string; skip?: (r: { url(): string }) => boolean }) => void;
-const file = fileURLToPath(new URL('../../../demo/test/failed_requests.mjs', import.meta.url));
+const file = fileURLToPath(new URL('../../../tests/browser/failed_requests.mjs', import.meta.url));
 const { failedRequests, listProblems, ARCHIVE } = (await import(/* @vite-ignore */ file)) as {
   failedRequests: Watch;
   listProblems: (problems: string[]) => string;

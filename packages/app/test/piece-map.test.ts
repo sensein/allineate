@@ -6,7 +6,7 @@ import { lineOf, pieceNear, piecesOf, piecesOfStack, stepFrom } from '../src/com
 import { apply, mriFor, pieceOf, type Affine, type Beside, type SlabGrid, type SlabPlaces } from '../src/compare/slab-mri.js';
 import { defaultSets, fitTo, setName } from '../src/compare/view-set.js';
 
-const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../demo/${f}`, import.meta.url), 'utf8')) as T;
+const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../site/${f}`, import.meta.url), 'utf8')) as T;
 const sections = file<SlabPlaces>('section-places.json');
 const stack = file<StackSlabs>('stack-slabs.json');
 const cut = sections.map!;

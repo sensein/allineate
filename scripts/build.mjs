@@ -1,11 +1,11 @@
-// Build the migrated TypeScript modules (packages/*) into the plain ES modules the demo pages load (demo/*.js), and bundle the
-// third-party modules the pages run (npm dependencies) into demo/vendor/*.js. Joins the dataset files (datasets/*.json) into the list
-// the pages read, demo/collections/index.json (scripts/datasets.mjs).
-//   npm run build          write demo/<module>.js, demo/vendor/* and demo/collections/index.json
+// Build the migrated TypeScript modules (packages/*) into the plain ES modules the demo pages load (packages/app/site/*.js), and bundle the
+// third-party modules the pages run (npm dependencies) into packages/app/site/vendor/*.js. Joins the dataset files (datasets/*.json) into the list
+// the pages read, datasets/collections/index.json (scripts/datasets.mjs).
+//   npm run build          write packages/app/site/<module>.js, packages/app/site/vendor/* and datasets/collections/index.json
 // The outputs are not in the repository (.gitignore): scripts/assemble_pages.sh builds them for the site, and the tests that load
 // them need a build first. A file whose text is the same is not written again.
-// Imports of '@legacy/<file>.js' (pilot modules not migrated yet) stay imports of demo/<file>.js, written relative to
-// each output file (./<file>.js for outputs in demo/).
+// Imports of '@legacy/<file>.js' (pilot modules not migrated yet) stay imports of packages/app/site/<file>.js, written relative to
+// each output file (./<file>.js for outputs in packages/app/site/).
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,38 +15,38 @@ import { joinDatasets, LIST, readDatasets } from './datasets.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** source module -> generated demo module (ES module; `{ out, format: 'iife' }` for a classic script) */
 const MODULES = {
-  'packages/models/src/registry.ts': 'demo/registry.js',
-  'packages/runtime/src/browser.ts': 'demo/runtime.js',
-  'packages/runtime/src/worker.ts': 'demo/runtime-worker.js',
-  'packages/annotate/src/trace.ts': 'demo/trace.js',
-  'packages/annotate/src/tags.ts': 'demo/tags.js',
-  'packages/annotate/src/labels.ts': 'demo/labels.js',
-  'packages/annotate/src/proposals.ts': 'demo/proposals.js',
-  'packages/annotate/src/python-run.ts': 'demo/python-run.js',
-  'packages/annotate/src/comments.ts': 'demo/comments.js',
-  'packages/annotate/src/project.ts': 'demo/project.js',
-  'packages/app/src/review-panel.ts': 'demo/review.js',
-  'packages/app/src/share-dialog.ts': 'demo/share.js',
-  'packages/core/src/ng-state.ts': 'demo/ng-state.js',
-  'packages/core/src/index.ts': 'demo/core.js',
-  'packages/core/src/sw.ts': 'demo/sw.js',
-  'packages/core/src/illumination.ts': 'demo/illumination.js',
-  'packages/core/src/csp.ts': 'demo/csp.js',
-  'packages/app/src/modes/index.ts': 'demo/modes.js',
-  'packages/core/src/page-token.ts': { out: 'demo/ng-token.js', format: 'iife' },
-  'packages/core/src/ng-early.ts': { out: 'demo/ng-early.js', format: 'iife' },
-  'packages/app/src/front/start.ts': { out: 'demo/start.js', format: 'iife' },
-  'packages/app/src/front/index.ts': 'demo/front.js',
-  'packages/app/src/channels.ts': 'demo/channels.js',
-  'packages/readers/src/index.ts': 'demo/readers.js',
-  'packages/app/src/image.ts': 'demo/image.js',
-  'packages/app/src/open-data.ts': 'demo/open-data.js',
-  'packages/readers/src/worker.ts': 'demo/reader-worker.js',
-  'packages/app/src/regions/index.ts': 'demo/regions.js',
-  'packages/app/src/warnings.ts': 'demo/warnings.js',
-  'packages/app/src/compare/index.ts': 'demo/views.js',
-  'packages/app/src/compare/piece-map.ts': 'demo/piece-map.js',
-  'packages/app/src/compare/set-bar.ts': 'demo/view-sets.js',
+  'packages/models/src/registry.ts': 'packages/app/site/registry.js',
+  'packages/runtime/src/browser.ts': 'packages/app/site/runtime.js',
+  'packages/runtime/src/worker.ts': 'packages/app/site/runtime-worker.js',
+  'packages/annotate/src/trace.ts': 'packages/app/site/trace.js',
+  'packages/annotate/src/tags.ts': 'packages/app/site/tags.js',
+  'packages/annotate/src/labels.ts': 'packages/app/site/labels.js',
+  'packages/annotate/src/proposals.ts': 'packages/app/site/proposals.js',
+  'packages/annotate/src/python-run.ts': 'packages/app/site/python-run.js',
+  'packages/annotate/src/comments.ts': 'packages/app/site/comments.js',
+  'packages/annotate/src/project.ts': 'packages/app/site/project.js',
+  'packages/app/src/review-panel.ts': 'packages/app/site/review.js',
+  'packages/app/src/share-dialog.ts': 'packages/app/site/share.js',
+  'packages/core/src/ng-state.ts': 'packages/app/site/ng-state.js',
+  'packages/core/src/index.ts': 'packages/app/site/core.js',
+  'packages/core/src/sw.ts': 'packages/app/site/sw.js',
+  'packages/core/src/illumination.ts': 'packages/app/site/illumination.js',
+  'packages/core/src/csp.ts': 'packages/app/site/csp.js',
+  'packages/app/src/modes/index.ts': 'packages/app/site/modes.js',
+  'packages/core/src/page-token.ts': { out: 'packages/app/site/ng-token.js', format: 'iife' },
+  'packages/core/src/ng-early.ts': { out: 'packages/app/site/ng-early.js', format: 'iife' },
+  'packages/app/src/front/start.ts': { out: 'packages/app/site/start.js', format: 'iife' },
+  'packages/app/src/front/index.ts': 'packages/app/site/front.js',
+  'packages/app/src/channels.ts': 'packages/app/site/channels.js',
+  'packages/readers/src/index.ts': 'packages/app/site/readers.js',
+  'packages/app/src/image.ts': 'packages/app/site/image.js',
+  'packages/app/src/open-data.ts': 'packages/app/site/open-data.js',
+  'packages/readers/src/worker.ts': 'packages/app/site/reader-worker.js',
+  'packages/app/src/regions/index.ts': 'packages/app/site/regions.js',
+  'packages/app/src/warnings.ts': 'packages/app/site/warnings.js',
+  'packages/app/src/compare/index.ts': 'packages/app/site/views.js',
+  'packages/app/src/compare/piece-map.ts': 'packages/app/site/piece-map.js',
+  'packages/app/src/compare/set-bar.ts': 'packages/app/site/view-sets.js',
 };
 
 // Third-party code the pages run, bundled from npm (issue #70, docs/security/REVIEW.md M4). `npm ci` checks each package
@@ -54,39 +54,39 @@ const MODULES = {
 // from a CDN. `license` is copied next to it from the package.
 /** generated vendor module -> npm package, the ES module entry that re-exports it, and its license file */
 const VENDOR = {
-  'demo/vendor/fzstd.js': { pkg: 'fzstd', entry: "export * from 'fzstd';", license: 'LICENSE' },
+  'packages/app/site/vendor/fzstd.js': { pkg: 'fzstd', entry: "export * from 'fzstd';", license: 'LICENSE' },
   // image formats (issue #269): the reader worker imports each when a file needs it (vendorExternal). `includes`: packages bundled with
   // it; their licenses are appended to its own
-  'demo/vendor/geotiff.js': {
+  'packages/app/site/vendor/geotiff.js': {
     pkg: 'geotiff',
     entry: "export { GeoTIFF, getDecoder } from 'geotiff';",
     license: 'LICENSE',
     includes: ['@petamoriken/float16', 'lerc', 'pako', 'parse-headers', 'quick-lru', 'web-worker', 'xml-utils', 'zstddec'],
   },
-  'demo/vendor/fflate.js': { pkg: 'fflate', entry: "export { Unzlib } from 'fflate';", license: 'LICENSE' },
-  'demo/vendor/jpeg-js.js': {
+  'packages/app/site/vendor/fflate.js': { pkg: 'fflate', entry: "export { Unzlib } from 'fflate';", license: 'LICENSE' },
+  'packages/app/site/vendor/jpeg-js.js': {
     pkg: 'jpeg-js',
     entry: "import jpeg from 'jpeg-js';\nexport const decode = jpeg.decode;",
     license: 'LICENSE',
   },
 };
 
-const DEMO = path.join(ROOT, 'demo');
+const DEMO = path.join(ROOT, 'packages/app/site');
 
-/** '@legacy/<file>' -> the pilot module demo/<file>, as a relative import from the output's own directory */
+/** '@legacy/<file>' -> the pilot module packages/app/site/<file>, as a relative import from the output's own directory */
 const legacyExternal = (outAbs) => ({
   name: 'legacy-external',
   setup(b) {
     b.onResolve({ filter: /^@legacy\// }, (args) => {
       const target = path.join(DEMO, args.path.slice('@legacy/'.length));
-      if (!target.startsWith(DEMO + path.sep)) throw new Error(`${args.path}: outside demo/`);
+      if (!target.startsWith(DEMO + path.sep)) throw new Error(`${args.path}: outside packages/app/site/`);
       const rel = path.relative(path.dirname(outAbs), target).split(path.sep).join('/');
       return { path: rel.startsWith('../') ? rel : './' + rel, external: true };
     });
   },
 });
 
-/** npm packages that VENDOR bundles stay imports of demo/vendor/<name>.js: loaded by the browser when they are needed */
+/** npm packages that VENDOR bundles stay imports of packages/app/site/vendor/<name>.js: loaded by the browser when they are needed */
 const vendorExternal = (outAbs) => ({
   name: 'vendor-external',
   setup(b) {

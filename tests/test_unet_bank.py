@@ -7,15 +7,15 @@ import pathlib
 import numpy as np
 import pytest
 
-from hwseg import snapshot as S
-from hwseg.evaluate import bank as D
-from hwseg.evaluate import metrics as M
-from hwseg.evaluate import normalize as N
-from hwseg.evaluate import targets as T
-from hwseg.evaluate import voxels as DE
+from allineate import snapshot as S
+from allineate.evaluate import bank as D
+from allineate.evaluate import metrics as M
+from allineate.evaluate import normalize as N
+from allineate.evaluate import targets as T
+from allineate.evaluate import voxels as DE
 
 torch = pytest.importorskip("torch")
-from hwseg.evaluate import unet as MD  # noqa: E402
+from allineate.evaluate import unet as MD  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "bank-manifests" / "v1" / "manifest.csv.gz"
@@ -155,7 +155,7 @@ def ybank(tmp_path_factory):
     """Real manifest rows of one YO train acquisition and the two YO held-out acquisitions (centre 0 of cortex, edge
     and empty, levels 0-6), with synthetic views: tissue (log intensity ~6) for x < 64, background (~2) beyond, and
     bright blobs in the tissue at levels whose voxel is <= 5.25 um."""
-    from hwseg import snapshot as S
+    from allineate import snapshot as S
     rows = S.read_manifest_csv_gz(MANIFEST)
     shards = ("shards/shard-0029.npz", "shards/shard-0035.npz", "shards/shard-0032.npz")
     keep = [r for r in rows if r["shard"] in shards and r["center_index"] == "0" and r["tissue"] in
@@ -206,14 +206,14 @@ def test_rule_targets_on_synthetic_views(ybank):
     assert dist.max() == pytest.approx(1.0, abs=1e-3) and dist.min() == 0 and not dist[arrays["nuc_fg"] == 0].any()
     sp = D.spacing_of(ds.rows[fine])
     dec = T.decode_instances(arrays["nuc_fg"].astype(np.float32), dist, sp)
-    from hwseg.labels import instance_agreement
+    from allineate.labels import instance_agreement
     assert instance_agreement(arrays["nuc_inst"], dec)["f1"] > 0.8                   # the decoder inverts the targets
     coarse = [j for j, r in enumerate(ds.rows) if r["level"] == "4"][0]
     assert ds.view_targets(coarse)[1]["w_nuc"] == 0.0                                 # 39 um voxels: outside the rule
 
 
 def test_policy_weight_matches_label_library():
-    from hwseg import labels as L
+    from allineate import labels as L
     doc = L.LabelDocument(L.VolumeRef(shape=(2, 2, 2), voxel_size_um=[1, 1, 1], origin_um=[0, 0, 0], level=0))
     pol = L.PseudoLabelPolicy(min_confidence=0.3, exclude_tools=frozenset({"bad"}))
     for prov in ({"source": "program", "tool": "t"}, {"source": "pseudo", "tool": "cellpose", "confidence": 0.5},
@@ -246,8 +246,8 @@ def test_settings_take_a_run_and_refuse_typos(monkeypatch):
     for bad in ("data.levls=[3]", "levels", "data.case=nope", "data.norm=none", "data.nuclei_rule={kapa: 1}", "data.dense=[vessels]"):
         with pytest.raises(ValueError):
             D.settings(None, [bad])
-    monkeypatch.delenv("HWSEG_WORK", raising=False)
-    with pytest.raises(ValueError, match="HWSEG_WORK"):
+    monkeypatch.delenv("ALLINEATE_WORK", raising=False)
+    with pytest.raises(ValueError, match="ALLINEATE_WORK"):
         D.build(D.settings(), "heldout_slab")
 
 

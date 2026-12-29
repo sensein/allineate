@@ -53,7 +53,7 @@
       "url": "https://dandiarchive.org/dandiset/000108/draft/files?location=derivatives"
     },
     "facts_from": {
-      "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: demo/stack-slabs.json, the slabs in any of the three stacked volumes",
+      "text": "MagneticFieldStrength 7 in the sidecar of the MRI. 102 slabs: packages/app/site/stack-slabs.json, the slabs in any of the three stacked volumes",
       "samples": "derivatives/allineate, sample-hemisphere",
       "bytes": "Size of the MRI and of the three stacked volumes, DANDI API, 2026-12-27",
       "voxel": "OME-Zarr metadata of the MRI and the stacks",

@@ -16,7 +16,7 @@ designed for these stains, and agreement among them is consistency, not validati
    (hand-written), with `tool`, `tool_version` and `params`. They may be used as training targets only.
 2. **Weighted, never equal to human labels.** In the loss each voxel is weighted by
    `source_weight[source] x confidence` (confidence only if given). Starting weights: human 1.0, consensus 1.0,
-   pseudo 0.25, program 0.1 (`hwseg.labels.PseudoLabelPolicy`). Weights, a confidence floor and per-tool exclusion are
+   pseudo 0.25, program 0.1 (`allineate.labels.PseudoLabelPolicy`). Weights, a confidence floor and per-tool exclusion are
    hyper-parameters tuned by nested, subject-grouped CV against human labels on training subjects; the tuned values and
    the objective are recorded in the training run's provenance.
 3. **Human labels win.** Where any human or consensus label exists, including `ignore` and `unknown`, weak labels at
@@ -28,7 +28,7 @@ designed for these stains, and agreement among them is consistency, not validati
    later model only if the gold-set result of the later model is reported against a model trained without them.
 6. **Excluded by default where known to fail**: regions a human marked `ignore`, and views whose stain or level is
    outside a tool's documented range (recorded per tool in its model card) get weight 0 unless a run states otherwise.
-   (The `ignore` part is enforced by `hwseg.labels`; the stain/level range check belongs to the training pipeline, #11.)
+   (The `ignore` part is enforced by `allineate.labels`; the stain/level range check belongs to the training pipeline, #11.)
 
 ## Consequences
 

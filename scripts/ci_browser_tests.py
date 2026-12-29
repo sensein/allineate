@@ -20,12 +20,12 @@ import sys
 SAFE = (
     ("docs/", (".md", ".png", ".jpg", ".svg")),  # not the data: a browser test reads docs/models/runs/stack/slabs.json
     ("docs/design/", (".html", ".css")),  # sketches of the page
-    ("src/hwseg/", (".py",)),
+    ("src/allineate/", (".py",)),
     ("tests/", (".py",)),
 )
 SAFE_FILES = ("README.md", "CONTRIBUTING.md")
-ON_THE_SITE = ("src/hwseg/labels.py",)  # by scripts/sync_browser_py.sh
-IN_A_TEST = ("src/hwseg/merge.py",)  # demo/test/project_edit_test.mjs merges two files with it, and opens the result
+ON_THE_SITE = ("src/allineate/labels.py",)  # by scripts/sync_browser_py.sh
+IN_A_TEST = ("src/allineate/merge.py",)  # tests/browser/project_edit_test.mjs merges two files with it, and opens the result
 
 
 def is_safe(name: str) -> bool:
