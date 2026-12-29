@@ -12,7 +12,7 @@ not the node. What is flagged:
 * compute and login node names: "node" or "login" followed by three to five digits, also as a Slurm node list
   ("node[" then digits);
 * a PI's own Slurm partition, `pi_<user name>`, where a partition is named (`-p`, `--partition`, `SLURM_JOB_PARTITION`,
-  `"partition":`, `PARTITIONS=`): write `pi_<name>`, or `pi_*` as run records do (src/allineate/slurm.py);
+  `"partition":`, `PARTITIONS=`): write `pi_<name>`, or `pi_*` as run records do (sensein/anyzoom src/anyzoom/checks/slurm.py);
 * user names from a private list, as whole words in any case, when a list is given: PERSONAL_NAMES (names separated by
   commas, semicolons or new lines) and PERSONAL_NAMES_FILE (a file, one name per line, `#` starts a comment). Entries
   shorter than three characters are ignored. A finding names the entry's number in the list, never the name, since CI

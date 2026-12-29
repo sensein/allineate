@@ -23,7 +23,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
    waits for it any more. The `onnx` block is checked again in the worker (`checkSpec`): whole tile sizes with
    core + 2 halo <= 1024, bounded multiples and z context, and decode channels that index `outputs`.
 3. **Normalization**: `(log(I + 1) - center) / scale` with the source's acquisition reference, a port of
-   `allineate.evaluate.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
+   `anyzoom.checks.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
    range of the tissue above it, scale at least 0.1), computed once per source on level 5 (or the coarsest level, or a
    finer one when level 5 has more than 16 M voxels). A run can carry its own `norm` instead (the parity test does).
 4. **Tiles**: each tile reads its 128 x 128 box on the whole slab, pads it at the high end by repeating edges to the
@@ -38,7 +38,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
 
 ### The instance decoder matches allineate exactly
 
-`allineate.evaluate.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
+`anyzoom.checks.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
 cost image: its arcs weigh the absolute difference of the costs of two neighbors (not the cost itself), its queue takes
 object markers before background markers and is last-in-first-out for objects, and its neighbors are flat offsets
 (+-1, +-width, +-plane) that wrap across rows and planes. The background is a marker of its own, so foreground voxels it
@@ -187,7 +187,7 @@ Chromium's outputs with and without the rewrite are identical. Not checked: Fire
 ## Parity with PyTorch (Chromium)
 
 `demo/test/onnx_parity_test.mjs` runs the network through the runtime in headless Chromium on fixed patches and compares
-with PyTorch (`scripts/onnx_parity_golden.py`, run `unet3d-inlog` as regenerated on 2026-12-20, checkpoint 3000, torch
+with PyTorch (`scripts/snapshots/onnx_parity_golden.py` in sensein/anyzoom, run `unet3d-inlog` as regenerated on 2026-12-20, checkpoint 3000, torch
 2.15 on the CPU). Patches: the first held-out-subject snapshot-bank view of YO level 0, NN level 1, LEC level 2 and YO
 level 4 (16 x 128 x 128 each, normalized with their acquisition's reference). Runs: the whole patch in one tile (`patch`);
 40-voxel cores with 12-voxel halos on planes 1-14 (16 tiles, edge padding in z, y and x, feather blending; `tiled`), run
@@ -216,7 +216,7 @@ from buffer" (Slurm job 33849525). The benchmark's smaller entry tiles did run t
 never takes this path: on a software adapter it runs WASM.
 
 **Not run in CI.** CI runs neither this test nor `runtime_test.mjs` with `PARTS=onnx`. The weights are now hosted, but
-this test needs the PyTorch references (44 MB from `scripts/onnx_parity_golden.py` and the run's checkpoint, neither
+this test needs the PyTorch references (44 MB from `scripts/snapshots/onnx_parity_golden.py` in sensein/anyzoom and the run's checkpoint, neither
 hosted), and headless Chromium may not be able to download from the Hub: on ORCD nodes its `fetch` of the pinned URL gets
 HTTP 405 while `curl` gets the file (2026-12-20), so these runs answer the downloads from local copies. The test is
 listed as manual in `demo/test/slurm-only.txt`. What CI runs for this backend is
@@ -316,7 +316,7 @@ registry's Hugging Face files; `WEIGHTS` (optional) points at local copies of th
 ```bash
 # PyTorch references (CPU, a few minutes). RUN_DIR holds the
 # run's config.yaml and checkpoints/, and onnx/unet3d.onnx.json for the files' hashes (the Hub's, for the hosted files)
-PYTHONPATH=src python scripts/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
+PYTHONPATH=src python scripts/snapshots/onnx_parity_golden.py <RUN_DIR of unet3d-inlog> <golden dir>
 export GOLDEN=<golden dir> WEIGHTS=<dir with the Hub's unet3d.onnx and unet3d.fp16.onnx> PLAYWRIGHT_BROWSERS_PATH=<browsers>
 # parity (WebGPU + WASM) and benchmarks on an L40S; the same on a CPU node (SwiftShader adapter -> WASM); with SITE
 # (an assembled site) also onnx_csp_test.mjs on the PyTorch references (EPS=auto)

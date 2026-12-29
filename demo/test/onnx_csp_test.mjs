@@ -17,7 +17,7 @@
 // CI runs it (issue #109) on the committed reference, demo/test/onnx_csp/ (one 4 x 64 x 64 crop of a parity patch and ONNX
 // Runtime's CPU output on it: scripts/onnx_csp_golden.py), on WASM and on software WebGPU (SwiftShader), with the weights
 // restored from its cache by their SHA-256 (WEIGHTS). By hand it also takes the PyTorch references of
-// scripts/onnx_parity_golden.py (GOLDEN=<dir>, EPS=auto: scripts/run_onnx_browser.sh).
+// scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom (GOLDEN=<dir>, EPS=auto: scripts/run_onnx_browser.sh).
 // Env: SITE (assembled tree with ng/); GOLDEN (dir with index.json, default demo/test/onnx_csp); PATCH (default the index's only
 // patch, else YO-L4-0035-cortex-0-L4: about half tissue); WEIGHTS (a dir with the registry's unet3d.onnx / unet3d.fp16.onnx,
 // which then answer the registry's Hugging Face downloads: scripts/weights_route.mjs; unset: the files the run needs are
@@ -47,7 +47,7 @@ for (const [k, d, f] of [['SITE', SITE, 'ng/index.html'], ['GOLDEN', GOLDEN, 'in
 if (!EPS.length || EPS.some((e) => !['wasm', 'webgpu', 'auto'].includes(e))) throw new Error(`EPS=${process.env.EPS}: name wasm, webgpu or auto`);
 const INDEX = JSON.parse(fs.readFileSync(path.join(GOLDEN, 'index.json'), 'utf8'));
 const PATCH = process.env.PATCH || (INDEX.patches.length === 1 ? INDEX.patches[0].name : 'YO-L4-0035-cortex-0-L4');
-const REF = INDEX.reference || 'PyTorch';                                 // onnx_parity_golden.py's references are PyTorch's
+const REF = INDEX.reference || 'PyTorch';                                 // scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom: PyTorch
 // the registry's weights, answered locally: a given directory, or the files this run needs, downloaded once and checked
 let WEIGHTS = process.env.WEIGHTS || '';
 if (WEIGHTS === 'hub') WEIGHTS = '';

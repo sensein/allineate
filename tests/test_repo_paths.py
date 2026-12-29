@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEXT = {".py", ".md", ".js", ".mjs", ".ts", ".sh", ".yml", ".yaml", ".html", ".toml", ".json"}
 SKIP_DIRS = {".git", "node_modules", "build", "dist", "__pycache__", ".venv", ".pytest_cache", ".ruff_cache"}
 # repo-relative paths as written in code, docs and configs: a top-level directory, then path segments, then a file type
-PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|pilot|packages|bank-manifests)/[\w./-]+?"
+PATH = re.compile(r"(?<![\w./$~-])((?:scripts|weights|docs|demo|src|tests|train|pilot|packages)/[\w./-]+?"
                   r"\.(?:json|mjs|js|py|sh|md|ts|yaml|yml|html|npz|csv\.gz))(?![\w/])")
 # named on purpose although absent: outputs a script writes, and files of planned work that docs announce
 NOT_FILES = {
@@ -25,7 +25,12 @@ NOT_FILES = {
     # taken out with the programs with hand-written weights (#646), named by the dated docs/security/REVIEW.md and docs/hierarchical/SPEC.md
     "demo/hier.js", "demo/test/golden_hier.json", "docs/models/gates/coverage.json", "docs/models/gates/gpu_time.json",
     "scripts/model_gates/gpu_time.mjs", "tests/test_hier.py",
-    "docs/models/gates/content.json",                # written by the evaluation harness (allineate.evaluate --gate-content), none yet
+    # the snapshot bank and the checks of models are in sensein/anyzoom (#646)
+    "docs/checks.md", "docs/zoom-survey.md", "scripts/snapshots/onnx_parity_golden.py", "scripts/snapshots/snapshot_bank.sh",
+    "src/anyzoom/checks/report.py", "src/anyzoom/checks/slurm.py",
+    # taken out with them, named by dated documents
+    "docs/models/EVALUATION.md", "scripts/snapshot_bank.sh", "scripts/contrast_sweep.mjs", "src/allineate/levelsets/contrast_figs.py",
+    "docs/models/gates/content.json",                # written by the evaluation harness (anyzoom.checks --gate-content), none yet
     # planned files named by the design proposals in docs/design/ (merged as proposals, not built yet)
     "docs/project/SCHEMA.md",                        # docs/design/SANDBOX.md (#66)
     "demo/sandbox/py.html",                          # docs/design/SANDBOX.md (#66)
@@ -40,7 +45,6 @@ NOT_FILES = {
 # example and fixture paths, each exempt only in the one test file that makes it up; any other file naming it is checked
 FIXTURES = {
     "tests/test_e2e_coverage.py": {"demo/test/extra_test.mjs"},  # a test written into a temporary copy of the repo
-    "tests/test_evaluate_units.py": {"docs/x.md"},               # an example path for rel_path()
     # made-up files, for the rule that says which changes need no browser test
     "tests/test_ci_browser_tests.py": {"docs/user/new/page.md", "docs/design/mockups/annotate.html", "docs/dev/page.html", "docs/dev/note.md", "src/other/a.py", "src/allineate/data.yaml",
                                        "tests/run.sh", "tests/test_new.py", "demo/README.md", "demo/note.md", "packages/core/README.md", "scripts/README.md"},

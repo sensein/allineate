@@ -246,18 +246,3 @@ def test_contour_classes_tell_seams_from_edges():
     c = F.contour_classes([seam, edge], phi_t, [20], sp)
     assert c[0]["seam_parallel"] > 0.9 and c[0]["edge_parallel"] < 0.2
     assert c[1]["edge_parallel"] > 0.9 and c[1]["seam_parallel"] < 0.2
-
-
-def test_cli_errors(capsys):
-    from allineate.levelsets.__main__ import _views, main
-    with pytest.raises(SystemExit) as e:
-        main(["contrast", "--manifest", "m", "--bank", "b", "--out", "o", "--k", "1"])
-    assert e.value.code == 2 and ">= 2" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as e:
-        main(["contrast-ranges", "--manifest", "m", "--bank", "b", "--out", "o"])        # --stability is required
-    assert e.value.code == 2 and "--stability" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as e:
-        main(["contrast-figures", "--manifest", "m", "--bank", "b", "--out", "o"])
-    assert "--stability-dir" in capsys.readouterr().err
-    with pytest.raises(SystemExit, match="unknown view id"):
-        _views({"a": {}}, ["a", "nope"])

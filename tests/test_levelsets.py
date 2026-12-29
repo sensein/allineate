@@ -5,7 +5,7 @@ import os
 import numpy as np
 import pytest
 
-from allineate.levelsets import bench as B
+from allineate.levelsets import depth as B
 from allineate.levelsets import core as L
 from allineate.levelsets import phantom as PH
 from allineate.levelsets import tools as TL
@@ -204,7 +204,7 @@ def test_cbstools_layering_runs():
 
 def test_no_personal_paths_in_pipeline_scripts():
     here = os.path.join(os.path.dirname(__file__), "..", "pipelines", "levelsets")
-    for n in ("build_tools.sh", "run.sh"):
+    for n in ("build_tools.sh",):
         with open(os.path.join(here, n)) as f:
             s = f.read()
         assert ("/" + "orcd/") not in s and ("/" + "home/") not in s

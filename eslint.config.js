@@ -136,7 +136,6 @@ export default tseslint.config(
       'node_modules/**',
       'src/**',
       'tests/**',
-      'bank-manifests/**',
       'scripts/model_gates/**',
     ],
   },

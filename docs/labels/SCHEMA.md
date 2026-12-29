@@ -615,7 +615,7 @@ do. Inter-annotator agreement is computed from the author sets (design step M2, 
 
 How `allineate.labels` enforces this:
 
-- `evaluation_labels(..., strict=True)`, the gold-set gate that `allineate.evaluate.accuracy.truth_from_documents` uses,
+- `evaluation_labels(..., strict=True)`, the gold-set gate for expert labels (`anyzoom.checks` reads truth files that can be written from it),
   refuses a label set whose name contains `__` (`is_merge_set_name`) and
   any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. A consensus
   record without `params.status` counts as not accepted. Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as

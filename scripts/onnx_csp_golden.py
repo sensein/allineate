@@ -3,11 +3,11 @@
     python scripts/onnx_csp_golden.py GOLDEN_DIR WEIGHTS OUT_DIR [--patch NAME] [--crop z0:z1,y0:y1,x0:x1]
 
 demo/test/onnx_csp_test.mjs runs the registry's ``unet3d_tissue`` with its real weights in the Neuroglancer page's runtime
-worker and compares the output with a reference. The PyTorch references of scripts/onnx_parity_golden.py are 44 MB and need
+worker and compares the output with a reference. The PyTorch references of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom are 44 MB and need
 the run's checkpoint, which is not hosted; this script makes a small one that is committed (demo/test/onnx_csp/, about
 150 KB): one crop of one parity patch, small enough for one tile and for software WebGPU in CI.
 
-- GOLDEN_DIR is an output of scripts/onnx_parity_golden.py: its index.json gives the patch's input file (float32
+- GOLDEN_DIR is an output of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom: its index.json gives the patch's input file (float32
   log(I+1), z y x), voxel size and acquisition normalization. The crop of that input is written to OUT_DIR.
 - WEIGHTS is the registry's fp32 ``unet3d.onnx`` (Hugging Face); its size and SHA-256 must be the registry's.
 - The reference is ONNX Runtime on the CPU (one thread, the Python package pinned in uv.lock): ``tissue_prob`` of the
@@ -15,7 +15,7 @@ the run's checkpoint, which is not hosted; this script makes a small one that is
   edge padding at the high end to the network's multiples, as packages/runtime/src/backends/onnx.ts pads), and the
   labels the runtime decodes from it (tissue_prob > 0.5).
 
-OUT_DIR/index.json has the layout of onnx_parity_golden.py's (``patches[].runs.entry``, ``labels``), so the browser test
+OUT_DIR/index.json has the layout of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom (``patches[].runs.entry``, ``labels``), so the browser test
 reads either; ``reference`` says what made it and ``weights`` which file. Rerun when the registry's weights change
 (tests/test_onnx_csp_golden.py fails until then)."""
 from __future__ import annotations

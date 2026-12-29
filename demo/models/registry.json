@@ -77,7 +77,7 @@
      0.34,
      164.1
     ],
-    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): allineate.evaluate.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): anyzoom.checks.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
    },
    "outputs": {
     "type": "semantic",
@@ -190,7 +190,7 @@
      0.34,
      5.25
     ],
-    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): allineate.evaluate.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
+    "normalization": "(log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): anyzoom.checks.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5"
    },
    "outputs": {
     "type": "instance",
@@ -320,7 +320,7 @@
      0.34,
      5.25
     ],
-    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; allineate.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; anyzoom.checks.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
    },
    "outputs": {
     "type": "instance",
@@ -452,7 +452,7 @@
      0.34,
      5.25
     ],
-    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; allineate.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
+    "normalization": "(log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; anyzoom.checks.normalize, which training applied to each 16 x 128 x 128 synthetic view)"
    },
    "outputs": {
     "type": "instance",

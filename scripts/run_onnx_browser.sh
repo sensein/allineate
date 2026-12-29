@@ -2,7 +2,7 @@
 # Browser parity and benchmarks of the 'onnx' backend (issue #15) on a Slurm node, never on a login node:
 #   sbatch -p <gpu partition> --gres=gpu:l40s:1 -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh hw OUT_DIR       # hardware WebGPU
 #   sbatch -p <cpu partition> -t 60 -c 8 --mem 32G scripts/run_onnx_browser.sh swiftshader OUT_DIR                # CPU node: WASM
-# Needs GOLDEN (the output of scripts/onnx_parity_golden.py); WEIGHTS (a directory with the registry's unet3d.onnx and
+# Needs GOLDEN (the output of scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom); WEIGHTS (a directory with the registry's unet3d.onnx and
 # unet3d.fp16.onnx from Hugging Face) answers the weight downloads locally when set (scripts/weights_route.mjs);
 # npm ci in this checkout (Playwright, ONNX Runtime Web) and PLAYWRIGHT_BROWSERS_PATH. Writes OUT_DIR/onnx_parity_<mode>.json
 # and OUT_DIR/onnx_bench_<mode>*.json (docs/dev/ONNX-BROWSER.md). With SITE (an assembled site: bash scripts/assemble_pages.sh

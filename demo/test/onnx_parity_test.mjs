@@ -1,6 +1,6 @@
 // Browser parity of the 'onnx' backend (issue #15): the U-Net export of issue #12 run in Chromium through the segmentation
 // runtime (runtime worker, ONNX Runtime Web, runner, feather blending, decoding) against PyTorch on fixed patches
-// (scripts/onnx_parity_golden.py writes them). For each execution provider (EPS) and precision (PRECISIONS), on each patch:
+// (scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom writes them). For each execution provider (EPS) and precision (PRECISIONS), on each patch:
 // - patch: the network on the whole 16 x 128 x 128 patch in one tile: max / mean |ONNX - PyTorch| per output, agreement of
 //   the 0.5 thresholds;
 // - tiled: 40-voxel cores with 12-voxel halos on planes 1-14 (edge padding in z, y and x, feather blending of 16 tiles),
@@ -15,10 +15,10 @@
 // demo/, with ONNX Runtime Web from node_modules), GPU=hw|swiftshader|none, EPS=auto,wasm (auto: the backend's own choice;
 // webgpu / wasm: forced), PRECISIONS=fp32,fp16, ISOLATE=1 (cross-origin isolation: WASM threads), PATCHES=<names>,
 // OUT=<results JSON>, PORT. Thresholds: see LIMITS. Runs on Slurm: jobs in docs/dev/ONNX-BROWSER.md.
-// NOT RUN IN CI: it needs the PyTorch references (tens of MB from scripts/onnx_parity_golden.py and the run's checkpoint,
+// NOT RUN IN CI: it needs the PyTorch references (tens of MB from scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom and the run's checkpoint,
 // neither hosted). It is listed as manual in demo/test/slurm-only.txt; CI runs only onnx.test.ts, a tiny synthetic
 // network, which checks the runtime's plumbing but not agreement with PyTorch. Run it by hand (npm ci, Playwright's Chromium):
-//   PYTHONPATH=src python scripts/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
+//   PYTHONPATH=src python scripts/snapshots/onnx_parity_golden.py <runs>/unet3d-inlog <golden dir>
 //   GOLDEN=<golden dir> WEIGHTS=<dir with the Hub files> node demo/test/onnx_parity_test.mjs
 // or on Slurm with scripts/run_onnx_browser.sh (hardware WebGPU and CPU nodes; docs/dev/ONNX-BROWSER.md).
 import { chromium } from 'playwright';
@@ -50,7 +50,7 @@ const LIMITS = {
   fp32: { maxAbs: 2e-3, agree: 0.9999, tissue: 0.9999, matched: 0.99, count: 0.02 },
   fp16: { maxAbs: 1e-2, agree: 0.9995, tissue: 0.9995, matched: 0.98, count: 0.03 },
 };
-if (!fs.existsSync(path.join(GOLDEN, 'index.json'))) throw new Error(`GOLDEN=${GOLDEN}: no index.json (scripts/onnx_parity_golden.py)`);
+if (!fs.existsSync(path.join(GOLDEN, 'index.json'))) throw new Error(`GOLDEN=${GOLDEN}: no index.json (scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom)`);
 
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.wasm': 'application/wasm' };
 const ortDir = path.join(REPO, 'node_modules/onnxruntime-web/dist');

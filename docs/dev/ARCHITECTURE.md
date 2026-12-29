@@ -887,7 +887,7 @@ such as `<scratch>/...` instead of your scratch or home directory, and name the 
 `tests/test_no_personal_paths.py` fails CI on cluster or home paths, node names and PI partitions (`pi_<name>`) in tracked
 files, including the text chunks of PNG images and the comment and APPn segments of JPEG images; run the same check
 before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
-pre-commit hook). Provenance records `pi_*` in place of a PI partition (`allineate.slurm.public_partition`; issue #100).
+pre-commit hook). Provenance records `pi_*` in place of a PI partition (`anyzoom.checks.slurm.public_partition`; issue #100).
 
 User names are not in that check by default: a list of them in this public repository would publish the very names it
 is meant to keep out. Put your own list in `PERSONAL_NAMES` (names separated by commas) or in a file named by

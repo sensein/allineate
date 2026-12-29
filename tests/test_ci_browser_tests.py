@@ -18,7 +18,7 @@ import ci_browser_tests as cb  # noqa: E402
 
 @pytest.mark.parametrize("name", [
     "README.md", "CONTRIBUTING.md", "docs/dev/DEPLOY.md", "docs/user/new/page.md", "docs/design/img/mode-annotate.jpg",
-    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/allineate/evaluate/roc.py", "tests/test_unet_bank.py",
+    "docs/design/mockups/annotate.html", "docs/design/mockups/mock.css", "src/allineate/levelsets/core.py", "tests/test_registry.py",
 ])
 def test_texts_and_python_that_the_site_does_not_use_are_safe(name):
     assert cb.is_safe(name)

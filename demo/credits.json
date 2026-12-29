@@ -763,7 +763,7 @@
    },
    {
     "how": "Known-truth evaluation rules",
-    "text": "A model is not called correct without known truth. The acceptance gates test consistency (coverage, empty views, brightness and contrast, pyramid levels, time), not accuracy; agreement between models is consistency, not validation; accuracy waits for human labels (docs/models/EVALUATION.md, docs/models/STATUS.md)."
+    "text": "A model is not called correct without known truth. The acceptance gates test consistency (coverage, empty views, brightness and contrast, pyramid levels, time), not accuracy; agreement between models is consistency, not validation; accuracy waits for human labels (docs/checks.md in sensein/anyzoom, docs/models/STATUS.md)."
    }
   ],
   "record": "The repository history is the record: commits made with an agent carry a Co-Authored-By trailer naming the assistant, and pull requests written by an agent say so in their description.",
