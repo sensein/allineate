@@ -1,5 +1,5 @@
 // Run in Annotate (issue #450): a model finds shapes, the person keeps or removes them, and nothing that is there already changes. Nothing comes
-// from the network: one made-up strip (zarr_stores.mjs), and the network of the unit tests (tiny3d.onnx, 903 bytes). Env: SITE, SHOT_DIR, PORT
+// from the network: one made-up strip (zarr_stores.mjs), and the network of the unit tests (tiny3d.onnx, 907 bytes). Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
@@ -18,7 +18,7 @@ const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ nam
   scale: [1, 1, 5, 2, 2], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
 const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8')), like = registry.models.find((m) => m.id === 'unet3d_tissue');
-registry.models = [{ ...like, id: MODEL, label: 'Tiny network of the unit tests (made up)', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: 903, sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e' }], zoom_um_per_px: [0.01, 1000], run: { ...like.run, inputs: [{ ...like.run.inputs[0], planes: [3, 27] }] },
+registry.models = [{ ...like, id: MODEL, label: 'Tiny network of the unit tests (made up)', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: 907, sha256: 'a889f501bed97dfa95f431d08c729364f8ca66f7e3f214419e2db586cebfbbc1' }], zoom_um_per_px: [0.01, 1000], run: { ...like.run, inputs: [{ ...like.run.inputs[0], planes: [3, 27] }] },
   onnx: { input: 'x', outputs: ['tissue_prob'], multiple: [4, 16, 16], decode: { kind: 'threshold', channel: 0, threshold: 0.5 }, tile: { core: 48, halo: 8 }, z_context: 1, norm: 'view', px_per_voxel: 2 } }];
 const until = (p, f, ms = 30000, arg = null) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
 let gate = null;                                                                   // while set, the weights wait: a run that goes on

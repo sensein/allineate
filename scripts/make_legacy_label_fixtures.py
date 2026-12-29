@@ -5,8 +5,9 @@ tests/fixtures/labels/.
     python scripts/make_legacy_label_fixtures.py --check   # exit 1 when a file differs from what the old code writes
 
 Each ``legacy-<version>.json`` is written by ``src/hwseg/labels.py`` as it was at an older commit, read from the git
-history (``git show <commit>:src/hwseg/labels.py``) and run as its own module; the working tree's library is not used. The package and the format had the name ``hwseg`` at those
-commits; the old code runs with the name of today (#646), so the documents carry it, and their hashes hold with it:
+history (``git show <commit>:src/hwseg/labels.py``) and run as its own module; the working tree's library is not used. The package
+and the format had the name ``hwseg`` at those commits; the old code runs with the name of today (#646), so the documents
+carry it, and their hashes hold with it:
 
     legacy-1.0.json   schema 1.0.0   c9dcdfbd  freehand tracing (#42), the last commit before 1.1.0
     legacy-1.1.json   schema 1.1.0   2a1eded2  vector shapes (#145), the last commit before 1.2.0

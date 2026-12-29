@@ -3,7 +3,7 @@ rule-made targets and use cases (``allineate.cases``, issue #155) of a view.
 
 One view is a 16x128x128 window at one pyramid level (0-6) with its anisotropic voxel size. The split of a row comes from ``splits.json``,
 never from the manifest column alone. The targets are rules (``allineate.evaluate.targets``), not annotations: a model that matches them
-is consistent with the rule, not validated. Until December 2026 this was part of the training code (``allineate.train.datasets``, #646)."""
+is consistent with the rule, not validated. Until December 2026 this was part of the training code (``hwseg.train.datasets``, #646)."""
 from __future__ import annotations
 
 import copy

@@ -260,7 +260,7 @@ export interface LayerLike {
   type?: string;
   visible?: boolean;
 }
-// `allineate ` is the result-layer prefix of links made before the rename (#177): still recognized, never written
+// how the names of the page's own result layers begin
 const MODEL_LAYER = /^(allineate |python )/;
 /** this page's own tracing layers */
 export const isTraceLayer = (l: LayerLike): boolean => l.name.startsWith('trace: ') || /^trace outlines(: |$)/.test(l.name);

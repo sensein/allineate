@@ -155,7 +155,7 @@ would have to keep the dynamic input shape (`batch x 1 x 4k x 16k x 16k`) that t
 graphs have fixed shapes). Slurm jobs 33373742 (L40S) and 33373743 (SwiftShader), 2026-12-17, on the first export.
 
 The files the registry now lists (`unet3d-inlog`, regenerated 2026-12-20) were exported in the rewritten form by #12's
-exporter itself (`allineate.train.export.webgpu_graph`: 1 x 1 x 1 convolution plus 3-D pixel shuffle, no `ConvTranspose`),
+exporter itself (`hwseg.train.export.webgpu_graph`: 1 x 1 x 1 convolution plus 3-D pixel shuffle, no `ConvTranspose`),
 with the dynamic input shape. On the L40S (Slurm job 33849806) ONNX Runtime Web 1.31.1 puts every convolution,
 normalization, activation and transpose of the fp32 file on WebGPU (137 nodes) and 37 small shape computations (the
 pixel shuffle's target shapes: Add, Div, Mul, Squeeze, Concat, Reshape on index tensors) on the CPU, as it does by design;

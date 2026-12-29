@@ -93,7 +93,7 @@ No case has known truth on DANDI 000108 today. Sources, by case:
 
 | source | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` | status |
 |---|---|---|---|---|---|
-| synthetic volumes with known labels (#157: AnyStar-style nuclei, SynthSeg-style structures; `allineate.evaluate.views.synthetic_stack`) | yes | yes (apply the same case recipes) | yes | yes | nuclei built in #157 (`allineate.synth.generator`, visibility-aware truth); SynthSeg-style structures not built; the older synthetic stack has blobs and a tissue edge only |
+| synthetic volumes with known labels (#157: AnyStar-style nuclei, SynthSeg-style structures; `allineate.evaluate.views.synthetic_stack`) | yes | yes (apply the same case recipes) | yes | yes | nuclei built in #157 (`hwseg.synth.generator`, visibility-aware truth); SynthSeg-style structures not built; the older synthetic stack has blobs and a tissue edge only |
 | the bank's own whole views, as truth for the image at missing voxels | no | yes (missing voxels are known) | yes | yes | available now; it is truth about the image, not about labels, so it scores in-fill and degradation, not segmentation accuracy |
 | human annotations from the annotation tool (MVP, #152) | yes, if a volume is traced on many planes | yes | yes: the tool annotates shapes bound to planes, so traced planes are a stack with gaps | yes: one traced plane | none yet; the export (#152 goal 5) feeds `allineate.evaluate.accuracy` |
 | public labeled light-sheet nuclei, 3-D | yes | by applying the recipes | by applying the recipes | by applying the recipes | see the table below |
@@ -105,7 +105,7 @@ was found, not that there is none):
 | dataset | content | licence | fit |
 |---|---|---|---|
 | SELMA3D 2024, BioImage Archive S-BIAD1196 | light-sheet of cleared whole mouse and human brain; annotated patches of nuclei, c-Fos+ cells, vessels, plaques | CC BY 4.0 | closest to 000108 (human brain light-sheet); voxel size and counts to check |
-| CellSeg3D mesoSPIM ground truth (Achard et al., eLife 2025), Zenodo 11095111 | 3-D instances of TPH2-tdTomato cells (labeled "nuclei") in a cleared mouse brain, mesoSPIM light-sheet; voxel size not published | CC-BY-4.0 | 3-D nuclei, light-sheet; used in #157 (`allineate.synth.public`) |
+| CellSeg3D mesoSPIM ground truth (Achard et al., eLife 2025), Zenodo 11095111 | 3-D instances of TPH2-tdTomato cells (labeled "nuclei") in a cleared mouse brain, mesoSPIM light-sheet; voxel size not published | CC-BY-4.0 | 3-D nuclei, light-sheet; used in #157 (`hwseg.synth.public`) |
 | NIS3D (NeurIPS 2023 datasets track), Zenodo 11456029 | dense 3-D nuclei instances in embryos (zebrafish, fly, mouse) with per-cell annotator confidence | CC-BY-4.0 | generic dense-nuclei check, not brain |
 | BlastoSPIM, Figshare 26540593 | light-sheet mouse embryo nuclei, 3-D instances, anisotropic (0.208 um in-plane, 2 um z) | CC0 | anisotropic 3-D nuclei |
 | EmbedSeg datasets (Platynereis, mouse skull and organoid nuclei) | 2-D and 3-D instance masks | CC-BY 4.0 per the release page (repository licence not asserted) | AnyStar's evaluation sets come partly from here |
