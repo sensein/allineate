@@ -123,7 +123,7 @@ for (const [how, view] of Object.entries({ mouse: { width: 1440, height: 900 }, 
 }
 // the lists against each other: what every image has comes in one order, and what is more is about what this image is
 const flat = (n) => [...seen[n].always, '|', ...seen[n].more], all = Object.keys(seen), common = flat('MRI').filter((c) => all.every((n) => flat(n).includes(c)));
-const EXTRA = { slab: ['Only', 'Distinct colors', 'Opacity', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
+const EXTRA = { slab: ['Only', 'Distinct colors', 'Opacity', 'Add the channels up', 'Results of models'], 'color stack': ['Saturation', 'Color mapping', 'Gray', 'Invert'], MRI: [], 'X-ray': [] };
 check('an MRI and an X-ray volume have the same controls', flat('MRI').join() === flat('X-ray').join(), JSON.stringify([flat('MRI'), flat('X-ray')]));
 for (const n of all) check(`${n}: what every image has comes in the same order`, flat(n).filter((c) => common.includes(c)).join() === common.join(), JSON.stringify([common, flat(n)]));
 check('every image has black and white point, gamma, Auto and Reset at hand, and brightness and contrast under More', ['Black point', 'White point', 'Gamma', 'Auto', 'Reset'].every((c) => all.every((n) => seen[n].always.includes(c))) && ['Brightness', 'Contrast'].every((c) => all.every((n) => seen[n].more.includes(c))), common);
