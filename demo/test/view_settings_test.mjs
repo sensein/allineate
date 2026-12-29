@@ -120,6 +120,6 @@ if (!SLABS) {
 const alone = (c) => c.route('**/slab-places.json', async (r) => { const s = await r.fetch(), d = await s.json(); for (const k of Object.keys(d.slabs)) if (/^33 /.test(k)) delete d.slabs[k]; await r.fulfill({ json: d }); });
 const t = await start(A, 2, { viewport: { width: 1180, height: 820 }, hasTouch: true }, alone), has = (await sets(t, 'names')).map((v) => v.name); check('a slab with a photo only: two views', has.includes('Photo') && !has.includes('MRI'), has.join(' | '));
 const before = await pictures(t); await choose(t, 'Photo', true); await type(t, 'white', '60'); const lit = await pictures(t); check('its photo is set by touch, and no other view changes', changed(before, lit) === 'Photo', changed(before, lit)); await t.screenshot({ path: path.join(SHOTS, 'view_settings_ipad.png') });
-await titleOnTop(t, 'touch'); await t.tap('#ci-reset'); check('"Reset" by touch', !changed(before, await pictures(t)));
+await titleOnTop(t, 'touch'); await t.tap('#ci-reset'); const after = await pictures(t); check('"Reset" by touch', !changed(before, after), `${changed(before, after)} | reset off: ${await t.isDisabled('#ci-reset')} | ${await val(t, 'white')} | ${JSON.stringify([before, after])}`);
 }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
