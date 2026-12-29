@@ -95,6 +95,8 @@ Agents work for a person, and that person is responsible for what they push. On 
   review asked and report it. Do not decide it.
 - **Report with evidence.** Give test counts, Slurm job ids and CI run links, and say what you did not check.
 - **Clean up.** Cancel the Slurm jobs you started, and keep large logs on scratch, not in the repository.
+- **Keep files small.** A test refuses files above 300 kB, because every full copy keeps them for good. `tests/test_file_sizes.py` says what to
+  do instead, and lists the exceptions.
 
 ## Models: which gates apply
 
