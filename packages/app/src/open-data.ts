@@ -70,7 +70,7 @@ import { entryIn, listedFacts, siteEntries, type Entry } from './entries.js';
 import { inKnownSpace, knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
 import { installCards, meaningsIn, type Meanings, type Openers } from './open-cards.js';
-import { waysToSee } from './open-several.js';
+import { isZarrPath, waysBar, type How } from './open-several.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
@@ -765,26 +765,8 @@ export function installOpenData(o: OpenDataOptions) {
     },
     'Pick all shown',
   );
-  const openButton = h(
-    'button',
-    { type: 'button', id: 'od-open', className: 'od-primary', onclick: () => void examine(inListOrder(picked)) },
-    'Open',
-  );
   // several chosen: what the person wants to see, instead of what the files would make of them
-  const onButton = h(
-    'button',
-    { type: 'button', id: 'od-on', onclick: () => void examine(inListOrder(picked), undefined, '', 'layers') },
-    'On each other, to align them',
-  );
-  const besideButton = h(
-    'button',
-    { type: 'button', id: 'od-beside', onclick: () => void examine(inListOrder(picked), undefined, '', 'beside') },
-    'Side by side',
-  );
-  const howMany = h('b', {});
-  const howAsked = h('span', {});
-  const howWhy = h('small', { className: 'od-note' });
-  const howBox = h('div', { id: 'od-how', className: 'od-row' }, howMany, howAsked, onButton, openButton, besideButton, howWhy);
+  const ways_ = waysBar({ id: 'od', open: (how) => void examine(inListOrder(picked), undefined, '', how) });
   const facts = factsEditor({
     id: 'od',
     rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
@@ -830,7 +812,7 @@ export function installOpenData(o: OpenDataOptions) {
     facts.element,
     rows,
     h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
-    howBox,
+    ways_.element,
     keepBox,
   );
 
@@ -1014,20 +996,7 @@ export function installOpenData(o: OpenDataOptions) {
     count();
   }
   function count() {
-    const n = picked.length;
-    const ways = waysToSee(picked.map((i) => ({ zarr: /\.zarr$/.test(i.name), section: factsOf(i).section })));
-    openButton.disabled = !n;
-    openButton.textContent = n > 1 ? ways.asStack : 'Open';
-    howMany.textContent = n ? `${n} chosen.` : 'Nothing is chosen.';
-    howAsked.textContent = n > 1 ? 'How do you want to see them?' : '';
-    onButton.hidden = besideButton.hidden = n < 2;
-    onButton.disabled = !!ways.notOn;
-    besideButton.disabled = !!ways.notBeside;
-    onButton.title = ways.notOn;
-    besideButton.title = ways.notBeside;
-    howWhy.textContent = n > 1 ? [ways.notOn, ways.notBeside].filter(Boolean).join(' ') : '';
-    onButton.classList.toggle('od-primary', n > 1 && !ways.notOn);
-    openButton.classList.toggle('od-primary', n < 2 || !!ways.notOn);
+    ways_.show(picked.map((i) => ({ zarr: isZarrPath(i.name), section: factsOf(i).section })));
     all.textContent = picked.length ? 'Pick none' : 'Pick all shown';
   }
 
@@ -1035,12 +1004,7 @@ export function installOpenData(o: OpenDataOptions) {
   /** reads the headers of the picked images, asks what is missing, and shows the image */
   /** `note`: said with the image once it is on screen; `how`: sections, too, open on each other (`layers`), or as a stack with its first
    * images side by side (`beside`) */
-  async function examine(
-    list: readonly CollectionItem[],
-    newest: () => boolean = o.turn?.() ?? (() => true),
-    note = '',
-    how: '' | 'layers' | 'beside' = '',
-  ) {
+  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '', how: How = '') {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
@@ -1107,11 +1071,8 @@ export function installOpenData(o: OpenDataOptions) {
         from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
       }
       const info = describe(im.info, { voxel, planes });
-      const beside = how === 'beside' && info.shape === 'sections' && info.size[0] > 1;
-      if (how === 'beside' && !beside)
-        note = [note, 'These images lie in one space, so they are open on each other. Switch one off and on in the list of images.']
-          .filter(Boolean)
-          .join(' ');
+      const { beside, say } = sideBySide(info, how);
+      note = [note, say].filter(Boolean).join(' ');
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = 'thickness' in r ? r.thickness : undefined;
       const sized = (voxel[1] !== null && voxel[2] !== null) || (!!info.planes?.length && info.planes.every((p) => p.pixel !== undefined));
@@ -1134,6 +1095,12 @@ export function installOpenData(o: OpenDataOptions) {
       const c = collection;
       if (!late()) tell((c instanceof FolderCollection && goneText(e, c.title)) || String((e as Error).message ?? e), true);
     }
+  }
+  /** whether the images stand side by side, and what to say when that was asked for and cannot be */
+  function sideBySide(info: VolumeInfo, how: How): { beside: boolean; say: string } {
+    const beside = how === 'beside' && info.shape === 'sections' && info.size[0] > 1;
+    const say = 'These images lie in one space, so they are open on each other. Switch one off and on in the list of images.';
+    return { beside, say: how === 'beside' && !beside ? say : '' };
   }
   async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
     if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
@@ -1619,10 +1586,11 @@ export function installOpenData(o: OpenDataOptions) {
     },
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
-     * each. Without a pixel size the image opens in pixels, and the bar under it says so. The dialog appears only to ask about an image that
-     * costs much. What is opened in the meantime stays: an image that comes late is dropped. Throws when it cannot be opened.
+     * each, and `how` they are seen together (open-several.ts). Without a pixel size the image opens in pixels, and the bar under it says
+     * so. The dialog appears only to ask about an image that costs much. What is opened in the meantime stays: an image that comes late is
+     * dropped. Throws when it cannot be opened.
      */
-    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = []): Promise<void> {
+    async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = [], how: How = ''): Promise<void> {
       const newest = o.turn?.() ?? (() => true);
       stop();
       const mine = (busy = new AbortController());
@@ -1642,7 +1610,7 @@ export function installOpenData(o: OpenDataOptions) {
         if (late()) return;
         refuseTooLarge(r.files);
         if (!(await may(costText(r.files))) || late()) return;
-        const im = await openFiles(r.files);
+        const im = await openFiles(r.files, {}, how === 'layers' ? 'together' : undefined);
         if (late()) return im.close();
         if (!(await may(im.cost?.(), 'Open anyway')) || late()) return;
         handle?.close();
@@ -1658,7 +1626,8 @@ export function installOpenData(o: OpenDataOptions) {
         if (late()) return;
         const info = describe(im.info, { voxel, planes: withFacts(only(r.planes), only(facts)) });
         if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
-        await put(info, r.files, undefined, late);
+        const { beside: side, say: note } = sideBySide(info, how);
+        await put(info, r.files, undefined, late, note, side);
       } catch (e) {
         if (!late()) throw e;
       }

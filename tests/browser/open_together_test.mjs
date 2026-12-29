@@ -37,16 +37,20 @@ const S = [
   ['no_size.ome.zarr', makeZarr({ ...plain, axes: ['z', 'y', 'x'].map((name) => ({ name, type: 'space' })), shape: [8, 40, 40], scale: [1, 1, 1] })],
   ['damaged_XPCT.ome.zarr', makeZarr({ ...plain, axes: [mm('z'), mm('y'), mm('x')], shape: [8, 40, 40], scale: [0.1, 0.01, 0.01], damage: true })],
 ].map(([name, store], i) => ({ asset_id: `a${i}000000-0000-4000-8000-00000000000${i}`, zarr: `b${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store }));
-const row = ({ store, ...f }) => f, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };   // eslint-disable-line no-unused-vars
+// two sections of a dataset of the site, chosen under their pictures: the files are made up, the ids and names are those of the site's list
+const LISTED = (await (await fetch(`http://127.0.0.1:${PORT}/collections/001762.json`)).json()).entries, CHOSEN = ['c19s01', 'c19s02'];
+CHOSEN.forEach((n, i) => { const e = LISTED.find((q) => q.facts.section === n && q.facts.contrast === 'DF'); S.push({ asset_id: e.open.assets[0].asset, zarr: `c${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: e.path, size: 2000 + i, modified: '2026-01-02T00:00:00Z', set: '001762', store: makeZarr({ version: '0.4', axes: [C, um('y'), um('x')], shape: [3, 300 + 20 * i, 400 + 20 * i], chunk: [3, 100, 100], scale: [1, 0.5, 0.5], levels: 2, value: ([c, y, x]) => photo([y / 2, x / 2 + 20 * i])[c] }) }); });
+const row = ({ store, set, ...f }) => f, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };   // eslint-disable-line no-unused-vars
 async function archive(ctx) {
   await stubDandiApi(ctx, (r) => {
     const json = (v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) }), u = new URL(r.request().url()), p = u.pathname.replace('/api', '');
     const a = /^\/assets\/([0-9a-f-]+)\/(?:info\/)?$/.exec(p), f = a && S.find((q) => q.asset_id === a[1]); if (a) return f ? json({ ...row(f), metadata: { digest: { 'dandi:dandi-zarr-checksum': `${String(S.indexOf(f)).repeat(32)}-11--${f.size}` } } }) : json({}, 404);
-    if (p === '/dandisets/000001/') return json({ embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
-    if (p === '/dandisets/000001/versions/0.1.2/') return json({ name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
-    if (p.endsWith('/assets/paths/')) return json({ count: S.length, next: null, results: S.map((q) => ({ path: q.path, aggregate_size: q.size, asset: { asset_id: q.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${q.zarr}/` } })) });
-    if (!p.startsWith('/dandisets/000001/')) return json({ count: 0, next: null, results: [] });
-    const g = (u.searchParams.get('glob') || '').replace(/^.*\*/, ''), w = u.searchParams.get('path'), hit = S.filter((q) => (w ? q.path === w : q.path.endsWith(g))); return json({ count: hit.length, next: null, results: hit.map(row) });
+    const set = (/^\/dandisets\/(000001|001762)\//.exec(p) || [])[1], H = S.filter((q) => (q.set || '000001') === set);
+    if (p === `/dandisets/${set}/`) return json({ embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.2' } });
+    if (/^\/dandisets\/\d+\/versions\/[^/]+\/$/.test(p)) return json({ name: 'Made-up scans', license: ['spdx:CC-BY-4.0'] });
+    if (p.endsWith('/assets/paths/')) return json({ count: H.length, next: null, results: H.map((q) => ({ path: q.path, aggregate_size: q.size, asset: { asset_id: q.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${q.zarr}/` } })) });
+    if (!set) return json({ count: 0, next: null, results: [] });
+    const g = (u.searchParams.get('glob') || '').replace(/^.*\*/, ''), w = u.searchParams.get('path'), hit = H.filter((q) => (w ? q.path === w : q.path.endsWith(g))); return json({ count: hit.length, next: null, results: hit.map(row) });
   });
   await serveZarrs(ctx, new Map(S.map((f) => [f.zarr, f.store])));
 }
@@ -138,4 +142,21 @@ await A.click('#layerlist li:nth-child(2) label'); { const want = photo([50 - 0.
 
 // ---- no pixel size
 await pick(A, 'no_size', 'loose_XPCT'); U = await up(A, 'loose'); check('where one pixel is not known, a pixel is drawn as a pixel, and that is said', !U.fail && /a pixel is drawn as a pixel/.test(U.note) && (await said(A)) !== undefined, JSON.stringify(U));
+
+// ---- several images of a dataset, chosen under their pictures (issue #654)
+{ const p = await fresh(`${URL0}?app=annotate`); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
+  const set = async (id) => { await p.click('#open-data'); if (await p.isVisible('#od-sets-back')) await p.click('#od-sets-back'); await p.click(`#od-sets [data-dataset="${id}"]`); await p.waitForSelector('#od-samples .od-card'); };
+  const box = (n) => p.locator(`#od-samples input[aria-label="Choose Section ${n}, dark field"]`), bar = () => p.innerText('#od-cards-how'), count = () => p.textContent('#od-cards-how [role=status]'), inView = () => p.evaluate(() => { const r = document.getElementById('od-cards-how').getBoundingClientRect(); return r.height > 20 && r.top >= 0 && r.bottom <= innerHeight; });
+  await set('001762'); check('pictures: nothing is chosen, and no bar is there', !(await p.isVisible('#od-cards-open')) && (await count()) === '');
+  await p.fill('#od-find', CHOSEN[0]); await box(CHOSEN[0]).check(); check('one box ticked: the bar says so, and the dialog stays', /^1 chosen\./.test(await count()) && await inView() && await p.isVisible('#od-samples') && !(await p.isVisible('#od-cards-on')), await bar());
+  await p.fill('#od-find', CHOSEN[1]); await box(CHOSEN[1]).focus(); await p.keyboard.press('Space'); check('another one after a new search, with the keyboard: both are chosen, and the bar names them', (await count()) === '2 chosen.' && new RegExp(CHOSEN.join('.*')).test((await bar()).replace(/\s+/g, ' ')), await bar());
+  await p.fill('#od-find', ''); check('without the search both are ticked', await box(CHOSEN[0]).isChecked() && await box(CHOSEN[1]).isChecked()); await box(CHOSEN[0]).scrollIntoViewIfNeeded();
+  check('the bar is in view and offers every way', await inView() && await p.isEnabled('#od-cards-on') && await p.isEnabled('#od-cards-beside') && /stack/.test(await p.textContent('#od-cards-open')), await bar()); await shot(p, 'cards_two');
+  await p.setViewportSize({ width: 390, height: 700 }); check('also on a phone', await inView() && await p.isVisible('#od-cards-on'), await bar()); await shot(p, 'cards_two_narrow'); await p.setViewportSize({ width: 1300, height: 850 });
+  await p.click('#od-cards-clear'); check('"Clear" unticks both and keeps the keyboard in the list', !(await box(CHOSEN[0]).isChecked()) && !(await box(CHOSEN[1]).isChecked()) && (await count()) === '' && await box(CHOSEN[0]).evaluate((e) => e === document.activeElement));
+  for (const n of CHOSEN) await box(n).check(); await p.click('#od-cards-on'); const u = await up(p, 'c19s0'); check('they open on each other, and can be aligned', !u.fail && u.rows.length === 2 && u.how.length === 1 && u.rows.some((r) => /Align/.test(r)), JSON.stringify(u)); check('and the list of Explore is that of their dataset, whichever is the first image', await p.waitForFunction(() => window.__modes.session.explore.filter.dataset === '001762', null, { timeout: 10000 }).then(() => true, () => false)); await shot(p, 'cards_on');
+  await set('001762'); check('what was chosen is cleared with a new look at the dataset, so nothing old opens', (await count()) === ''); for (const n of CHOSEN) await box(n).check(); await p.click('#od-cards-beside'); const views = await p.waitForFunction(() => { const s = window.__shell.current; const w = s && s.image && s.image.shape === 'sections' && window.__shell.hook()?.views; return !!w && w.on && w.info().views.map((q) => q.plane).join() === '0,1'; }, null, { timeout: 60000 }).then(() => true, () => false); check('or side by side', views, await p.evaluate(() => { const s = window.__shell.current, w = window.__shell.hook()?.views; return JSON.stringify([s && s.image && [s.image.shape, s.image.size], w && w.on, document.getElementById('od-say').textContent]); }));
+  await set('000108'); const slab = p.locator('#od-samples li:has(.od-card)').first(); check('a slab says that it opens alone, and has no box to tick', await slab.locator('input[disabled]').count() === 1 && /opens alone/.test(await slab.innerText()), await slab.innerText());
+  const photos = p.locator('#od-samples .od-ticks input:not([disabled])'); await photos.nth(0).check(); await photos.nth(1).check(); check('two photos: a stack or side by side; that they cannot lie on each other is said before', await p.isDisabled('#od-cards-on') && await p.isEnabled('#od-cards-beside') && /Only OME-Zarr/.test(await bar()), await bar()); await shot(p, 'cards_photos');
+  await p.click('#od-by-name'); await p.waitForFunction(() => document.getElementById('od-input').value === '000108' && !document.getElementById('od-samples').checkVisibility(), null, { timeout: 10000 }).catch(() => {}); check('"Files by name" leads to the list of files', await p.inputValue('#od-input') === '000108'); await p.context().close(); }
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
