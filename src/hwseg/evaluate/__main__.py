@@ -3,7 +3,7 @@
   # consistency on the committed public sample (no data download, seconds)
   python -m hwseg.evaluate run --model builtin:otsu-tissue --public-sample --out OUT
 
-  # a trained hwseg.train run on the held-out splits of the snapshot bank (ORCD), with a reference model
+  # a training run (``hwseg.evaluate.unet``) on the held-out splits of the snapshot bank (ORCD), with a reference model
   python -m hwseg.evaluate run --model torch-run:$HWSEG_WORK/runs/smoke-xxxx --bank-dir $HWSEG_WORK/snapshot-bank/v1 \\
       --reference onnx:other.onnx --out OUT
 

@@ -9,7 +9,7 @@ model's instances are the connected components of its predicted class (:func:`co
   of their IoUs. For thresholds of 0.5 and above, greedy matching by decreasing IoU is that optimum: instances within
   one label map are disjoint, so an instance overlaps at most one other with IoU > 0.5, and at IoU exactly 0.5 only
   as a star (two halves inside one instance) whose pairs all have IoU 0.5. Greedy then gives the same pairs and
-  numbers as ``hwseg.labels.instance_agreement``, which ``hwseg.train.dense_eval`` and the reference-agreement family
+  numbers as ``hwseg.labels.instance_agreement``, which the training of the U-Net and the reference-agreement family
   use (tested). Below 0.5 the optimum comes from the Hungarian algorithm (``scipy.optimize.linear_sum_assignment``),
   run per connected group of candidate pairs.
 - **Matching by centroid distance** (point-like objects such as cells at coarse levels, :func:`match_points`):

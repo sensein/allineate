@@ -2,7 +2,7 @@
 
     python scripts/make_tiny_onnx.py [OUT_DIR]
 
-``tiny3d.onnx`` has the input and output contract of the U-Net export (``python -m hwseg.train.export``): input ``x``
+``tiny3d.onnx`` has the input and output contract of the U-Net export: input ``x``
 (batch, 1, z, y, x) float32 with free dimensions; outputs ``tissue_prob``, ``nuclei_prob``, ``nuclei_dist`` (batch, 1,
 z, y, x) and ``cls_prob`` (batch, 1). The network is one 3 x 3 x 3 convolution with zero padding (1 -> 3 channels) and a
 sigmoid, with fixed weights, so a test can compute the expected output in a few lines of JavaScript. ``tiny3d.fp16.onnx``

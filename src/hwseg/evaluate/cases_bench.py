@@ -1,8 +1,8 @@
 """Use-case benchmark (issue #155): load each case's held-out views and, optionally, evaluate a dense model on them.
 
 For every case (``hwseg.cases``) and held-out split (held-out donor, held-out slab) the views are built from the
-snapshot-bank shards with the case recipe applied (``data.case``, the same loader option training uses). With a
-model (an ``hwseg.train`` run directory), each view is predicted twice, as the case presents it and as the whole 3-D
+snapshot-bank shards with the case recipe applied (``data.case``). With a
+model (a training run, ``hwseg.evaluate.unet``), each view is predicted twice, as the case presents it and as the whole 3-D
 view, and three comparisons are made per dense output (tissue, nuclei foreground):
 
 - ``vs_rule``: the case prediction against the rule-made targets on the kept voxels with data. Consistency with a
@@ -28,41 +28,29 @@ from collections import defaultdict
 import numpy as np
 
 from .. import cases as CS
-from ..train import config as C
-from ..train import datasets as D
-from ..train import dense_eval as DE
+from . import bank as D
 from . import protocol as P
+from . import voxels as DE
 
-BASE_CONFIG = os.path.join(str(C.ROOT), "train", "configs", "unet_baseline.yaml")
 OUTPUTS = (("tissue", "tissue", None), ("nuclei", "nuc_fg", "w_nuc"))
 
 
 def case_config(case, base=None, overrides=(), layout="masked"):
-    """A resolved training config with ``data.case`` set (targets on every voxel: the benchmark masks explicitly)."""
-    ov = [f"data.case={case}", f"data.case_layout={layout}", "data.case_targets=all", "data.target_cache=0",
-          *overrides]
-    return C.load_config(base or BASE_CONFIG, ov)
+    """The settings of the views (``bank.settings``; ``base``: the configuration of a run) with ``data.case`` set (targets on every
+    voxel: the benchmark masks explicitly)."""
+    return D.settings(base, [f"data.case={case}", f"data.case_layout={layout}", "data.case_targets=all", *overrides])
 
 
 def load_case(case, cfg_base=None, overrides=(), layout="masked", splits=CS.BENCH_SPLITS):
-    """{split: BankViews} of one case's held-out rows (no augmentation, deterministic)."""
+    """{split: BankViews} of one case's held-out rows."""
     cfg = case_config(case, cfg_base, overrides, layout)
     return {s: D.build(cfg, s) for s in splits}, cfg
 
 
 def load_net(run_dir, device="cpu"):
-    import torch  # noqa: F401  (torch is needed only with a model)
-
     from .. import snapshot as S
-    from ..train import model as TM
-    from ..train.loop import load_checkpoint
-    cfg = C.load_config(os.path.join(run_dir, "config.yaml"), expand=False)
-    _, st = load_checkpoint(run_dir, device, log=lambda *_: None)
-    if st is None:
-        raise FileNotFoundError(f"{run_dir}: no readable checkpoint")
-    net = TM.build(cfg, len(S.TISSUES))
-    net.load_state_dict(st["model"])
-    net.eval()
+    from .unet import load_run  # needs torch
+    net, cfg, _, st = load_run(run_dir, len(S.TISSUES), device)
     return net, cfg, dict(run_dir=os.path.basename(os.path.normpath(run_dir)), step=st.get("step"),
                           config_hash=st.get("config_hash"))
 
@@ -132,9 +120,7 @@ def run(out_dir, cases=CS.CASES, run_dir=None, max_views=0, overrides=(), layout
     if run_dir:
         import torch
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        net, _, info = load_net(run_dir, device)
-        net.to(device)
-        base = os.path.join(run_dir, "config.yaml")
+        net, base, info = load_net(run_dir, device)
     rep = dict(issue=155, kind="consistency_not_accuracy", model=info, layout=layout, max_views=max_views,
                note=__doc__.split("\n\n")[1], cases={})
     full_cache = {}
@@ -157,7 +143,7 @@ def run(out_dir, cases=CS.CASES, run_dir=None, max_views=0, overrides=(), layout
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m hwseg.evaluate.cases_bench", description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", required=True)
-    ap.add_argument("--run", help="hwseg.train run directory (omit to only load the benchmark)")
+    ap.add_argument("--run", help="directory of a training run (omit to only load the benchmark)")
     ap.add_argument("--cases", nargs="*", default=list(CS.CASES))
     ap.add_argument("--max-views", type=int, default=0, help="per split, stratified over stain x level (0: all)")
     ap.add_argument("--layout", default="masked", choices=CS.LAYOUTS)
