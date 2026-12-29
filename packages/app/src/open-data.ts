@@ -1586,7 +1586,8 @@ export function installOpenData(o: OpenDataOptions) {
     /**
      * Images named by their assets (an entry of Explore's list), one or several as a stack in this order. `facts`: what is known about
      * each, and `how` they are seen together (open-several.ts). Without a pixel size the image opens in pixels, and the bar under it says
-     * so. The dialog appears only to ask about an image that costs much. What is opened in the meantime stays: an image that comes late is dropped. Throws when it cannot be opened.
+     * so. The dialog appears only to ask about an image that costs much. What is opened in the meantime stays: an image that comes late is
+     * dropped. Throws when it cannot be opened.
      */
     async openAssets(assets: readonly SpecAsset[], facts: readonly (Facts | undefined)[] = [], how: How = ''): Promise<void> {
       const newest = o.turn?.() ?? (() => true);
