@@ -125,6 +125,9 @@ const imageName = (asset) => { const id = String(asset || '').split('+')[0], a =
 const madeHere = (kept, now) => { const m = kept && now && madeOn(kept, now); return !!m && !m.filled.length; };
 /** the strips that got such room, for a text */
 const filledText = (ids) => `${names(ids.map(chunkOf))} ${ids.length === 1 ? 'has a new file' : 'have new files'} since, with room for camera images that are missing`;
+const farText = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`);
+/** the strips that lie elsewhere since `what` was made (madeOn), for a text; '' when none does */
+const movedText = (what, moved) => (moved.length ? `${what} made before these strips got another place, so shapes and results on them lie beside the tissue by up to: ${moved.map(([id, um]) => `${(assets.find((a) => a.zarr === id) || {}).stain} strip ${chunkOf(id)}, ${farText(um)}`).join('; ')}.` : '');
 const imageNamed = (asset) => imageName(asset) || 'an image that this page does not know';
 const setPickers = (at) => {
   $('stain').value = at.stain; $('sub').value = at.sub; fillSamples(); $('sample').value = at.sample; fillSessions(); $('session').value = at.session; fillStrips();
@@ -263,7 +266,7 @@ function clearView(waiting, none = '') {
   parkSaved(); frameAgain = null; const wasImage = !!(current && current.image); opens++; cameUp ||= !!current; current = null; forgetPhotos(); guard.clear(); lack.stop.abort(); lack.h = null; unclear.clear(); inNote.clear(); if (wasImage) fillModels(); leaveView(); viewLeft = new Promise((res) => { leaveView = res; });
   const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; $('ng').replaceWith(f);   // a new, empty frame: the old viewer is gone now, not when a page has loaded
   if (runTask) { banner.finish(runTask, true, 'stopped: another slab was chosen'); runTask = null; }
-  channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = '';
+  channels.reset(); evenKey = depthKey = placeKey = ''; evenView = null; $('evenstate').textContent = waiting && !none ? READING : ''; $('evenstate').dataset.state = 'wait'; nameNote = lackNote = '';
   for (const id of ['evennote', 'modelreads', 'pyreads', 'missnote', 'placenote', 'slabdepth', 'trace-status']) $(id).textContent = '';
   listNow(); $('missnote').hidden = $('placenote').hidden = $('openfail').hidden = true; setBar.say('');
   document.body.classList.remove('hw-image', 'hw-cut', 'hw-local', 'hw-stack'); $('layerlist').hidden = true; refreshSets(); $('planebar').hidden = $('imagenote').hidden = $('partsnote').hidden = true;
@@ -315,9 +318,10 @@ async function wholeSlabs(ng, ids, rows, skip) {
     if (some.some((id) => !assets.some((q) => q.zarr === id))) {                  // made before the archive stored some strips anew (#242): by the names that they have now
       const slabs = a ? [slabWith(a)] : [ids, ...[...new Set(assets.filter((q) => q.sub === rows[0].sub && q.session === rows[0].session && q.sample === rows[0].sample && q.stain !== rows[0].stain).map((q) => q.stain))].map((stain) => slabWith({ ...rows[0], stain }))];
       for (const now of slabs) {
-        if (now.length !== some.length) continue; if (now !== ids) await new Slab(now).init(true).catch(() => {});
+        if (now.length !== some.length) continue; if (now !== ids) { const z = new Slab(now); await z.init(true).then(() => joins.of(z)).then((j) => j && z.widen(j)).catch(() => {}); }   // where its strips lie now, too
         const m = madeOn(some.join('+'), now.join('+')); if (!m) continue;
-        if (m.filled.length) nameNote = `The link or file was made before, but ${filledText(m.filled)}. So results of models on this stain are left out.`; else known.set(some.join(), now); return;
+        nameNote = [nameNote, m.filled.length && `The link or file was made before, but ${filledText(m.filled)}. So results of models on this stain are left out, and shapes of the link lie at the earlier places, which can be beside the tissue.`, movedText('The link or file was', m.moved)].filter(Boolean).join(' ');
+        if (!m.filled.length) known.set(some.join(), now); return;
       }
       return;
     }
@@ -832,13 +836,18 @@ function swapEven(h) {
   h.core.setLayers((cur) => cur.map((l) => (l.type === 'image' ? { ...l, source: swap(l.source) } : l)));
   if (current && current.setting || setsOn() && viewSet && viewSet.views.some((v) => v.show.some(isNear))) startAgain(h);   // the other slab too, and stains that are only being added
 }
+let lackNote = '';                                                               // what updateLacking said last
+function sayMiss(h) {
+  const n = $('missnote'), say = [nameNote, movedText('The labels or shapes from a file, or your unsaved work, were', (h.trace && h.trace.moved) || []), lackNote].filter(Boolean).join(' '); if (n.textContent !== say) n.textContent = say; n.hidden = !say;
+}
 async function updateEven(h) {
+  sayMiss(h);
   const strips = stripLayers(h), on = strips.filter((s) => !s.own), results = h.resultPlaces ? h.resultPlaces() : [], key = JSON.stringify([strips, results]), fresh = h !== evenView;
   if (!fresh && key === evenKey) return;
   evenKey = key; evenView = h;
   if (on.length && evenAsked) { evenAsked = false; swapEven(h); evenKey = ''; return; }   // the next poll reads the new layers
   if (fresh && on.length) showPlaces(!on.some((s) => s.joined), on.some((s) => s.even));   // the switches say what the layers show
-  updateLacking(h, strips, (t) => { const n = $('missnote'), say = [nameNote, t].filter(Boolean).join(' '); if (n.textContent !== say) n.textContent = say; n.hidden = !say; });
+  updateLacking(h, strips, (t) => { lackNote = t; sayMiss(h); });
   if (!on.length) { elsewhere = ''; placesSay(); warnings.set('places', []); return evenSay(current && current.image ? 'For the built-in slabs only: this image is shown as stored.' : 'For whole slabs only: a single strip is shown as stored.', []); }
   if (!evenAgain && on.some((s) => s.even)) { $('evennote').textContent = 'The correction is being read.'; $('evenstate').textContent = READING; $('evenstate').dataset.state = 'wait'; }
   evenAgain = false;
@@ -885,7 +894,7 @@ async function updatePlaces(h) {
 // what the note says about the places of the strips (#295, docs/models/STRIPS.md). `results`: the places that results and shapes on screen were made with
 let placesNow = '';                                                             // version of the corrected places on screen, for links
 function placesText(on, at, stain, results) {
-  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = (um) => (um >= 1000 ? `${(um / 1000).toFixed(1)} mm` : `${Math.round(um)} µm`), most = Math.max(0, ...known.flatMap((s) => s.um)), moves = Math.round(most) > 0, um = far(most), joined = known.filter((s) => s.joined);
+  const all = on.map((s, i) => ({ ...s, ...at[i] })), known = all.filter((s) => s.known), say = [], far = farText, most = Math.max(0, ...known.flatMap((s) => s.um)), moves = Math.round(most) > 0, um = far(most), joined = known.filter((s) => s.joined);
   const list = (of, text) => of.map((s) => `${stain(s)} ${text(s)}`).join('; '), some = (key) => joined.filter((s) => s[key].length), misplaced = (s) => [...new Set([...s.back.map(chunkOf), ...s.far])].sort((a, b) => a - b);
   const why = all.map((s) => s.failed).find(Boolean); if (why) say.push(`The table with the places of the strips could not be used (${why}). The strips are shown where the archive states them, so they may not fit together. Reload the page to try again.`);
   const lost = all.filter((s) => s.joined && !s.known && !s.failed && s.strips > 1).map(stain); if (lost.length) say.push(`Not known where the strips fit together, shown where the archive states them: ${lost.join(', ')}.`);
@@ -897,7 +906,7 @@ function placesText(on, at, stain, results) {
     if (turned.length) say.push(`${turned.join(', ')}: this image is turned by about half a degree against the other stains, so its strips cannot meet exactly. About 40 µm remain at each joint.`);
     const back = joined.filter((s) => misplaced(s).length); if (back.length) say.push(`The archive states these strips at wrong places; the page shows them where they belong: ${list(back, (s) => misplaced(s).join(', '))}.`);
     const gaps = some('unknown'); if (gaps.length) say.push(`It could not be measured how these strips fit together, so they may not: ${list(gaps, (s) => s.unknown.map((p) => p.join('–')).join(', '))}.`);
-    const other = some('other'); if (other.length) say.push(`The files of these strips carry another correction of their place than the table of this page, so they may not fit to the others: ${list(other, (s) => s.other.join(', '))}.`);
+    const other = some('other'); if (other.length) say.push(`The files of these strips give another place than this page used before, so they may not fit to the others, and what was made on them before can lie beside the tissue: ${list(other, (s) => s.other.map((q) => `${q.chunk} by ${far(q.um)}`).join(', '))}.`);
     const left = some('left'); if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${list(left, (s) => s.left.join(', '))}.`);
   } else if (known.length) {
     const wrong = known.filter((s) => misplaced(s).length); if (wrong.length) say.push(`The archive states these strips at wrong places, so they are not where they belong, or not shown where they lie on top of others: ${list(wrong, (s) => misplaced(s).join(', '))}. With “Strips where the files put them” off, the page shows them where they belong.`);

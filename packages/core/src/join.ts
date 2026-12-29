@@ -141,8 +141,11 @@ export class StripJoin {
   readonly order: readonly number[];
   /** seams[k]: between order[k] and order[k + 1] */
   readonly seams: readonly Seam[];
-  /** numbers of the strips whose files carry another place than the table has: made from another version of the places */
-  readonly other: number[] = [];
+  /**
+   * strips whose files carry another place than the page showed them at before, from the table or, without a row there, as stated; and how far
+   * from it the tissue is now, at most (um). Not along x where the file has room for missing images, since it starts elsewhere then
+   */
+  readonly other: { id: string; chunk: number; um: number }[] = [];
   private readonly org: Vec3;
   /** true places by position in `strips`; null: as stated, below the others */
   private readonly places: (Placed | null)[];
@@ -169,7 +172,15 @@ export class StripJoin {
       // a file with its own correction says where it lies; the table's place, which is the same correction, is not added
       if (s.placed) {
         const { at: own, h, filled } = s.placed;
-        if (r && own.some((v, a) => !(filled && a === 2) && Math.abs(v - r[a + 1]!) > OTHER_UM)) this.other.push(s.chunk);
+        // without a row it lay as stated on the page, without the warp: compared at its first, middle, and last row, where it is furthest off
+        const rows = r ? [0] : [0, s.shape[1] / 2, s.shape[1]];
+        const ways = rows.map((n) => {
+          const w = this.warp(this.pageY(at(own, 1) + n * h));
+          const had = r ? r.slice(1, 4) : s.um.map((v, a) => v + w[a]! + (a === 1 ? n * (sp[1] - h) : 0));
+          return own.map((v, a) => (filled && a === 2 ? 0 : v - had[a]!));
+        });
+        const off = ways.reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) ? b : a));
+        if (off.some((v) => Math.abs(v) > OTHER_UM)) this.other.push({ id: s.id, chunk: s.chunk, um: Math.hypot(...off) });
         return { i, at: [...own] as Vec3, h };
       }
       return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;

@@ -113,6 +113,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   let away = back ? back.away : null, missed = 0, renew = 0, seenAway = {}, asked = !(back && back.asset);
   /** labels made on the image `asset` hold on `now`: the same one, or strips that the archive stored anew under other ids since (#242) */
   const madeOn = (asset, now) => { const m = asset && now && replacedBy(asset, now); return !!m && !m.filled.length; };
+  /** strips that lie elsewhere since the labels or the unsaved work here was made: [id, um] (zarr.js, madeOn). The page says so while they are here */
+  let shifted = [];
+  const movedSince = (asset, now) => ((asset && replacedBy(asset, now)) || { moved: [] }).moved;
   /** the image layer of the image `asset`, and that image as the page reads it; null when no layer on screen has it */
   const layerOf = (asset, j = core.state()) => {
     for (const l of j.layers || []) if (l && l.type === 'image') { try { const src = firstImage({ ...j, layers: [l] }); if (madeOn(asset, src.ids.join('+'))) return { name: l.name, src }; } catch (e) { /* not a volume that this page reads */ } }
@@ -1527,6 +1530,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     bases.set(bid, text); store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();   // the numbers of shapes that are gone, too
     saved = { ...saved, edits: new Set([...saved.edits, ...edits]) };
     try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
+    const since = movedSince(vol.asset, grid.asset); if (since.length) shifted = since;
     const nuclei = edits.filter((e) => e.cells).map((e) => cellsName(e.cells)).join(', '), unshown = edits.reduce((n, e) => n + (e.unshown || 0), 0), drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
     const tilted = countTilted(lab), lost = `${unshown ? `. ${unshown.toLocaleString('en-US')} nuclei or other objects of this file are too many to show here. Saving keeps them` : ''}${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
@@ -1641,7 +1645,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); found = null; hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); kept = null; without.clear(); comingAsks = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; shifted = []; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); found = null; hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); kept = null; without.clear(); comingAsks = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => countLabels(inSets(editsOn()), task),
     info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, own: editsOn().length, beside: [...besides.values()].map(({ asset, role }) => ({ asset, role, edits: editsOn(asset).length })), doc, last, loaded: hasLoaded(), groups: cellsOn().length, drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(inSets(editsOn()), task),
@@ -1745,6 +1749,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     /** labels of this image can be shown here: it is on screen (also under the name that an opened image had before). used: the shapes here are on it */
     async isOf(asset, used = false) { if (asset && !layerOf(asset)) await readImages(); const src = imageSource(core.state()); if (!asset || madeOn(asset, src.ids.join('+')) || (!used && layerOf(asset))) return true; const f = (await openSource(src)).z.file; return !!(f && f.former && f.former.includes(asset)); },
     get asset() { return imageIds(); },
+    get moved() { return shifted; },
     madeOn,
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft.
      *  The image may answer late. What is here stays until then, and may(): are they still wanted? False, and nothing has changed, when they are not */
@@ -1753,7 +1758,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
       for (const q of [...numbered(), ...linkItems({ any: true }).items.map(shapeOf)]) numbers.gone(q.label, q.number);   // of shapes that go, but may be in the saved file
       cleared++; const was = pin ? null : ownAway(awayNow(), true), before = was && { ...was, waiting: 0 }; endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
-      const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); saved.stale = d.stale || moved;
+      const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); shifted = movedSince(d.asset, g.asset); saved.stale = d.stale || moved;
       for (const b of d.beside || []) if (!besides.has(b.asset)) besides.set(b.asset, besideGrid(b.role, b.asset, b.volume, b.place || null)); const apartOf = new Set([...d.edits, ...d.saved].filter(onOf).map((e) => e.loaded));
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved && !apartOf.has(k) ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       sets.clear(); for (const [set, list] of d.lists || []) sets.set(set, list); merged = mergedSets(sets, new Set(d.accepted)); known = new Map(d.known);   // whose set each shape is in (#453)

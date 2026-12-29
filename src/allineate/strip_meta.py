@@ -54,6 +54,8 @@ def describe(attrs: dict) -> StripMeta:
         if said:
             before = Place(*(s if all(abs(a - b) < 1e-6 for a, b in zip(s, v)) else v
                              for s, v in ((said.scale, before.scale), (said.translation, before.translation))))
+    if own.get("corrected") is True and not fix:
+        raise ValueError("the file of this strip says that its place is corrected, but does not say how: its corrected place would count as the stated one")
     was = tuple(i for i in [*past.get("earlier_zarr_ids", []), past.get("zarr_id")] if i)
     return StripMeta([d["path"] for d in image["datasets"]], levels, before, was,
                      bool(own.get("transforms", {}).get("correction", {}).get("missing_images")))

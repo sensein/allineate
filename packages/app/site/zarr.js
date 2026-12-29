@@ -89,16 +89,17 @@ export const lacking = new Map();
 // all the others agree on another size. Only then is it replaced, in the strip itself, so everything that reads the slab gets it. Other
 // differences stay as the files state them (76 LEC: two strips of another height). Rounding differs by 0.03 % between strips.
 export const resized = new Map();
-// Images that took the place of others in the archive (issue #242), of those read so far: zarr id -> { was: the ids before it, oldest first; filled: as for describe }
+// Images that took the place of others in the archive (issue #242), of those read so far: zarr id -> { was: the ids before it, oldest first; filled: as for describe;
+// moved: how far (um) its tissue lies from where the page showed it before, when it does (StripJoin.other), known once a slab with it was joined }
 export const replaced = new Map();
 /**
- * Whether what names the image `kept` (zarr ids joined by "+", as in a label file) was made on the image `now`: null when not, or { filled }, the strips of `now` that got room for
- * missing camera images since. Without any the grid is the same, and labels hold. The strips of `now` must have been read
+ * Whether what names the image `kept` (zarr ids joined by "+", as in a label file) was made on the image `now`: null when not, or { filled, moved }. `filled`: the strips of `now` that got room for
+ * missing camera images since. Without any the grid is the same, and labels hold. `moved`: strips of a slab, [id, um], that lie elsewhere since: what was made before is still at the earlier place. The strips of `now` must have been read
  */
 export function madeOn(kept, now) {
-  const a = String(kept).split('+'), b = String(now).split('+'), filled = []; if (a.length !== b.length) return null;
-  for (const [i, id] of b.entries()) { if (a[i] === id) continue; const r = replaced.get(id); if (!r || !r.was.includes(a[i])) return null; if (r.filled) filled.push(id); }
-  return { filled };
+  const a = String(kept).split('+'), b = String(now).split('+'), filled = [], moved = []; if (a.length !== b.length) return null;
+  for (const [i, id] of b.entries()) { if (a[i] === id) continue; const r = replaced.get(id); if (!r || !r.was.includes(a[i])) return null; if (r.filled) filled.push(id); if (r.moved && b.length > 1) moved.push([id, r.moved]); }
+  return { filled, moved };
 }
 const SIZE_TOL = 1e-3;
 /** the voxel size for the one strip that says 1 um: what most of the others say, when all of them agree; else null. `sizes`: um (z, y, x) of each strip */
@@ -148,6 +149,7 @@ export function describe(doc) {
   const past = own.numbers_before || {}, was = [...(Array.isArray(past.earlier_zarr_ids) ? past.earlier_zarr_ids : []), past.zarr_id].filter((id) => UUID.test(String(id)));
   // The correction is taken off with a rounding error, which can make the grid of a slab a voxel longer. So the numbers before are used as they were written, when they are the same
   const said = fix && place(((past.coordinateTransformations || [])[0] || {}).coordinateTransformations), exact = (k, v) => (said && v.every((n, a) => Math.abs(n - said[k][a]) < 1e-6) ? said[k] : v);
+  if (own.corrected === true && !by) throw new Error('the file of this strip says that its place is corrected, but does not say how. So this page cannot tell where it belongs');
   return { v, levels: all.every((L) => L.sp) ? all.map((L) => ({ ...L, tr: first.tr })) : null, was, filled: !!((own.transforms || {}).correction || {}).missing_images,
     before: by && first.sp ? { sp: exact('sp', first.sp.map((q, a) => q / by.sp[a])), tr: exact('tr', first.tr.map((q, a) => (q - by.tr[a]) / by.sp[a])) } : null };
 }
@@ -213,7 +215,7 @@ export class Zarr {
     const { v, levels: ds, before, was, filled } = describe(await about(this.base, later, signal));
     if (!ds) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
     this.finest = ds[0].sp;   // its voxel size, known without the finest level itself
-    this.before = before; this.was = was; this.filled = filled; if (was.length) replaced.set(this.base.slice(S3.length), { was, filled });
+    this.before = before; this.was = was; this.filled = filled; const id = this.base.slice(S3.length); if (was.length && !replaced.has(id)) replaced.set(id, { was, filled });
     this.levels = await Promise.all(ds.map(async (d, l) => {
       if (ends && l < ds.length - 1 && (l > 0 || ends === 'top')) return null;
       return { ...d, ...layout(await meta(`${this.base}/${d.path}/${v === 3 ? 'zarr.json' : '.zarray'}`, later, signal), v) };
@@ -419,6 +421,7 @@ export class Slab {
   // earlier along x, at `start` (z, y, x; 0 or less, in voxels of the level), and the zero point stays. A box that is read counts from the start of the grid.
   // `frame`: from where to where the viewer shows the slab, counted from the zero point: every strip whole. At no level less than at the finest, whose ends Neuroglancer uses for all. It is a little more than the grid where corrected places lie before the zero point.
   widen(join) {
+    for (const { id, um } of join.other) { const r = replaced.get(id); if (r) r.moved = um; }
     const end = join.end, f = 2 ** this.top, fine = join.reach(0), x0 = join.strips.some((s) => s.placed && s.placed.filled) ? Math.min(0, Math.floor(fine.from[2] / f) * f) : 0;
     this.levels = this.levels.map((L, l) => {
       if (!L) return L; const { from, to } = join.reach(l), had = L.start || [0, 0, 0], start = [0, 0, x0 / 2 ** l];

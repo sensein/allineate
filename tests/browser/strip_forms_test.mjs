@@ -3,7 +3,7 @@
 // Hermetic: three made-up strips stand in for those of one slab (strip_forms.mjs). Env: SITE=<assembled tree>, SHOT_DIR, PORT
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
-import { BEFORE, filledStrip, JOIN, listOf, STATED, strip, TRUE } from './strip_forms.mjs';
+import { BEFORE, filledStrip, FIX, JOIN, listOf, STATED, strip, TRUE } from './strip_forms.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr } from './zarr_stores.mjs';
 import { watchCsp } from './csp_watch.mjs';
@@ -15,7 +15,7 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 
 const AT = { sub: 'MITU01', session: '20211012h17m50s50', sample: '10', stain: 'NN' }, CORS = { 'access-control-allow-origin': '*' };
 const others = JSON.parse(fs.readFileSync(path.join(SITE, 'assets.json'), 'utf8')).filter((a) => a.sub !== AT.sub || a.sample !== AT.sample), joins = JSON.parse(fs.readFileSync(path.join(SITE, 'joins.json'), 'utf8'));
-const id = (form, i) => `0000000${['old', 'new', 'filled'].indexOf(form)}-0000-4000-8000-00000000000${i}`, stores = new Map([[id('filled', 1), filledStrip(1, id('old', 1))], ...['old', 'new'].flatMap((f) => [0, 1, 2].map((i) => [id(f, i), strip(f, i, id('old', i))]))]);
+const id = (form, i) => `0000000${['old', 'new', 'filled', 'moved'].indexOf(form)}-0000-4000-8000-00000000000${i}`, stores = new Map([[id('filled', 1), filledStrip(1, id('old', 1))], [id('moved', 1), strip('new', 1, id('old', 1), { fix: { ...FIX[1], shift: FIX[1].shift.map((v, a) => v + (a === 2 ? -100 : 0)) } })], ...['old', 'new'].flatMap((f) => [0, 1, 2].map((i) => [id(f, i), strip(f, i, id('old', i))]))]);
 // the published labels of the slabs: one store, which names a slab by subject, sample, and session. One region, at x = 540 to 700 um and y = 1400 to 1600 um: about 340 to 500 and 900 to 1100 um from the zero point of the slab
 const LABELS = { path: 'derivatives/labels/sub-MITU01/micr/sub-MITU01_sample-hemisphere_desc-labels_SPIM.ome.zarr', asset_id: '00000016-0000-4000-8000-0000000000aa', zarr: '00000016-0000-4000-8000-0000000000bb', blob: null, size: 1000, modified: '2026-01-02T00:00:00Z' };
 { const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), group = (attributes) => Buffer.from(JSON.stringify({ zarr_format: 3, node_type: 'group', attributes })), G = `sample-${AT.sample}_ses-${AT.session}`;
@@ -133,13 +133,19 @@ for (const form of ['new', 'filled']) {
   check('... without an error in the page', !problems.length, problems); await ctx.close();
   // the link made on the old strips
   const L = await open(here(form), {}, { link }); await L.p.waitForFunction(() => window.__shell.hook().trace.info().edits === 1, null, { timeout: 60000 }).catch(() => {}); const l = await drawn(L.p), text = await L.p.textContent('body');
-  if (form === 'new') check('a link made on the old strips brings its shape back, at the same place', l.n === 1 && l.outlines === was.drawn.outlines && l.counts === was.drawn.counts, JSON.stringify([l, was.drawn])); else check('... and one made before the strip was filled brings it back there, too, and says what is left out', l.outlines === was.drawn.outlines && /The link or file was made before, but strip 2 has a new file since/.test(text), JSON.stringify(l)); await L.ctx.close();
+  if (form === 'new') check('a link made on the old strips brings its shape back, at the same place', l.n === 1 && l.outlines === was.drawn.outlines && l.counts === was.drawn.counts, JSON.stringify([l, was.drawn])); else check('... and one made before the strip was filled brings it back there, too, and says what is left out, and that it can lie beside the tissue', l.outlines === was.drawn.outlines && /The link or file was made before, but strip 2 has a new file since.*shapes of the link lie at the earlier places/.test(text), JSON.stringify(l)); await L.ctx.close();
 }
+// ---- a new file with another place than the page used before: all opens, and the page says which strip moved
+const MOVED = /made before these strips got another place.*: NN strip 2, 100 µm/, note = (p, re) => p.waitForFunction((s) => new RegExp(s).test(document.getElementById('missnote').textContent), re.source, { timeout: 30000 }).then(() => true, () => false);
+{ const { p, ctx } = await open(here('moved')); check('a strip with another place: nothing is said of labels while there are none', !(await note(p, /made before these/).then((x) => x)) && /give another place than this page used before.*NN 2 by 100 µm/.test(await p.textContent('body')), await p.textContent('#missnote'));
+  const why = await load(p, file), d = await drawn(p); check('... a label file from before opens, and the page says how far the strip moved', !why && d.outlines === was.drawn.outlines && (await note(p, MOVED)), why + (await p.textContent('#missnote')));
+  await p.evaluate(() => window.__shell.hook().trace.clear()); await p.waitForFunction(() => !document.getElementById('missnote').textContent.includes('made before these'), null, { timeout: 10000 }).then(() => 1, () => check('... until the labels go', false)); await ctx.close();
+  const L = await open(here('moved'), {}, { link }); check('... and so for a link', (await note(L.p, new RegExp(`The link or file was ${MOVED.source}`))) && (await drawn(L.p)).outlines === was.drawn.outlines, await L.p.textContent('#missnote')); await L.ctx.close(); }
 // ---- the shape that was not saved, in the same browser
-for (const form of ['filled', 'new']) {
+for (const form of ['filled', 'moved']) {
   const { p } = await open(here(form), {}, { ctx: was.ctx }); await p.evaluate(async () => { (await import('./share.js')).Drafts.loading = 0; window.__modes.setMode('annotate'); });
   if (form === 'filled') check('unsaved work from before the strip was filled is not shown, and the page says so', await p.waitForFunction(() => /Unsaved work from .* was made on this image before, but strip 2 has a new file since/.test(document.getElementById('told').textContent), null, { timeout: 40000 }).then(() => true, () => false) && (await drawn(p)).n === 0, await p.textContent('#told'));
-  else { const asks = await p.waitForSelector('#draft-dialog[open]', { timeout: 60000 }).then(() => true, () => false); if (asks) await p.click('#draft-dialog-take'); await p.waitForFunction(() => window.__shell.hook().trace.info().edits === 1, null, { timeout: 30000 }).catch(() => {}); const d = await drawn(p); check('... but it comes back on strips that were only stored anew', asks && d.outlines === was.drawn.outlines && d.counts === was.drawn.counts, JSON.stringify([d, was.drawn])); }
+  else { const asks = await p.waitForSelector('#draft-dialog[open]', { timeout: 60000 }).then(() => true, () => false); if (asks) await p.click('#draft-dialog-take'); await p.waitForFunction(() => window.__shell.hook().trace.info().edits === 1, null, { timeout: 30000 }).catch(() => {}); const d = await drawn(p); check('... but it comes back on strips that were stored anew at another place, and the page says how far it is', asks && (await note(p, MOVED)) && d.outlines === was.drawn.outlines && d.counts === was.drawn.counts, JSON.stringify([d, was.drawn])); }
   await p.close({ runBeforeUnload: false });
 }
 await was.ctx.close();

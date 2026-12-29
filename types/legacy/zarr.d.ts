@@ -43,12 +43,12 @@ export function describe(doc: unknown): {
   filled: boolean;
 };
 /** images that took the place of others (issue #242), of those read so far: id -> the ids before it, oldest first, and whether it has empty parts now */
-export const replaced: Map<string, { was: string[]; filled: boolean }>;
+export const replaced: Map<string, { was: string[]; filled: boolean; moved?: number }>;
 /**
  * whether what names the image `kept` (zarr ids joined by "+") was made on the image `now`: null when not, or the strips that got room for missing
- * camera images since; without any, labels hold
+ * camera images since (without any, labels hold), and those of a slab that lie elsewhere since, with how far (um)
  */
-export function madeOn(kept: string, now: string): { filled: string[] } | null;
+export function madeOn(kept: string, now: string): { filled: string[]; moved: [string, number][] } | null;
 /**
  * where a strip lies as its file states it (um, z y x), or null when it gives none; for a file with a correction the place before it, or with
  * `alone` the corrected one

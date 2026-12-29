@@ -184,6 +184,20 @@ def test_a_file_with_room_for_missing_images_is_told_apart(tmp_path, monkeypatch
         places.stated(ident("new", 1))
 
 
+def test_a_file_that_is_corrected_but_does_not_say_how_is_refused(tmp_path):
+    make(tmp_path, "new", 1)
+    attrs = json.loads((tmp_path / ident("new", 1) / "zarr.json").read_text())["attributes"]
+    fixes = attrs["ome"]["multiscales"][0]["coordinateTransformations"]
+    fixes[0]["name"] = "fix"
+    with pytest.raises(ValueError, match="corrected, but does not say how"):
+        strip_meta.describe(attrs)
+    fixes.clear()
+    with pytest.raises(ValueError, match="corrected, but does not say how"):
+        strip_meta.describe(attrs)
+    attrs["allineate"]["corrected"] = False
+    assert strip_meta.describe(attrs).before is None
+
+
 def test_the_light_fit_reads_the_fine_rows_from_shards(tmp_path, monkeypatch):
     """scripts/illumination_fields.py: nothing of a strip in Zarr v3 is listed for download, the crops come from the archive, and a strip with a shard is no empty one"""
     import types

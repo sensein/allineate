@@ -253,8 +253,36 @@ describe('a new file that differs from the one before', () => {
 
   it('its own place is used, and a place that the table does not have is told', async () => {
     const { j } = await with_({ fix: moved([0, 30, 0]) });
-    expect(j.other).toEqual([2]);
+    expect(j.other).toEqual([{ id: k, chunk: 2, um: expect.closeTo(30, 6) as number }]);
     expect(j.trueOf(1, [0, 0, 0])![1]).toBeCloseTo(TRUE[1]![1] + 30 + H / 2, 6);
+  });
+  it('labels made on the file before are told from then on: which strip moved, and by how much', async () => {
+    const { s, j } = await with_({ fix: moved([0, 30, 40]) });
+    const [was, now] = [[0, 1, 2].map((i) => id('old', i)).join('+'), s.ids.join('+')];
+    s.joined(j);
+    expect(madeOn(was, now)).toEqual({ filled: [], moved: [[k, expect.closeTo(50, 6)]] });
+    expect(madeOn(now, now)).toEqual({ filled: [], moved: [] });
+  });
+  it('a strip without a row in the table is told, too: the page showed it as stated', async () => {
+    const less = { ...JOIN, stains: { NN: { ...JOIN.stains.NN, strips: JOIN.stains.NN.strips.filter((r) => r[0] !== 2), seams: [] } } };
+    const { s } = await with_({ fix: moved([300, 0, 0]) });
+    const j = joinOf(s, { ...table, slabs: { 'a/b/1': less } }, [...rows, { ...rows[1]!, zarr: k }])!;
+    expect(j.other.map((q) => [q.id, q.chunk])).toEqual([[k, 2]]);
+    // 300 um in depth, and what the warp, which it lies by now, changes from its middle to its ends
+    expect(j.other[0]!.um).toBeGreaterThan(300);
+    expect(j.other[0]!.um).toBeLessThan(320);
+  });
+  it('a file that says that it is corrected, but not how, is refused', () => {
+    const file = (name: string, corrected: boolean) => {
+      const d = JSON.parse(Buffer.from(strip('new', 1).get('zarr.json')!).toString()) as Parameters<typeof says>[0] & {
+        attributes: { ome: { multiscales: { coordinateTransformations: { name: string }[] }[] }; allineate: { corrected: boolean } };
+      };
+      d.attributes.ome.multiscales[0]!.coordinateTransformations[0]!.name = name;
+      d.attributes.allineate.corrected = corrected;
+      return d;
+    };
+    expect(says(file('correction', true)).before).not.toBeNull();
+    expect(() => says(file('fix', true))).toThrow(/corrected, but does not say how/);
   });
   it('with room for missing camera images it starts elsewhere along x, which is no such difference', async () => {
     const { j } = await with_({ fix: moved([0, 0, -100]), filled: true, shape: [SHAPE[0], SHAPE[1], SHAPE[2] + 40] });
@@ -386,11 +414,11 @@ describe('a strip with room for missing camera images that sticks out of the sla
     const old = MIXES.old.map(id).join('+');
     await opened(MIXES.new.map(id));
     await opened(ids);
-    expect(madeOn(old, old)).toEqual({ filled: [] });
-    expect(madeOn(old, MIXES.new.map(id).join('+'))).toEqual({ filled: [] });
-    expect(madeOn(old, MIXES.mixed.map(id).join('+'))).toEqual({ filled: [] });
-    expect(madeOn(old, ids.join('+'))).toEqual({ filled: [k] });
-    expect(madeOn(ids.join('+'), ids.join('+'))).toEqual({ filled: [] });
+    expect(madeOn(old, old)).toEqual({ filled: [], moved: [] });
+    expect(madeOn(old, MIXES.new.map(id).join('+'))).toEqual({ filled: [], moved: [] });
+    expect(madeOn(old, MIXES.mixed.map(id).join('+'))).toEqual({ filled: [], moved: [] });
+    expect(madeOn(old, ids.join('+'))).toEqual({ filled: [k], moved: [] });
+    expect(madeOn(ids.join('+'), ids.join('+'))).toEqual({ filled: [], moved: [] });
     expect(madeOn(MIXES.new.map(id).join('+'), old)).toBeNull();
     expect(madeOn(id('old', 0), old)).toBeNull();
     expect(madeOn([id('old', 1), id('old', 0), id('old', 2)].join('+'), MIXES.new.map(id).join('+'))).toBeNull();
