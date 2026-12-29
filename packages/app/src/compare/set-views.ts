@@ -4,17 +4,20 @@
 // which it always has there. So the person's layers, links, exports and what models read stay as they are.
 import {
   cameraOf,
+  colorLook,
   grayAuto,
   type Auto,
   type ColorLook,
   imageReady,
   lookFrom,
+  pixelsIn,
   slicePanels,
   type Camera,
   type LayerSpec,
   type NavigationLike,
   type SlicePanelLike,
   type ViewerCore,
+  type VolumeInfo,
 } from '@allineate/core';
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
@@ -611,6 +614,15 @@ export function installSetViews(o: SetViewsOptions) {
     if (going !== mine) return; // another step came meanwhile
     going = null;
     if (set) changed();
+  }
+  /** what suits another image of the piece: the rule of every color image (core color.ts). `part`: its pixels in view; null: all of it */
+  async function imageLook(file: VolumeInfo, role: Role, part: number[][] | null): Promise<ColorLook | null> {
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(role));
+    const axes = file.zarr?.map((z) => z.axes);
+    if (!l || !axes) return null;
+    const all = await pixelsIn(l, axes, 0, file.channels.length, { x: [0, file.size[2]], y: [0, file.size[1]], z: 0 });
+    const [data, n] = part ? [part.flat(), part[0]?.length ?? 0] : [all.data, all.n];
+    return colorLook(data, n, /16/.test(file.dtype) ? 65535 : 255, set?.looks?.[role]?.gray ?? 0, all);
   }
   function ready(i: number, coarse = false): boolean {
     const p = panels[seen().indexOf(i)];
@@ -1234,13 +1246,17 @@ export function installSetViews(o: SetViewsOptions) {
       }
       return out;
     },
-    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
-    autoLook(role: Role): Auto | ColorLook | null {
+    /**
+     * Black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is
+     * there. `whole`: as it opens, from all of another image of the piece
+     */
+    async autoLook(role: Role, whole = false): Promise<Auto | ColorLook | null> {
       const b = beside.find((q) => q.role === role);
       const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
       const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
       if (!b?.layer || k < 0) return null;
       const kind = pictureKind(b.layer);
+      if (kind === 'color' && b.file) return imageLook(b.file, role, whole ? null : valuesIn(k, other(role)));
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;
