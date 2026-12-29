@@ -4,5 +4,5 @@
 # prints results for a person to read (no pass/fail verdict) or needs inputs: scripts/e2e.sh runs it only with --all or --only.
 archive_lists asks the live data archive for the recorded lists of files (archive_lists.json); runs every night in live-check.yml, not on every push, so that a busy archive fails no pull request
 ontology_answers asks the live ontology service for the answers that the browser tests take from a record (ontology_answers.json); runs every night in live-check.yml, not on every push
-onnx_parity manual: browser parity of the U-Net export (issue #15) with PyTorch; needs GOLDEN (PyTorch references from scripts/onnx_parity_golden.py and the run's checkpoint, not hosted), so CI cannot run it; the weights come from Hugging Face (or WEIGHTS); scripts/run_onnx_browser.sh runs it on Slurm
+onnx_parity manual: browser parity of the U-Net export (issue #15) with PyTorch; needs GOLDEN (PyTorch references from scripts/snapshots/onnx_parity_golden.py of sensein/anyzoom and the run's checkpoint, not hosted), so CI cannot run it; the weights come from Hugging Face (or WEIGHTS); scripts/run_onnx_browser.sh runs it on Slurm
 py_bridge   manual: pilot diagnostic of Python in the hook and of approving Python from a link; prints, no verdict; needs ASSET

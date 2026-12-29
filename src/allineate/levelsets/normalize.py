@@ -89,8 +89,8 @@ def _sig(um, sp):
 
 
 def _otsu(x, bins=256):
-    from .. import snapshot as S
-    return S.otsu(x, bins)
+    from . import tissue as T
+    return T.otsu(x, bins)
 
 
 # --------------------------------------------------------------------------------------------- 1. tissue mask

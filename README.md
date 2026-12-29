@@ -85,11 +85,11 @@ earlier ones of the pilot) are gone, and so are the Neurodesk reference models (
 | Area | State | Where |
 |---|---|---|
 | TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `packages/app/site/` (`registry.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `packages/app/site/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
-| Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
+| Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`snapshot-bank/v1/` in sensein/anyzoom](https://github.com/sensein/anyzoom/tree/main/snapshot-bank/v1) |
 | 3-D U-Net baseline | A network (#12) trained on the snapshot bank with rule-made labels. The viewer offers it as an experimental model (`unet3d_tissue`); it was not checked against labels. The training code is no longer in the repository (#646); the card names the last commit with it. | [`unet3d_baseline.md`](docs/models/cards/unet3d_baseline.md) |
-| Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
+| Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/checks.md` in sensein/anyzoom](https://github.com/sensein/anyzoom/blob/main/docs/checks.md) |
 | Label schema | Schema v1.4.0 (vector shapes on a plane, with holes and pieces; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
-| Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
+| Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/zoom-survey.md` in sensein/anyzoom](https://github.com/sensein/anyzoom/blob/main/docs/zoom-survey.md) |
 | Annotation, project file, collaboration | Freehand region tracing exists (part of #21). The project file (#22) and the first collaboration layer (#24, no network code yet) are in open pull requests; other drawing tools are not started | [roadmap](https://github.com/sensein/allineate/issues/478) |
 
 ## Run it
@@ -133,7 +133,7 @@ scripts/e2e.sh --only smoke,link_restore      # a subset
 ```
 
 The model gates are in `scripts/model_gates/` (Slurm; see the header of each script), and `report.py` rewrites the status
-page. The snapshot bank is rebuilt with `scripts/snapshot_bank.sh`.
+page. The snapshot bank is rebuilt with `scripts/snapshots/snapshot_bank.sh` in sensein/anyzoom.
 Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downloaded wholesale.
 
 ## Repository layout
@@ -142,10 +142,9 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 |---|---|
 | `packages/app/site/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also the model registry and Python demos. The browser tests are in `tests/browser/`, and the lists and pictures of the datasets in `datasets/`. |
 | `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `packages/app/site/`. |
-| `src/allineate/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
+| `src/allineate/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, labels, and level sets. |
 | `tests/` | pytest suite, including engine checks and registry / status consistency. |
-| `scripts/` | Build and deploy, model export, golden outputs, model gates, the snapshot bank and the survey. |
-| `bank-manifests/` | Snapshot-bank manifests and splits. |
+| `scripts/` | Build and deploy, model export, golden outputs, and model gates. |
 | `docs/` | The plan, the architecture, model status and cards, labels, the survey and the hierarchical model design. |
 | `types/` | Type declarations for pilot modules that TypeScript code imports. |
 

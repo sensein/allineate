@@ -178,7 +178,7 @@ def structure_levelsets(x, spacing, k=3, mask=None, thresholds=None, evolve=None
     refined by ``core.evolve`` (``evolve``: its keyword arguments, or None for the bank defaults). Outside ``mask``
     the membership is 0 (outside every class above the lowest). NaN voxels are left out of the mask. Raises
     ``NoDataError`` when the mask holds no finite voxel. Returns (thresholds, [phi_j])."""
-    from .bench import EVOLVE, _pad_thin
+    from .depth import EVOLVE, _pad_thin
     f = np.asarray(x, np.float64)
     m = np.isfinite(f) if mask is None else (np.asarray(mask, bool) & np.isfinite(f))
     if not m.any():
@@ -271,11 +271,9 @@ def channels(l, spacing, mask=None, gammas=(0.45, 1.0, 2.2), lc_sigma_um=(300.0,
 
 
 def tissue_mask(l, spacing):
-    """The bank's tissue rule (``snapshot.tissue_masks``: Otsu of the smoothed log counts over voxels with data,
-    opened, small parts dropped)."""
-    from .. import snapshot as S
-    m = S.tissue_masks(np.nan_to_num(np.asarray(l, np.float32), nan=0.0), spacing)
-    return m["cortex"] | m["white_matter"] | m["edge"]
+    """Tissue of a log-count view (``tissue.tissue``); ``spacing`` is not needed and stays for the callers."""
+    from . import tissue as T
+    return T.tissue(np.nan_to_num(np.asarray(l, np.float32), nan=0.0))
 
 
 def display_metrics(u, tissue, spacing):
@@ -340,57 +338,6 @@ def stability(l, spacing, k=3, tissue=None, evolve=None, reference="p1-99.5/g1",
 
 # ------------------------------------------------------------------------------------------------- viewer sweep input
 
-SWEEP_VIEWS = (            # the three YO views of LEVELSETS.md, more YO levels, and NN / LEC views at levels 3-6
-    "0032-sulci-0-L6", "0032-cortex-0-L6", "0032-cortex-0-L5", "0032-cortex-0-L4", "0032-cortex-0-L3",
-    "0035-cortex-0-L4",
-    "0031-cortex-0-L4", "0031-white_matter-0-L5", "0031-cortex-0-L6", "0034-cortex-0-L5",
-    "0030-cortex-0-L3", "0030-vessels-0-L4", "0030-white_matter-0-L6", "0033-cortex-0-L5",
-)
-
-
-def read_manifest(path):
-    import csv
-    import gzip
-    with gzip.open(path, "rt") as f:
-        return {r["view_id"]: r for r in csv.DictReader(f)}
-
-
-def bank_view(bank_dir, row):
-    """The log-count array of one bank view (16 x 128 x 128 float32)."""
-    import os
-    with np.load(os.path.join(bank_dir, row["shard"])) as z:
-        return z[row["array_key"]].astype(np.float32)
-
-
-def view_spacing(row):
-    return np.array([float(row[f"voxel_{a}_um"]) for a in "zyx"])
-
-
-def slab_strips(row, assets):
-    """Every strip (DANDI zarr id) of the view's acquisition in the app's asset list (``packages/app/site/assets.json``), in
-    strip order; the manifest's ``strip_zarr`` names only the strips at the box centre, and a bank view is cut from
-    the whole slab."""
-    key = (row["subject"], row["acquisition"], row["sample"], row["stain"])
-    xs = sorted((a for a in assets if (a["sub"], a["session"], a["sample"], a["stain"]) == key), key=lambda a: a["chunk"])
-    return [a["zarr"] for a in xs] or row["strip_zarr"].split("|")
-
-
-def viewer_view(row, v, assets=()):
-    """What the Playwright sweep (scripts/contrast_sweep.mjs) needs for one bank view: the strips (DANDI zarr ids),
-    level-0 voxel size, the box centre in micrometers (global frame: the box origin plus half the box; the
-    manifest's ``center_*_um`` is the sampled point, which is not the box centre when the box was clipped at an edge), the box width, and the percentile windows of
-    the view's log counts."""
-    lev = int(row["level"])
-    sp0 = view_spacing(row) / 2.0 ** lev
-    shape = [int(s) for s in row["shape"].split("x")]
-    sp = view_spacing(row)
-    return dict(view_id=row["view_id"], stain=row["stain"], level=lev, tissue=row["tissue"], split=row["split"],
-                subject=row["subject"], sample=row["sample"], acquisition=row["acquisition"],
-                strips=slab_strips(row, assets), sp0=[float(s) for s in sp0],
-                centre_um=[float(row[f"origin_{a}_um"]) + 0.5 * n * float(d) for a, n, d in zip("zyx", shape, sp)],
-                width_um=float(max(shape[1] * sp[1], shape[2] * sp[2])),
-                windows={n: [round(a, 3), round(b, 3)] for n, (a, b) in windows(v).items()})
-
 
 # ------------------------------------------------------------------------------------- ranges for training augmentation
 
@@ -449,88 +396,3 @@ def stable_windows(stability):
                 ok[key][name].append(good)
     return {key: dict(tested=sorted(d), stable=sorted(n for n, v in d.items() if all(v)),
                       views=max(len(v) for v in d.values())) for key, d in ok.items()}
-
-
-def exposure_ranges(rows, bank_dir, stability=None):
-    """Display-setting ranges per stain and level for training augmentation (issue #180 / the training issue):
-    per view, the gamma interval of ``gamma_range`` on the grid ``RANGE_GAMMAS`` (0.3-3, the swept and viewer-reachable
-    gammas; on the reference window and on 'upper'), flagged when the best gamma is a grid edge; per stain x level the
-    median of the per-view values, the views counted, and the level's voxel size; with a ``contrast`` stability
-    record, the tested window channels and those stable in every swept view of that stain x level
-    (``stable_windows``). Brightness, contrast, local-contrast and CLAHE entries are priors (``PRIOR_NOTE``), not
-    measurements; their scales are in voxels of the level, with the micrometer equivalent at that level. Views
-    without data are skipped and listed."""
-    from collections import defaultdict
-    per = defaultdict(list)
-    vox = defaultdict(list)
-    nodata = defaultdict(list)
-    for r in rows:
-        key = (r["stain"], int(r["level"]))
-        v = bank_view(bank_dir, r)
-        sp = view_spacing(r)
-        try:
-            t = tissue_mask(v, sp)
-            g0, g1, iq = gamma_range(v, t)
-            u0, u1, iu = gamma_range(v, t, "upper")
-            lo, hi = robust_window(v, *WINDOWS["p1-99.5"])
-        except NoDataError:
-            nodata[key].append(r["view_id"])
-            continue
-        if g0 is None:
-            nodata[key].append(r["view_id"])
-            continue
-        vox[key].append(float(max(sp[1:])))
-        b0, b1 = best_gamma(iq), best_gamma(iu)
-        per[key].append(dict(view_id=r["view_id"], gamma=(g0, g1), gamma_upper=(u0, u1), best=(b0, b1),
-                             edge=(at_grid_edge(b0), at_grid_edge(b1)), window_log=(lo, hi),
-                             tissue_fraction=float(t.mean())))
-    st = stable_windows(stability) if stability else {}
-    out = {}
-    for (stain, lev), xs in sorted(per.items()):
-        def med(k, i, xs=xs):
-            return float(np.median([x[k][i] for x in xs]))
-
-        def share(i, xs=xs):
-            return float(np.mean([x["edge"][i] for x in xs]))
-        vu = float(np.median(vox[(stain, lev)]))
-        sw = st.get((stain, lev))
-        out[f"{stain}/L{lev}"] = dict(
-            stain=stain, level=lev, views=len(xs), views_without_data=nodata.get((stain, lev), []),
-            voxel_um=round(vu, 1),
-            window_percentiles=dict(reference=list(WINDOWS["p1-99.5"]), windows=WINDOWS,
-                                    tested=sw["tested"] if sw else [], stable=sw["stable"] if sw else None,
-                                    stable_all_views=st.get(("all", None), {}).get("stable"),
-                                    stability_views=sw["views"] if sw else 0),
-            gamma=dict(grid=[min(RANGE_GAMMAS), max(RANGE_GAMMAS)],
-                       range=[med("gamma", 0), med("gamma", 1)], best=med("best", 0),
-                       best_at_grid_edge=at_grid_edge(med("best", 0)), best_at_grid_edge_share=share(0),
-                       range_upper_window=[med("gamma_upper", 0), med("gamma_upper", 1)],
-                       best_upper_window=med("best", 1), best_upper_window_at_grid_edge=at_grid_edge(med("best", 1)),
-                       best_upper_window_at_grid_edge_share=share(1),
-                       per_view=[dict(view_id=x["view_id"], range=list(x["gamma"]), best=x["best"][0],
-                                      best_at_grid_edge=x["edge"][0], best_upper_window=x["best"][1],
-                                      best_upper_window_at_grid_edge=x["edge"][1]) for x in xs]),
-            window_log_counts_median=[med("window_log", 0), med("window_log", 1)],
-            brightness=dict(range=[-0.1, 0.1], prior=True, note=PRIOR_NOTE),
-            contrast=dict(range=[0.7, 1.5], prior=True, note=PRIOR_NOTE),
-            local_contrast=dict(sigma_voxels=[2.0, 8.0], sigma_um=[round(2.0 * vu), round(8.0 * vu)], prior=True,
-                                note=PRIOR_NOTE),
-            clahe=dict(tile_voxels=[8, 32], tile_um=[round(8 * vu), round(32 * vu)], clip_limit=[0.005, 0.02],
-                       prior=True, note=PRIOR_NOTE))
-    return out
-
-
-def ranges_table(ranges):
-    """Markdown table of the measured gamma entries of ``exposure_ranges`` (one row per stain x level), so the
-    document's numbers come from the JSON file."""
-    def f(g, edge):
-        return f"{g:g}" + (" (grid edge)" if edge else "")
-    lines = ["| stain / level | voxel (um) | views | gamma range, `p1-99.5` | best gamma, `p1-99.5` | views at grid edge |"
-             " best gamma, `upper` | views at grid edge |", "|---|---|---|---|---|---|---|---|"]
-    for key, e in ranges.items():
-        g = e["gamma"]
-        lines.append(f"| {key} | {e['voxel_um']:g} | {e['views']} | {g['range'][0]:g}-{g['range'][1]:g} | "
-                     f"{f(g['best'], g['best_at_grid_edge'])} | {g['best_at_grid_edge_share']:.0%} | "
-                     f"{f(g['best_upper_window'], g['best_upper_window_at_grid_edge'])} | "
-                     f"{g['best_upper_window_at_grid_edge_share']:.0%} |")
-    return "\n".join(lines)

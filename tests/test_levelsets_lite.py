@@ -7,6 +7,7 @@ import types
 
 import numpy as np
 import pytest
+from levelset_scores import score_labels
 
 from allineate.levelsets import features as FE
 from allineate.levelsets import normalize as N
@@ -105,8 +106,7 @@ def test_missing_seam_rows_cost_little_on_the_seam_phantom():
     sc = {}
     for k, rows in (("with", p["seam_rows"]), ("without", None)):
         run = PL.run_view(p["l"], p["spacing"], stain="YO", seam_rows=rows, evolve=CAPS)
-        sc[k] = PL.score_labels(p["labels"], PL._labels_new(run), p["sd_pial"], p["sd_wm"], run["result"]["phi_wm"],
-                                p["spacing"])["balanced_accuracy"]
+        sc[k] = score_labels(p["labels"], PL._labels_new(run), p["sd_pial"])["balanced_accuracy"]
     assert abs(sc["with"] - sc["without"]) < 0.03, sc
 
 
