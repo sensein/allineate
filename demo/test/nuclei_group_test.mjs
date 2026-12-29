@@ -97,9 +97,9 @@ await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.ch
 await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); }); check('... and they come back after it', await rowsAre(1, other) && (await names(other)).includes('trace: cells'));
 
 // ---- a shape drawn on the whole slab first: the labels are coarser than the result, and the nuclei go onto that grid
-await T('t.clear()'); const zoom = (k) => p.evaluate((f) => { window.__shell.hook().core.viewer.crossSectionScale.value *= f; }, k); await zoom(5); await p.waitForTimeout(500);
+await T('t.clear()'); const zoom = (k) => p.evaluate((f) => { window.__shell.hook().core.viewer.crossSectionScale.value *= f; }, k); await zoom(60); await p.waitForTimeout(500);
 await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), m = h.core.dimensionNames(), at = (y, x) => { const g = [...c]; g[m.indexOf('y')] = y; g[m.indexOf('x')] = x; return g; };
-  await h.trace.trace([at(20, 20), at(20, 120), at(120, 120), at(120, 20)], 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }); }); await zoom(1 / 5); await p.waitForTimeout(500);
+  await h.trace.trace([at(20, 20), at(20, 120), at(120, 120), at(120, 20)], 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }); }); await zoom(1 / 60); await p.waitForTimeout(500);
 const coarse = (await T('t.info()')).grid.level; await p.keyboard.press('r'); if (!(await p.isVisible('#hw-run-panel'))) await p.keyboard.press('r'); await run(); const many = (await found())[0].objects; await p.click('#hw-run-see'); await p.click('#hw-found li .hw-found-keep'); await rowsAre(1); [g] = await groups();
 const onCoarse = JSON.parse(await T('t.exportJson()')), kept = onCoarse.provenance.find((x) => x.source === 'pseudo').params;
 check('on coarser labels they are kept too, and what has no room there is counted and said', coarse > 0 && onCoarse.volume.level === coarse && g.n === Object.keys(onCoarse.label_sets.cells.instances).length && g.n > many / 2 && g.n + (kept.objects_left_out || 0) === many && (g.n === many || /Left out: \d+/.test(await tell())), JSON.stringify([coarse, many, g.n, kept.objects_left_out, await tell()]));
