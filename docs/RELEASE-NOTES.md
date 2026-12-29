@@ -65,7 +65,7 @@ opens at the place that was on screen.
 ### Macaque sections beside their template, and a map for slabs and sections
 
 A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section, as the MRI stands
-beside a slab. **Map of sections**, or **Map of slabs**, shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
+beside a slab. **Map of sections**, or **Map** beside a slab, shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
 tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
 checked them.
 

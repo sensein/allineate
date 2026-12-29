@@ -321,9 +321,8 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
 - **Template**: the same view for the macaque sections of DANDI:001762: the MRI template of a macaque brain, not of this brain, cut in the plane
   of the section, and the image. There is no photo.
 
-**Map of slabs** or **Map of sections** in this row shows all of them as lines on a cut through the MRI or the template, and puts
-that beside the image. Click a line to open that one at that place, or
-use the arrows and the list. They follow the same order as the list of Explore: sections by sample number, Nissl and tracer in turn, and slabs by
+**Map** in this row shows all slabs or sections as lines on a cut through the MRI or the template. For sections it is called **Map of sections**,
+and also brings the template beside the image. Click a line to open that one at that place, or use the arrows and the list. They follow the same order as the list of Explore: sections by sample number, Nissl and tracer in turn, and slabs by
 their place along the brain. For sections, choose **both**, **Nissl**, or **tracer** to step through one series. Dashed orange lines are those whose
 order, number, or place is in question. The map also names those without a place, and says why. It opens by itself when the window is wide enough.
 
