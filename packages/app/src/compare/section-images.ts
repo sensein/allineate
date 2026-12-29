@@ -44,7 +44,7 @@ export function onImage(a: PieceImage, b: PieceImage, on: Grid, from: Grid): Aff
 }
 /** Another image of the piece, for a view of its own. `open` reads its description, when a view first shows it. */
 export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, meaning: string, open: () => Promise<VolumeInfo>): Beside {
-  return {
+  const beside: Beside = {
     role: `image:${other.name}`,
     name: other.name,
     text: '',
@@ -54,6 +54,7 @@ export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, 
     load: async () => {
       const info = await open();
       if (info.zarr?.length !== 1) throw new Error('its file is not an OME-Zarr');
+      beside.file = info;
       const { layers } = fileNgState(info, '', { width: 800, height: 800 }, null) as unknown as { layers: LayerSpec[] };
       return {
         ...layers[0]!,
@@ -61,4 +62,5 @@ export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, 
       } as LayerSpec;
     },
   };
+  return beside;
 }

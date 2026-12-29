@@ -1,6 +1,6 @@
 // The MRI of the same brain in the space of a slab (issue #306): packages/app/site/slab-places.json says where it lies (scripts/slab_places.py), this
 // makes the layer that Neuroglancer cuts in the plane of the slab, and the words that go with it. Pure.
-import { grayShader, windowControl, type LayerSpec } from '@allineate/core';
+import { grayShader, windowControl, type LayerSpec, type VolumeInfo } from '@allineate/core';
 import type { Role } from './view-set.js';
 
 type Row = [number, number, number, number];
@@ -132,6 +132,8 @@ export interface Beside {
   layer?: LayerSpec;
   /** without a layer: makes it when a view first shows the picture */
   load?: () => Promise<LayerSpec>;
+  /** another image of the piece, once it is loaded: what its file says. As an image of its own it has the rule of one for Auto, not that of a photo */
+  file?: VolumeInfo;
   /** of a photo: its file in the archive */
   asset?: string;
   /** what the page reads it from, once it is open here: then a person can draw on it. `from`: what says where it lies. `pixels`: its size is not known, its
