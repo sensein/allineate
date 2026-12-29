@@ -776,7 +776,10 @@ run, and the page says so. Zoom in, or move, and run again. [docs/models/STATUS.
 results and its card.
 
 - The tissue model proposes **shapes**, which you keep or remove.
-- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. Its result is a **layer over the image**. Zoom in until you see
+- **Nuclei: synthetic-data 2-D detector** finds many small objects, plane by plane. They come as **one annotation**, such as "Nuclei: 1,234", with the
+  model and the area that it looked at. **Keep** puts it into the list, where you hide, show, or delete it as a whole, and Save keeps it with the record of the model.
+  Until then it is a layer over the image, and it is not saved. Single nuclei cannot be corrected yet. A link does not carry kept nuclei: save the project and send the file.
+  When there are too many for one annotation, the page says so, and the result stays a layer: zoom in, and run again. Zoom in until you see
   single cells. In the cortex it marks most of the bright cells, with marks smaller than the cells. Where there are few cells, it marks noise. A new run takes the place of the one before.
 - **Results over the image**, at the end of the **Run** tab, lists the layers of models and of Python, also those that came with a link or a file.
   **Run again** computes one again, with the settings that it was made with. **Remove** takes it off the image. Show, hide, and opacity are in **Display**.

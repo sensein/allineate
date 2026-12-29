@@ -2136,7 +2136,7 @@ def merge_for_training(strong: LabelDocument, weak: LabelDocument, set_name: str
 def evaluation_labels(doc: LabelDocument, set_name: str, region=None, *, strict: bool = False) -> np.ndarray:
     """Class ids usable as evaluation truth: human labels and accepted consensus only. Voxels from pseudo or program
     sources, from consensus records no reviewer accepted (:func:`is_accepted_consensus`), and unknown/ignore voxels
-    become 0 (not evaluated). ``strict=True`` (the gold set, used by ``allineate.evaluate``) raises instead: for a merge
+    become 0 (not evaluated). ``strict=True`` (the gold set) raises instead: for a merge
     author or candidate set (:func:`is_merge_set_name`; SCHEMA.md 1.3.0: only the accepted ``<task>`` set is truth),
     and if any weak-source or unaccepted-consensus voxel is present in the region."""
     if strict and is_merge_set_name(doc, set_name):

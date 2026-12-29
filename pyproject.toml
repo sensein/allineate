@@ -1,7 +1,7 @@
 [project]
 name = "allineate"
 version = "0.1.0"
-description = "Python side of allineate: DANDI 000108 streaming, snapshot bank, labels, training, hand-programmed model executors"
+description = "Python side of allineate: DANDI 000108 streaming, labels, merging, project files, light correction, and level sets"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

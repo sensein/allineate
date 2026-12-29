@@ -59,12 +59,12 @@ def _sigma_vox(d_um, sp, min_sigma_vox):
 def plane_tissue(x, valid):
     """A plane's tissue for the detection threshold: Otsu of the 2-voxel smoothed log counts over voxels with
     data."""
-    from .. import snapshot as S
+    from . import tissue as T
     v = np.asarray(valid, bool)
     if v.sum() < 16:
         return np.zeros(x.shape, bool)
     s = norm_smooth(x, v, (2.0, 2.0))
-    return v & (s > S.otsu(s[v]))
+    return v & (s > T.otsu(s[v]))
 
 
 def interior(tissue, valid, spacing, margin_um=EDGE_MARGIN_UM):

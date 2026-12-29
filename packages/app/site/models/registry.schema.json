@@ -11,7 +11,7 @@
     "about": { "type": "string" },
     "gates": {
       "type": "object",
-      "description": "Acceptance-gate thresholds, declared before the gates are run (python -m allineate.evaluate gate, scripts/model_gates/report.py).",
+      "description": "Acceptance-gate thresholds, declared before the gates are run (python -m anyzoom.checks gate, scripts/model_gates/report.py).",
       "required": ["empty", "intensity", "levels"],
       "additionalProperties": false,
       "properties": {

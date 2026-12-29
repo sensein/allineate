@@ -82,7 +82,7 @@ message; reports cite the benchmark-set version they used.
 
 ## Metrics (the list the evaluation harness, issue #16, implements)
 
-Implemented in `src/allineate/evaluate/`; [docs/models/EVALUATION.md](../models/EVALUATION.md) says which items are not
+Implemented in `src/anyzoom/checks` in sensein/anyzoom; [docs/checks.md](https://github.com/sensein/anyzoom/blob/main/docs/checks.md) says which items are not
 implemented yet.
 
 Always reported per class and per stratum (stain x level x tissue type), with prevalence:

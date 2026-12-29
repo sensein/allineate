@@ -35,6 +35,7 @@ import {
   parseVersion,
   validateLabelDoc,
   validateManifest,
+  wontOpen,
   writeProject,
   writeZip,
   parseJsonText,
@@ -958,6 +959,19 @@ describe('label files: caps before anything is decoded (security review F12, #77
       mut((d) => Object.assign(d, { ...declared(17), label_sets: { ...rest, regions__alice: regions } })),
       /opens up to 256 MB\. The labels of each person add to it, so a file merged from fewer people can be opened$/,
     );
+  });
+
+  it('what this page would not open again is said when it is saved, and the save goes on', async () => {
+    const { report, bytes } = await writeProject(input());
+    expect(report.labelBytes).toBe(labelDocBytes(LABELS));
+    expect(report.json).toBeGreaterThan(100);
+    expect(wontOpen({ ...report, file: bytes.length })).toBeNull();
+    expect(wontOpen({ labelBytes: 256 * 2 ** 20 })).toBeNull(); // at the cap, as the reader
+    expect(wontOpen({ labelBytes: 256 * 2 ** 20 + 1 })).toMatch(
+      /^This page cannot open the file again: its labels take 257 MB, and this page opens up to 256 MB\./,
+    );
+    expect(wontOpen({ labelBytes: 1, json: 65 * 2 ** 20 })).toMatch(/its label document has 65 MB/);
+    expect(wontOpen({ labelBytes: 1, file: 600 * 2 ** 20 })).toMatch(/it has 600 MB/);
   });
   it('applies the same caps to label documents inside project files', async () => {
     const good = (await writeProject(input())).bytes;

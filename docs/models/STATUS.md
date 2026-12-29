@@ -23,7 +23,7 @@ A link that names one of these opens the image and says that the model is gone. 
 
 ## What the gates measure
 
-- **detects something / empty / intensity / levels**: `python -m allineate.evaluate`, see [EVALUATION.md](EVALUATION.md). Empty views (zeros, flat, dark, saturated): foreground fraction <= 0.001. Intensity (gain x0.25, gain x4, gamma 0.5, gamma 2, logc 0.5, logc 2): IoU >= 0.5 and density ratio in [0.67, 1.5]. Levels: the same physical region at two adjacent pyramid levels, density ratio in [0.5, 2.0].
+- **detects something / empty / intensity / levels**: `python -m anyzoom.checks`, see [EVALUATION.md](https://github.com/sensein/anyzoom/blob/main/docs/checks.md). Empty views (zeros, flat, dark, saturated): foreground fraction <= 0.001. Intensity (gain x0.25, gain x4, gamma 0.5, gamma 2, logc 0.5, logc 2): IoU >= 0.5 and density ratio in [0.67, 1.5]. Levels: the same physical region at two adjacent pyramid levels, density ratio in [0.5, 2.0].
 - **coverage** (every view that the viewer accepts runs all of its tiles) and **time** (seconds per view on a GPU) have no tool now, so they are not run, and no model can become stable before they are measured again.
 
 No gate measures whether a result is correct: none compares a result with labels made by people.
