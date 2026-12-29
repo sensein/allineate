@@ -105,7 +105,7 @@ image. Only the images are used, not the colors or the position, and the page sa
 - **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
   find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
 - **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
-- **From this computer** [reads a folder](#open-images-on-your-computer).
+- **From this computer** [reads files or a folder](#open-images-on-your-computer).
 
 For a link or a number:
 
@@ -210,7 +210,13 @@ Their list has only these images; **Show the other images too** adds the rest, s
 
 ### Open images on your computer
 
-**Open**, then **From this computer**, reads a folder on your computer. The files stay there: nothing is uploaded.
+**Open**, then **From this computer**, reads images on your computer. The files stay there: nothing is uploaded. TIFF, PNG, and JPEG open.
+OME-Zarr and NIfTI on your computer do not open yet.
+
+- **A few images**: press **Choose files…**, or drop them anywhere on the page. One image opens at once. Several are picked in the list, and the
+  page asks [how you want to see them](#images-together).
+- **A project file** that you saved opens in the same way, by itself. When it asks where its images are, choose them or drop them on the page.
+- **A folder**: drop it on the page (Chrome and Edge), or follow these steps.
 
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
    upload. That only lets the page read the files.

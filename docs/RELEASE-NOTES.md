@@ -13,6 +13,8 @@ with its stains. A link or a dandiset number, and a folder on your computer, are
 The list of files shows the section and the stain in words, and the small pictures of the site. When you pick several images, the page asks how you want
 to see them: on each other, one after the other, or side by side.
 
+For images on your computer you no longer need a folder: choose or drop one or several files. A project file opens there too.
+
 ### Auto runs once when an image opens (issue #545)
 
 An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
