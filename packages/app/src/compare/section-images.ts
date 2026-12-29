@@ -1,6 +1,6 @@
 // The images of one piece that have colors of their own, such as bright field and dark field of one section: the list of places
 // (scripts/section_places.py) says how each lies on the first, and this lays another one on the image that is open. Pure.
-import { besideSource, fileNgState, type LayerSpec, type VolumeInfo } from '@hwseg/core';
+import { besideSource, fileNgState, type LayerSpec, type VolumeInfo } from '@allineate/core';
 import { apply, inverse, pieceOf, type Affine, type Beside, type SlabPlaces } from './slab-mri.js';
 
 export interface PieceImage {
