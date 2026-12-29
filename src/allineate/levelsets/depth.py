@@ -18,6 +18,7 @@ from . import tools as TL
 
 EVOLVE = dict(iters=20, alpha=1.0, beta=0.2, dt=0.4, reinit_every=5)
 DEPTH = dict(sigma_vox=2.0, smooth_vox=2.0)
+N_LAYERS = 6                # for LAYNII and CBS Tools
 
 
 # ------------------------------------------------------------------------------------------------ per-view pipeline
