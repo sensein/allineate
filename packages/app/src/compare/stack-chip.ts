@@ -116,19 +116,18 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       },
       true,
     );
-    to.addEventListener(
-      'click', // after the viewer heard of the last move
-      (e: MouseEvent) => {
-        const still = from && !moved(e);
-        from = null;
-        const s = still && !busy && o.opens() ? o.now() : null;
-        const at = s?.image && over(true);
-        const it = s?.image && stackOf(s.image.paths);
-        const core = o.core();
-        if (at && it && core) void openAt(it.stack, it.list, s.image!, core, at);
-      },
-      true,
-    );
+    const press = (e: MouseEvent) => {
+      const still = from && !moved(e);
+      from = null;
+      const s = still && !busy && o.opens() ? o.now() : null;
+      const at = s?.image && over(true);
+      const it = s?.image && stackOf(s.image.paths);
+      const core = o.core();
+      if (at && it && core) void openAt(it.stack, it.list, s.image!, core, at);
+    };
+    // a mouse: after the viewer heard of its last move. A finger: the viewer lets no click through, and forgets the place when it lifts
+    to.addEventListener('click', press, true);
+    to.addEventListener('pointerup', (e: PointerEvent) => void (e.pointerType === 'touch' && press(e)), true);
   }
   function show(k: string, said: string, button: string, f: (() => Promise<void>) | null) {
     act = f;
