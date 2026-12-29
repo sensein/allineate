@@ -1,6 +1,7 @@
-"""Models for the pipeline.
+"""The networks that were trained here, to read their checkpoints and run them (``load_run``). The training code was taken out in
+December 2026 (#646); the model cards name the last commit that has it.
 
-- ``tiny3d``: a deliberately small 3-D CNN that proves the pipeline end to end (view-level classification only).
+- ``tiny3d``: a deliberately small 3-D CNN that proved the pipeline end to end (view-level classification only).
 - ``unet3d``: the issue #12 baseline. An nnU-Net-style 3-D U-Net: two 3x3x3 convolutions per stage, each followed by
   instance norm and leaky ReLU; strided-convolution downsampling; transposed-convolution upsampling; skip
   connections by concatenation. The pooling plan follows nnU-Net's rule and is derived from the training patch
@@ -10,7 +11,7 @@
   - ``cls``: view-level tissue stratum (the bank's heuristic label, as tiny3d), from the pooled bottleneck;
   - ``tissue``: dense logits (background, tissue);
   - ``nuclei``: dense logits for nucleus/soma foreground and for the normalised distance to the instance boundary
-    (1 at the centre, 0 at the edge); ``hwseg.train.targets.decode_instances`` turns them into instances.
+    (1 at the centre, 0 at the edge); ``hwseg.evaluate.targets.decode_instances`` turns them into instances.
 
 The voxel size (log2 um, z/y/x) can be fed in (``spacing_input``). tiny3d appends it to the pooled features; unet3d
 modulates every encoder stage with it (FiLM, initialised to the identity). unet3d leaves it off by default: the
@@ -19,6 +20,7 @@ control for the scale-conditioned model (#13)."""
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -205,10 +207,6 @@ class UNet3D(nn.Module):
         return out
 
 
-def n_params(model) -> int:
-    return sum(p.numel() for p in model.parameters())
-
-
 def build(cfg, n_classes):
     m = dict(cfg["model"])
     name = m.pop("name")
@@ -218,3 +216,31 @@ def build(cfg, n_classes):
     if "patch" in inspect.signature(cls).parameters:          # the pooling plan follows the training patch
         m["patch"] = tuple(cfg["data"]["patch"])
     return cls(n_classes=n_classes, **m)
+
+
+def checkpoints(rdir):
+    d = Path(rdir) / "checkpoints"
+    return sorted(d.glob("ckpt-*.pt")) if d.is_dir() else []
+
+
+def read_config(rdir) -> dict:
+    """``config.yaml`` of a run directory: the resolved settings of its training."""
+    import yaml
+    return yaml.safe_load((Path(rdir) / "config.yaml").read_text())
+
+
+def load_run(rdir, n_classes, device="cpu", checkpoint=None):
+    """(net, cfg, checkpoint path, its content) of a run directory: ``checkpoint``, or the newest readable one (a truncated file falls
+    back to the one before)."""
+    cfg = read_config(rdir)
+    for ck in [Path(checkpoint)] if checkpoint else reversed(checkpoints(rdir)):
+        try:
+            st = torch.load(ck, map_location=device, weights_only=True)
+        except Exception:                                     # truncated or corrupt file
+            if checkpoint:
+                raise
+            continue
+        net = build(cfg, n_classes)
+        net.load_state_dict(st["model"])
+        return net.to(device).eval(), cfg, ck, st
+    raise FileNotFoundError(f"{rdir}: no readable checkpoint")

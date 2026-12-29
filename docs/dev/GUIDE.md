@@ -73,8 +73,7 @@ uv sync --extra dev && uv run pytest -q
 `OMP_NUM_THREADS=1 uv run pytest -q -n 4 --dist worksteal` runs them in four processes at once, as CI does. So a test
 writes only to its own `tmp_path`, takes a free port, and changes environment variables through `monkeypatch`.
 
-Without uv, install the CPU wheel of torch first, then `pip install -e ".[dev]"`. Training on GPUs needs its own CUDA
-environment, as described in [train/README.md](../../train/README.md).
+Without uv, install the CPU wheel of torch first, then `pip install -e ".[dev]"`.
 
 Node: 22 (22.13 or newer), 24, or 26 and newer. The Neuroglancer build needs 22.18 or newer.
 
@@ -280,8 +279,6 @@ the code already: when the test names it for a new dataset, add it to `GENERAL` 
 - **Ports.** Several end-to-end runs can share a node, so give each test run a free port (`PORT`).
 - **Data.** Stream from DANDI:000108 (`hwseg.data.StreamedZarr` and `StreamedSlab` read only the chunks a crop touches).
   Never download whole datasets. Point `HF_HOME` at the lab's shared Hugging Face cache, not at your home directory.
-- **Training.** [train/README.md](../../train/README.md) covers the environment, the configs, the Slurm templates, requeue
-  and the provenance files of a run.
 - **Resource logs.** Wrap long commands in con-duct (`duct`) and report what was measured, not guesses.
 
 ## Labels and the snapshot bank

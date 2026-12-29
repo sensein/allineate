@@ -18,7 +18,7 @@ from counts of positives and negatives per score group (:func:`roc_from_histogra
 ``accuracy.ap_from_histograms``), both on all items and in every bootstrap draw, with the same groups
 (:func:`score_edges`). Every distinct score of a positive is a group of its own, and the negatives between two of them
 are another. That loses nothing: where a negative lies between two neighboring positive scores changes neither curve.
-So these numbers equal :func:`roc_summary` and ``hwseg.train.metrics.average_precision``, ties included. Only a class
+So these numbers equal :func:`roc_summary` and ``hwseg.evaluate.metrics.average_precision``, ties included. Only a class
 with more than ``MAX_POSITIVE_SCORES`` distinct positive scores is grouped more coarsely, again in the estimate and the
 draws alike."""
 from __future__ import annotations

@@ -87,7 +87,7 @@ earlier ones of the pilot) are gone, and so are the Neurodesk reference models (
 |---|---|---|
 | TypeScript workspace | Migrated: the model registry (`models`), the run planner (`runtime`), freehand tracing (`annotate/src/trace.ts`, #42) and the viewer core (`core`, #3: view state, field of view, layers, virtual volumes, the service worker); the build writes them back into `demo/` (`registry.js`, `trace.js`, `core.js`, `sw.js`). Zarr access is still a pilot module in `demo/`. `collab` and `app` are empty. | `packages/`, [`docs/dev/ARCHITECTURE.md`](docs/dev/ARCHITECTURE.md) |
 | Snapshot bank v1 | Manifests, splits and a small public sample for 3234 multi-zoom views. The image shards stay on ORCD scratch. | [`bank-manifests/v1/`](bank-manifests/v1/README.md) |
-| Training on ORCD | Streaming datasets, configs, Slurm templates, and a 3-D U-Net baseline (#12) trained on the snapshot bank with ONNX export. Its runs are recorded. The viewer offers it as an experimental model (`unet3d_tissue`); it was not checked against labels. | [`train/`](train/README.md), [`docs/models/runs/`](docs/models/runs/README.md) |
+| 3-D U-Net baseline | A network (#12) trained on the snapshot bank with rule-made labels. The viewer offers it as an experimental model (`unet3d_tissue`); it was not checked against labels. The training code is no longer in the repository (#646); the card names the last commit with it. | [`unet3d_baseline.md`](docs/models/cards/unet3d_baseline.md) |
 | Evaluation | A harness (#16) for consistency metrics and reports; accuracy waits for human labels. | [`docs/models/EVALUATION.md`](docs/models/EVALUATION.md) |
 | Label schema | Schema v1.4.0 (vector shapes on a plane, with holes and pieces; labels from a list, an ontology or free text; conventions for merged annotations) with a reader / writer library (proposed). No human labels collected yet. | [`docs/labels/`](docs/labels/SCHEMA.md) |
 | Zoom and content survey | The statistics are done. The per-level model probes and browser cost are still open. | [`docs/survey/ZOOM-SURVEY.md`](docs/survey/ZOOM-SURVEY.md) |
@@ -134,7 +134,7 @@ scripts/e2e.sh --only smoke,link_restore      # a subset
 ```
 
 The model gates are in `scripts/model_gates/` (Slurm; see the header of each script), and `report.py` rewrites the status
-page. The snapshot bank is rebuilt with `scripts/snapshot_bank.sh`, and training is run with the templates in `train/slurm/`.
+page. The snapshot bank is rebuilt with `scripts/snapshot_bank.sh`.
 Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downloaded wholesale.
 
 ## Repository layout
@@ -143,10 +143,9 @@ Heavy work runs on ORCD under Slurm. Data is streamed from DANDI and never downl
 |---|---|
 | `demo/` | The deployed site: plain ES modules from the pilot, being migrated into `packages/`. Also model weight files, Python demos, golden outputs and browser tests. |
 | `packages/` | The TypeScript workspace (`core`, `runtime`, `models`, `annotate`, `collab`, `app`). Built modules are written back into `demo/`. |
-| `src/hwseg/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics and training. |
+| `src/hwseg/` | The Python package: DANDI streaming, the executors behind the hand-written models, the registry, the snapshot bank, labels, zoom statistics, evaluation, and level sets. |
 | `tests/` | pytest suite, including engine checks and registry / status consistency. |
 | `scripts/` | Build and deploy, model export, golden outputs, model gates, the snapshot bank and the survey. |
-| `train/` | Training configs and Slurm templates. |
 | `bank-manifests/` | Snapshot-bank manifests and splits. |
 | `docs/` | The plan, the architecture, model status and cards, labels, the survey and the hierarchical model design. |
 | `types/` | Type declarations for pilot modules that TypeScript code imports. |
