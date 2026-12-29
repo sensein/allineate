@@ -80,7 +80,13 @@ export function changedLook(l: LayerSpec, look: Look | undefined, change: Look |
   return change && Object.keys(out).length ? out : undefined;
 }
 
-const TONES = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert, space: COLOR_RANGE.space };
+const TONES = {
+  ...GRAY_RANGE,
+  saturation: COLOR_RANGE.saturation,
+  gray: COLOR_RANGE.gray,
+  invert: COLOR_RANGE.invert,
+  space: COLOR_RANGE.space,
+};
 /** the settings in a link or a project file; what is not one is left out */
 export function readLooks(x: unknown): Looks | undefined {
   const out: Looks = {};

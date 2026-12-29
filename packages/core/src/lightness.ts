@@ -65,9 +65,16 @@ export function toLightness(rgb: Triple, space: number): Triple {
 }
 /** back to linear red, green, and blue, which may lie outside of 0 to 1 */
 function toLinear(s: Triple, space: number): Triple {
-  if (space) return times(CONES_BACK, each(times(OK_BACK, s), (x) => x ** 3));
+  if (space)
+    return times(
+      CONES_BACK,
+      each(times(OK_BACK, s), (x) => x ** 3),
+    );
   const y = (s[0] + 0.16) / 1.16;
-  return times(XYZ_BACK, each([y + s[1] / 5, y, y - s[2] / 2], (f, i) => WHITE[i]! * cube(f)));
+  return times(
+    XYZ_BACK,
+    each([y + s[1] / 5, y, y - s[2] / 2], (f, i) => WHITE[i]! * cube(f)),
+  );
 }
 /** the lightness of a color */
 export const lightnessOf = (rgb: Triple, space: number): number => cut(toLightness(rgb, space)[0]);
@@ -80,8 +87,7 @@ export interface Tone {
   gamma: number;
   saturation: number;
 }
-const isOff = (t: Tone) =>
-  t.black === 0 && t.white === 1 && t.brightness === 0 && t.contrast === 1 && t.gamma === 1 && t.saturation === 1;
+const isOff = (t: Tone) => t.black === 0 && t.white === 1 && t.brightness === 0 && t.contrast === 1 && t.gamma === 1 && t.saturation === 1;
 /** A color as the shader draws it. `gray`: it is a gray already, and stays one. */
 export function toned(rgb: Triple, t: Tone, space: number, gray = false): Triple {
   if (isOff(t)) return rgb;

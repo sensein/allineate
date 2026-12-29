@@ -51,7 +51,7 @@ const KEYS = Object.keys(COLOR_DEFAULT) as (keyof ColorDisplay)[];
 export const COLOR_GRAYS = ['Color', 'Red', 'Green', 'Blue', 'Luminance'] as const;
 /** contrasts of a stack with settings of their own; further ones share the last */
 export const COLOR_SETS = 4;
-const TAG = '// allineate color image v1';
+const TAG = '// allineate color image v2';
 const name = (k: keyof ColorDisplay, set: number) => (set ? `${k}_${set}` : k);
 const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
