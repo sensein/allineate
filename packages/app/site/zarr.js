@@ -89,6 +89,17 @@ export const lacking = new Map();
 // all the others agree on another size. Only then is it replaced, in the strip itself, so everything that reads the slab gets it. Other
 // differences stay as the files state them (76 LEC: two strips of another height). Rounding differs by 0.03 % between strips.
 export const resized = new Map();
+// Images that took the place of others in the archive (issue #242), of those read so far: zarr id -> { was: the ids before it, oldest first; filled: as for describe }
+export const replaced = new Map();
+/**
+ * Whether what names the image `kept` (zarr ids joined by "+", as in a label file) was made on the image `now`: null when not, or { filled }, the strips of `now` that got room for
+ * missing camera images since. Without any the grid is the same, and labels hold. The strips of `now` must have been read
+ */
+export function madeOn(kept, now) {
+  const a = String(kept).split('+'), b = String(now).split('+'), filled = []; if (a.length !== b.length) return null;
+  for (const [i, id] of b.entries()) { if (a[i] === id) continue; const r = replaced.get(id); if (!r || !r.was.includes(a[i])) return null; if (r.filled) filled.push(id); }
+  return { filled };
+}
 const SIZE_TOL = 1e-3;
 /** the voxel size for the one strip that says 1 um: what most of the others say, when all of them agree; else null. `sizes`: um (z, y, x) of each strip */
 export function agreedSize(sizes) {
@@ -126,17 +137,19 @@ const about = (base, later, signal) => meta(`${base}/.zattrs`, later, signal).ca
 /**
  * What the description of a strip says: { v: 2 or 3, levels: [{ path, sp, tr }], before, was, filled }, um (z, y, x). `tr` is the place of level 0 for every level: old files
  * state one for all, and new ones the middle of each level's first voxel. `levels` is null when it gives no voxel size.
- * `before`: { sp, tr } of level 0 as the image stated them, when it carries a `correction`: `levels` has the corrected ones then. `was`: the id of the zarr that this one
- * replaces. `filled`: camera images that were missing are empty parts now, so what was measured along x on the file before does not hold
+ * `before`: { sp, tr } of level 0 as the image stated them, when it carries a `correction`: `levels` has the corrected ones then. `was`: the ids of the zarrs that stood in
+ * its place before, oldest first. `filled`: camera images that were missing are empty parts now, so what was measured along x on the file before does not hold
  */
 export function describe(doc) {
   const v = doc.zarr_format === 3 ? 3 : 2, attrs = v === 3 ? doc.attributes || {} : doc, m = (attrs.ome || attrs).multiscales[0], own = attrs.allineate || {};
   const place = (ts) => { const all = (ts || []).flatMap((t) => (t.type === 'sequence' ? t.transformations : [t])), of = (k) => (all.find((t) => t.type === k) || {})[k], sp = of('scale'); return sp && { sp: sp.slice(-3), tr: (of('translation') || [0, 0, 0]).slice(-3) }; };
   const all = m.datasets.map((d) => ({ path: d.path, ...place(d.coordinateTransformations) })), first = all[0];
   const fix = (m.coordinateTransformations || []).find((t) => t.name === 'correction'), by = fix && place([fix]); if (fix && !by) throw new Error('the correction in the file of this strip has a form that this page cannot read');
-  const was = (own.numbers_before || {}).zarr_id;
-  return { v, levels: all.every((L) => L.sp) ? all.map((L) => ({ ...L, tr: first.tr })) : null, was: UUID.test(String(was)) ? was : null, filled: !!((own.transforms || {}).correction || {}).missing_images,
-    before: by && first.sp ? { sp: first.sp.map((q, a) => q / by.sp[a]), tr: first.tr.map((q, a) => (q - by.tr[a]) / by.sp[a]) } : null };
+  const past = own.numbers_before || {}, was = [...(Array.isArray(past.earlier_zarr_ids) ? past.earlier_zarr_ids : []), past.zarr_id].filter((id) => UUID.test(String(id)));
+  // The correction is taken off with a rounding error, which can make the grid of a slab a voxel longer. So the numbers before are used as they were written, when they are the same
+  const said = fix && place(((past.coordinateTransformations || [])[0] || {}).coordinateTransformations), exact = (k, v) => (said && v.every((n, a) => Math.abs(n - said[k][a]) < 1e-6) ? said[k] : v);
+  return { v, levels: all.every((L) => L.sp) ? all.map((L) => ({ ...L, tr: first.tr })) : null, was, filled: !!((own.transforms || {}).correction || {}).missing_images,
+    before: by && first.sp ? { sp: exact('sp', first.sp.map((q, a) => q / by.sp[a])), tr: exact('tr', first.tr.map((q, a) => (q - by.tr[a]) / by.sp[a])) } : null };
 }
 /** shape, chunks and files of a level, from its .zarray or zarr.json. `shard`: how many chunks a file holds along each axis (Zarr v3) */
 function layout(za, v) {
@@ -200,7 +213,7 @@ export class Zarr {
     const { v, levels: ds, before, was, filled } = describe(await about(this.base, later, signal));
     if (!ds) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
     this.finest = ds[0].sp;   // its voxel size, known without the finest level itself
-    this.before = before; this.was = was; this.filled = filled;
+    this.before = before; this.was = was; this.filled = filled; if (was.length) replaced.set(this.base.slice(S3.length), { was, filled });
     this.levels = await Promise.all(ds.map(async (d, l) => {
       if (ends && l < ds.length - 1 && (l > 0 || ends === 'top')) return null;
       return { ...d, ...layout(await meta(`${this.base}/${d.path}/${v === 3 ? 'zarr.json' : '.zarray'}`, later, signal), v) };
@@ -212,7 +225,8 @@ export class Zarr {
   inSlab() {
     const { before, finest } = this; if (!before || this.placed) return;
     this.placed = { at: this.levels.find(Boolean).tr, h: finest[1], filled: this.filled }; this.finest = before.sp;
-    this.levels = this.levels.map((L) => L && { ...L, sp: L.sp.map((v, a) => (v / finest[a]) * before.sp[a]), tr: before.tr });
+    const times = (q) => (Math.abs(q - Math.round(q)) < 1e-9 ? Math.round(q) : q);   // without the rounding error of the division
+    this.levels = this.levels.map((L) => L && { ...L, sp: L.sp.map((v, a) => times(v / finest[a]) * before.sp[a]), tr: before.tr });
   }
   // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when its answers do not tell
   // (not a listing, or not a whole one). From one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all
@@ -401,11 +415,22 @@ export class Slab {
   // this slab's strips and their chunk cache. Values differ as Python's allineate.illumination.apply says; no data stays no data.
   even(field) { const z = Object.create(this); z.field = field; z.seamOn = false; return z; }
   // The grid also has room for the strips at corrected places. The page calls this for the stated places too, so that labels, runs and links have one grid for both.
-  widen(join) { const end = join.end; this.levels = this.levels.map((L, l) => L && { ...L, shape: L.shape.map((n, a) => Math.max(n, Math.ceil(end[a] / 2 ** l))) }); return this; }
+  // The grid starts at the slab's zero point, from which shapes, links and the MRI are placed. A strip with room for missing camera images can begin before it (#692): then the grid starts
+  // earlier along x, at `start` (z, y, x; 0 or less, in voxels of the level), and the zero point stays. A box that is read counts from the start of the grid.
+  // `frame`: from where to where the viewer shows the slab, counted from the zero point: every strip whole. It is a little more than the grid where corrected places lie before the zero point.
+  widen(join) {
+    const end = join.end, f = 2 ** this.top, x0 = join.strips.some((s) => s.placed && s.placed.filled) ? Math.min(0, Math.floor(join.reach(0).from[2] / f) * f) : 0;
+    this.levels = this.levels.map((L, l) => {
+      if (!L) return L; const { from, to } = join.reach(l), had = L.start || [0, 0, 0], start = [0, 0, x0 / 2 ** l];
+      const stop = L.shape.map((n, a) => Math.max(n + had[a], Math.ceil(end[a] / 2 ** l), a === 2 && x0 < 0 ? to[a] : 0));
+      return { ...L, start, shape: stop.map((n, a) => n - start[a]), offs: L.offs.map((o) => o.map((v, a) => v + had[a] - start[a])), frame: { from: start.map((v, a) => Math.min(v, from[a])), to: stop.map((v, a) => Math.max(v, to[a])) } };
+    });
+    return this;
+  }
   // The same slab with its strips joined (issue #295): `join` is a StripJoin (packages/core/src/join.ts) made for it. Strips lie at corrected places, and
   // where two overlap the sharper one is shown, with one brightness at the cut. Alone or with even(); it shares the strips and their chunk cache.
   // `own`: every voxel is the stored value of one strip, not mixed and without the change of brightness (for models and Python).
-  // Its grid starts where the stated one does, and ends later where the last strips lie further on than stated.
+  // Its grid is that of the stated one after widen().
   joined(join, own = false) {
     const z = Object.create(this), member = new Map([...this.members.entries()].map(([i, m]) => [this.ids[i], m]).concat((this.dropped || []).map((id, i) => [id, this.spare[i]])));
     z.join = join; z.joinOwn = own; z.seamOn = false; z.ids = join.strips.map((s) => s.id); z.members = z.ids.map((id) => member.get(id));   // also a strip left out above, when its place is known
@@ -414,6 +439,7 @@ export class Slab {
   // Counts of a box of the joined slab, not rounded, 0 = no data. Each strip is read once, for the rows it is shown in, and its voxels
   // are moved whole; two strips are mixed only in the few rows around a cut. Where the strip on screen has no data, the other fills in.
   async _joined(level, z0, z1, y0, y1, x0, x1, signal) {
+    const from = (this.levels[level].start || [0, 0, 0])[2]; x0 += from; x1 += from;   // StripJoin counts from the zero point
     const J = this.join, w = x1 - x0, h = y1 - y0, d = z1 - z0, out = new Float32Array(d * h * w), n = this.members.length;
     const own = this.joinOwn, shown = own && Array.from({ length: h }, (_, y) => J.stripAt(level, y0 + y));
     const share = Array.from({ length: n }, (_, i) => Float32Array.from({ length: h }, (_, y) => (own ? (shown[y] === i ? 1 : 0) : J.share(i, level, y0 + y))));

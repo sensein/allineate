@@ -33,7 +33,7 @@ def steps(scale, at):
     return [{"type": "scale", "scale": [1, 1, *map(float, scale)]}, {"type": "translation", "translation": [0, 0, *map(float, at)]}]
 
 
-def make(folder, form, i, filled=False):
+def make(folder, form, i, filled=False, earlier=()):
     """One strip of 16 x 128 x 160 voxels with 3 levels"""
     import zarr
     new = form == "new"
@@ -49,7 +49,8 @@ def make(folder, form, i, filled=False):
     if new:
         fix = {"type": "sequence", "name": "correction", "input": {"name": "original"}, "output": {"name": "slab"}, "transformations": steps(SCALE, SHIFT[i])}
         g.attrs["ome"] = {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "slab"}, {"name": "original"}], "datasets": sets, "coordinateTransformations": [fix]}]}
-        g.attrs["allineate"] = {"corrected": True, "transforms": {"correction": {"missing_images": "1 mm"} if filled else {}}, "numbers_before": {"zarr_id": ident("old", i)}}
+        g.attrs["allineate"] = {"corrected": True, "transforms": {"correction": {"missing_images": "1 mm"} if filled else {}}, "numbers_before": {"zarr_id": ident("old", i), **({"earlier_zarr_ids": list(earlier)} if earlier else {}),
+                                                    "coordinateTransformations": [{"path": "0", "coordinateTransformations": steps(SP, STATED[i])}]}}
     else:
         g.attrs["multiscales"] = [{"version": "0.4", "datasets": sets}]
 
@@ -173,14 +174,50 @@ def test_the_scripts_read_both_forms(store, monkeypatch, tmp_path):
 
 
 def test_a_file_with_room_for_missing_images_is_told_apart(tmp_path, monkeypatch):
-    make(tmp_path, "new", 1, filled=True)
+    make(tmp_path, "new", 1, filled=True, earlier=[ident("old", 7)])
     attrs = json.loads((tmp_path / ident("new", 1) / "zarr.json").read_text())["attributes"]
     m = strip_meta.describe(attrs)
-    assert m.filled and m.was == ident("old", 1) and np.allclose(m.stated.translation, STATED[1])
+    assert m.filled and m.was == (ident("old", 7), ident("old", 1)) and m.stated == strip_meta.Place(tuple(SP), tuple(STATED[1]))
     places = script("slab_places.py", monkeypatch)
     monkeypatch.setattr(places.urllib.request, "urlopen", lambda u: open(tmp_path / ident("new", 1) / u.split(ident("new", 1) + "/")[1]) if "zattrs" not in u else missing(u))
     with pytest.raises(SystemExit, match="room for missing camera images"):
         places.stated(ident("new", 1))
+
+
+def test_the_light_fit_reads_the_fine_rows_from_shards(tmp_path, monkeypatch):
+    """scripts/illumination_fields.py: nothing of a strip in Zarr v3 is listed for download, the crops come from the archive, and a strip with a shard is no empty one"""
+    import types
+    for form in ("old", "new"):
+        for i in range(3):
+            make(tmp_path, form, i)
+    F = script("illumination_fields.py", monkeypatch)
+    monkeypatch.setattr(F.EV, "STORE", str(tmp_path))
+    monkeypatch.setattr(F, "FINE", 0)
+    monkeypatch.setattr(F, "PLANES", 4)
+    field = types.SimpleNamespace(spacing_um=SP * 8)
+    monkeypatch.setattr(F.IL, "estimate", lambda *a: field)
+    monkeypatch.setattr(F.EV, "strips_of", lambda S: S)
+    monkeypatch.setattr(F.EV, "fine_places", lambda S, f, n: [(i, 8, 20.0) for i in range(3)])
+    monkeypatch.setattr(F.EV, "asset_list", lambda cache, sub: [dict(asset_id=f"{f}{i}", zarr=ident(f, i)) for f in ("old", "new") for i in range(3)])
+    rows, got = {}, []
+    monkeypatch.setattr(F.IL, "refine_rows", lambda f, crops, spacing: got.append([np.array(c) for c in crops]))
+    for form in ("old", "new"):
+        S = [dict(asset=f"{form}{i}", chunk=i + 1, tr=STATED[i], scale=SP * 8, note="") for i in range(3)]
+        rows[form] = F.fit_layer("", ("a", "b", "1", "NN"), S)
+    assert rows["old"]["keys"] and not rows["new"]["keys"]
+    assert [c[2:] for c in rows["old"]["crops"]] == [c[2:] for c in rows["new"]["crops"]]
+    assert F.add_rows(rows["new"], str(tmp_path / "none")) == 3
+    with pytest.raises(SystemExit, match="level2.txt"):
+        F.add_rows(rows["old"], str(tmp_path / "none"))
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work/zarr").symlink_to(tmp_path)
+    assert F.add_rows(rows["old"], str(tmp_path / "work")) == 3
+    assert all(np.array_equal(a, b) and a.shape[0] == 4 for a, b in zip(*got))
+    files = {f: [(f"zarr/{ident(f, 0)}/{p.relative_to(tmp_path / ident(f, 0))}", "t") for p in sorted((tmp_path / ident(f, 0)).rglob("*")) if p.is_file()] for f in ("old", "new")}
+    monkeypatch.setattr(F, "objects", lambda prefix: files["new"])
+    assert not F.is_empty(ident("new", 0))
+    monkeypatch.setattr(F, "objects", lambda prefix: [q for q in files["new"] if "/c/" not in q[0]])
+    assert F.is_empty(ident("new", 0))
 
 
 def missing(url):

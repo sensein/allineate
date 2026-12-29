@@ -53,13 +53,14 @@ class Volumes {
           const s = new Slab(src.ids);
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
-          const join =
-            src.virtual && src.joined
-              ? await this.joins.of(s).catch((e: Error) => {
-                  throw new Error(`the corrected places of the strips could not be read (${e.message}); reload the page`);
-                })
-              : null;
-          return join ? s.joined(join, true) : s;
+          // as the page opens it (ng-hook.js, getSlab): the grid of the stated places is that of the corrected ones, too, and boxes count from its start
+          const join = src.virtual
+            ? await this.joins.of(s).catch((e: Error) => {
+                if (!src.joined && !s.members.some((m) => m.filled)) return null;
+                throw new Error(`the corrected places of the strips could not be read (${e.message}); reload the page`);
+              })
+            : null;
+          return join ? (src.joined ? s.joined(join, true) : s.widen(join)) : s;
         }
         const z = new Zarr(src.ids[0]!);
         await z.init();

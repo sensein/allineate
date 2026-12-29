@@ -26,6 +26,9 @@ export interface ZarrLevel {
   sp: number[];
   tr: number[];
   origin?: number[];
+  /** a slab, after widen(): as in LevelGeometry (packages/core/src/volumes.ts) */
+  start?: number[];
+  frame?: { from: number[]; to: number[] };
   [k: string]: unknown;
 }
 /** strips the archive does not hold completely, found so far: zarr id -> what it lacks */
@@ -35,9 +38,17 @@ export function describe(doc: unknown): {
   v: 2 | 3;
   levels: { path: string; sp: number[]; tr: number[] }[] | null;
   before: { sp: number[]; tr: number[] } | null;
-  was: string | null;
+  /** oldest first */
+  was: string[];
   filled: boolean;
 };
+/** images that took the place of others (issue #242), of those read so far: id -> the ids before it, oldest first, and whether it has empty parts now */
+export const replaced: Map<string, { was: string[]; filled: boolean }>;
+/**
+ * whether what names the image `kept` (zarr ids joined by "+") was made on the image `now`: null when not, or the strips that got room for missing
+ * camera images since; without any, labels hold
+ */
+export function madeOn(kept: string, now: string): { filled: string[] } | null;
 /**
  * where a strip lies as its file states it (um, z y x), or null when it gives none; for a file with a correction the place before it, or with
  * `alone` the corrected one
@@ -84,8 +95,8 @@ export class Zarr implements VolumeLike {
   top: number;
   /** level 0 as stated before the correction that the file carries (issue #242); null without one */
   before?: { sp: number[]; tr: number[] } | null;
-  /** the zarr that this one replaces, and whether it has empty parts now where camera images were missing */
-  was?: string | null;
+  /** the zarrs that stood in its place before, oldest first, and whether it has empty parts now where camera images were missing */
+  was?: string[];
   filled?: boolean;
   /** in a slab, for a file that carries its correction: the corrected place. `levels` has the stated one there */
   placed?: { at: number[]; h: number; filled: boolean };
@@ -127,8 +138,11 @@ interface EvenValues {
 }
 /** What Slab.joined asks of a StripJoin (packages/core/src/join.ts) */
 export interface StripPlaces {
+  strips: readonly { placed?: { filled: boolean } }[];
   /** the strips with a known place, from top to bottom */
   order: readonly number[];
+  /** from where to where the strips reach at a level, in voxels of the page (z, y, x) */
+  reach(level: number): { from: readonly number[]; to: readonly number[] };
   stripAt(level: number, y: number): number;
   shift(i: number, level: number, y: number): [number, number, number];
   share(i: number, level: number, y: number): number;
@@ -194,7 +208,7 @@ export class Slab implements VolumeLike {
   spare?: Zarr[];
   /** the same slab with even illumination (packages/core/src/illumination.ts); shares the strips and their chunk cache */
   even(field: EvenValues): Slab;
-  /** makes the grid large enough for the strips at corrected places too */
+  /** makes the grid large enough for the strips at corrected places too; its zero point stays */
   widen(join: StripPlaces): Slab;
   /** the same slab with its strips at corrected places, the sharper one where two overlap (packages/core/src/join.ts); alone or after even().
    *  `own`: every voxel as stored in one strip, not mixed and without the change of brightness (models and Python) */

@@ -4,7 +4,7 @@
 // tiling, cancellation, tile cache) and writes the results back as layers. Triggered by a button, or automatically (debounced)
 // once the view settles; moving the view cancels a run in progress.
 import { loadRegistry, runProblems, runSettings } from './registry.js';
-import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
+import { Zarr, Slab, replaced, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
 import { installTrace } from './trace-ui.js';
@@ -80,6 +80,7 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
+try { const m = window.parent !== window && window.parent.__replaced; if (m) for (const [id, r] of m) replaced.set(id, r); } catch (e) { /* another origin above */ }   // images stored anew (#242): the page around has read the slab already
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
 // 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
@@ -385,8 +386,8 @@ async function openSource({ ids, virtual, seams, joined }) {
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
   // zarr sources: Neuroglancer places each zarr at its OME translation (global voxel = local index + translation / voxel size);
-  // the virtual volume's own grid starts at 0.
-  const L0 = z.levels[0], off = virtual ? [0, 0, 0] : (ids.length > 1 ? L0.origin : L0.tr).map((o, a) => o / L0.sp[a]);
+  // the virtual volume counts from the slab's zero point, and its grid can start before it (zarr.js, widen).
+  const L0 = z.levels[0], first = L0.start || [0, 0, 0], off = virtual ? [...first] : (ids.length > 1 ? L0.origin : L0.tr).map((o, a) => o / L0.sp[a] + first[a]);
   return Object.assign(Object.create(null), { z, off });
 }
 

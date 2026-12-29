@@ -18,8 +18,8 @@ type Vec3 = [number, number, number];
 export interface StripGeometry {
   id: string;
   levels: readonly ({ sp: readonly number[]; tr: readonly number[]; shape: readonly number[] } | null)[];
-  /** the zarr that this one replaces, as its file says; `filled`: with empty parts now where camera images were missing (issue #242) */
-  was?: string | null;
+  /** the zarrs that stood in its place before, oldest first, as its file says; `filled`: with empty parts now where camera images were missing (issue #242) */
+  was?: readonly string[];
   filled?: boolean;
 }
 
@@ -130,10 +130,11 @@ export class EvenField {
    */
   follow(strips: readonly StripGeometry[]): void {
     for (const { id, was, filled } of strips) {
-      if (!was || this.knows(id)) continue;
-      const w = this.where.get(was);
-      if (this.empty.has(was)) this.empty.add(id);
-      else if (w && !filled) this.where.set(id, w);
+      if (this.knows(id)) continue;
+      const old = [...(was ?? [])].reverse().find((q) => this.empty.has(q) || this.where.has(q)); // the latest that was measured
+      if (old === undefined) continue;
+      if (this.empty.has(old)) this.empty.add(id);
+      else if (!filled) this.where.set(id, this.where.get(old)!);
     }
   }
 
@@ -148,7 +149,7 @@ export class EvenField {
     for (const s of strips) {
       if (this.empty.has(s.id)) continue;
       const w = this.where.get(s.id);
-      const before = this.where.get(s.was ?? '');
+      const before = this.where.get((s.was ?? []).find((q) => this.where.has(q)) ?? '');
       if (!w && before) {
         const n = before.layer.d.strips[before.i]!.chunk;
         return `strip ${n} has a new file, with room for camera images that are missing, and the correction was made from the file before`;

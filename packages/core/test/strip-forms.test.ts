@@ -1,9 +1,9 @@
 // The strips of a slab in the two forms of DANDI:000108 (issue #242): OME-Zarr 0.4 in Zarr v2, and 0.6 in Zarr v3 with shards and the corrected
 // place in the file. While images are replaced one by one, a slab has both. The same slab from old, new, and mixed strips is the same slab.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FIX, H, JOIN, listOf, SHAPE, SP, STATED, strip, TRUE } from '../../../tests/browser/strip_forms.mjs';
-import { describe as says, lacking, Slab, statedPlace, Zarr } from '@legacy/zarr.js';
-import { joinOf, type JoinTable } from '../src/index.js';
+import { BEFORE, filledStrip, FIX, H, JOIN, listOf, SHAPE, SP, STATED, strip, TRUE } from '../../../tests/browser/strip_forms.mjs';
+import { describe as says, lacking, madeOn, replaced, Slab, statedPlace, Zarr } from '@legacy/zarr.js';
+import { joinOf, slabProvider, type JoinTable } from '../src/index.js';
 import { EvenField, type PackedFields } from '../src/illumination.js';
 
 const id = (form: string, i: number) => `0000000${form === 'old' ? 0 : 1}-0000-4000-8000-00000000000${i}`;
@@ -43,6 +43,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Zarr.retryDelays = [250, 750, 2000];
   lacking.clear();
+  replaced.clear();
 });
 
 async function slabOf(forms: readonly string[], ends: boolean | 'top' = false) {
@@ -166,6 +167,7 @@ describe('what the metadata of the dandiset say, in the numbers of three images'
   for (const [name, sp, at, fix, filled, [size, place]] of images)
     it(`${name}: the place in use, and the one stated before`, () => {
       const was = 'db5fd844-dc44-424e-b507-91f98ff2376e';
+      const older = 'db5fd844-dc44-424e-b507-91f98ff2376d';
       const output = { name: 'slab' };
       const datasets = [0, 1].map((l) => {
         const transformations = steps(
@@ -183,7 +185,11 @@ describe('what the metadata of the dandiset say, in the numbers of three images'
       const allineate = {
         corrected: !!fix,
         ...(fix && { transforms: { correction: filled ? { missing_images: '4.23 mm at 183 places' } : {} } }),
-        numbers_before: { zarr_id: was },
+        numbers_before: {
+          zarr_id: was,
+          earlier_zarr_ids: [older],
+          coordinateTransformations: [{ path: '0', coordinateTransformations: steps(size!, place!) }],
+        },
       };
       const ome = { version: '0.6', multiscales: [{ datasets, ...(correction && { coordinateTransformations: correction }) }] };
       const d = says({ zarr_format: 3, node_type: 'group', attributes: { ome, allineate } });
@@ -192,9 +198,10 @@ describe('what the metadata of the dandiset say, in the numbers of three images'
         d.levels![1]!.sp,
         sp.map((v) => 2 * v),
       );
-      expect([d.was, d.filled, !!d.before]).toEqual([was, filled, !!fix]);
-      near((d.before ?? d.levels![0]!).sp, size);
-      near((d.before ?? d.levels![0]!).tr, place);
+      expect([d.was, d.filled, !!d.before]).toEqual([[older, was], filled, !!fix]);
+      // to the last digit: else the grid of a slab can be a voxel longer than before
+      const before = d.before ?? d.levels![0]!;
+      expect([before.sp, before.tr]).toEqual([size, place]);
     });
 });
 
@@ -273,10 +280,111 @@ describe('a new file that differs from the one before', () => {
     expect(f.mismatch(geometry(b))).toBeNull();
     expect(Buffer.from((await whole(b.even(f), 0)).buffer).equals(Buffer.from((await whole(a.even(f), 0)).buffer))).toBe(true);
   });
+  it('... also when the image was replaced more than once, by any of its ids', async () => {
+    const oldest = '00000008-0000-4000-8000-000000000001';
+    for (const [was, earlier] of [
+      [id('old', 1), [oldest]],
+      [oldest, [id('old', 1)]],
+    ] as const) {
+      const { s } = await with_({ was, earlier: [...earlier] });
+      const f = field();
+      f.follow(geometry(s));
+      expect(f.mismatch(geometry(s))).toBeNull();
+    }
+  });
   it('... and does not hold for a file with room for missing images: the page gives the reason', async () => {
     const { s } = await with_({ filled: true });
     const f = field();
     f.follow(geometry(s));
     expect(f.mismatch(geometry(s))).toMatch(/^strip 2 has a new file, with room for camera images that are missing/);
+  });
+});
+
+describe('a strip with room for missing camera images that sticks out of the slab on both sides (#692)', () => {
+  const k = '00000004-0000-4000-8000-000000000001';
+  const ids = [id('old', 0), k, id('old', 2)];
+  beforeEach(() => void stores.set(k, filledStrip(1, id('old', 1))));
+  afterEach(() => void stores.delete(k));
+  const opened = async (names: string[]) => {
+    const s = new Slab(names);
+    await s.init();
+    const j = joinOf(s, table, [...rows, { ...rows[1]!, zarr: k }])!;
+    s.widen(j);
+    return { s, j, own: s.joined(j, true), shown: s.joined(j) };
+  };
+
+  it('is shown whole, and the zero point of the slab stays, so everything else is where it was', async () => {
+    const [a, b] = [await opened(MIXES.old.map(id)), await opened(ids)];
+    for (const l of [0, 1, 2])
+      for (const v of ['own', 'shown', 's'] as const) {
+        const [pa, pb] = [slabProvider(async () => a[v]), slabProvider(async () => b[v])];
+        const [ia, ib] = [await pa.info(), await pb.info()];
+        const [sa, sb] = [ia.scales[l]!, ib.scales[l]!];
+        expect(b[v].levels[l]!.origin).toEqual(a[v].levels[l]!.origin);
+        if (v === 's') continue; // as stated, the strip starts at the place of the file before
+        // the same page voxels hold the same values, where all three strips were before
+        const end = (s: typeof sa, i: number) => s.voxel_offset[i]! + s.size[i]!;
+        const box = [16 / 2 ** l, 296 / 2 ** l, 0, end(sa, 1), 0, end(sa, 2)] as [number, number, number, number, number, number];
+        const [p, q] = [await pa.chunk(sa, box, ia, undefined as never), await pb.chunk(sb, box, ib, undefined as never)];
+        const [x, y] = [p, q].map((t) => new Uint16Array(t as Uint16Array));
+        expect(x!.some((n) => n > 0)).toBe(true);
+        if (v === 'own') expect(x!.every((n, i) => n === 0 || Math.abs(n - y![i]!) <= 1)).toBe(true);
+      }
+  });
+
+  it('... every voxel of it, at every level, in the rows where it is the strip on screen', async () => {
+    const { s, j, own } = await opened(ids);
+    const m = s.members[1]!;
+    const p = slabProvider(async () => own);
+    const info = await p.info();
+    for (const l of [0, 1, 2]) {
+      const f = 2 ** l;
+      const S = info.scales[l]!;
+      expect(S.voxel_offset[0]).toBeLessThanOrEqual(-Math.floor((BEFORE - 10) / f));
+      const y = Math.floor(260 / f);
+      expect(j.stripAt(l, y)).toBe(1);
+      const d = j.shift(1, l, y);
+      const [nz, , nx] = m.levels[l]!.shape as [number, number, number];
+      const [x0, z0] = [S.voxel_offset[0]!, S.voxel_offset[2]!];
+      const [x1, z1] = [x0 + S.size[0]!, z0 + S.size[2]!];
+      expect(d[2]).toBeGreaterThanOrEqual(x0);
+      expect(d[2] + nx).toBeLessThanOrEqual(x1);
+      expect([d[0] >= z0, d[0] + nz <= z1]).toEqual([true, true]);
+      const row = new Uint16Array(
+        (await p.chunk(S, [d[2], d[2] + nx, y, y + 1, d[0], d[0] + nz], info, undefined as never)) as Uint16Array,
+      );
+      expect(row).toEqual(await m.counts(l, 0, nz, y - d[1], y - d[1] + 1, 0, nx));
+      // the grid of labels and models holds it, too, and counts from its own start
+      const L = own.levels[l]!;
+      expect(L.start![2]! * f).toBe(own.levels[0]!.start![2]);
+      expect(d[2] - L.start![2]!).toBeGreaterThanOrEqual(0);
+      expect(d[2] + nx - L.start![2]!).toBeLessThanOrEqual(L.shape[2]!);
+    }
+  });
+
+  it('widening it twice changes nothing, and no other slab gets another grid', async () => {
+    const { s, j, own } = await opened(ids);
+    const was = structuredClone(s.levels);
+    s.widen(j);
+    expect(s.levels).toEqual(was);
+    expect(own.levels).toEqual(was);
+    const a = await opened(MIXES.old.map(id));
+    expect(a.s.levels.every((L) => L.start!.every((v) => Math.abs(v) === 0))).toBe(true);
+    // but what lies before its zero point is shown
+    expect((await slabProvider(async () => a.own).info()).scales[0]!.voxel_offset[0]).toBeLessThan(0);
+  });
+
+  it('labels hold for strips stored anew under other ids, and not for one that got room for missing images', async () => {
+    const old = MIXES.old.map(id).join('+');
+    await opened(MIXES.new.map(id));
+    await opened(ids);
+    expect(madeOn(old, old)).toEqual({ filled: [] });
+    expect(madeOn(old, MIXES.new.map(id).join('+'))).toEqual({ filled: [] });
+    expect(madeOn(old, MIXES.mixed.map(id).join('+'))).toEqual({ filled: [] });
+    expect(madeOn(old, ids.join('+'))).toEqual({ filled: [k] });
+    expect(madeOn(ids.join('+'), ids.join('+'))).toEqual({ filled: [] });
+    expect(madeOn(MIXES.new.map(id).join('+'), old)).toBeNull();
+    expect(madeOn(id('old', 0), old)).toBeNull();
+    expect(madeOn([id('old', 1), id('old', 0), id('old', 2)].join('+'), MIXES.new.map(id).join('+'))).toBeNull();
   });
 });

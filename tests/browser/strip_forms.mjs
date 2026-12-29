@@ -7,9 +7,9 @@ const steps = (sp, at) => [{ type: 'scale', scale: [1, 1, ...sp] }, { type: 'tra
 
 /**
  * One strip. `value(z, y, x)`: its counts; `sp`, `at`: voxel size and place as stated (um; z, y, x); `levels`. New form only: `fix`: { scale, shift }, the correction that it
- * carries (place now = scale * stated place + shift); `was`: the id of the zarr before; `filled`: camera images that were missing are empty parts now
+ * carries (place now = scale * stated place + shift); `was`: the id of the zarr before, `earlier`: those before that one; `filled`: camera images that were missing are empty parts now
  */
-export function makeStrip(form, { shape, value, sp, at, levels = 3, fix = null, was = null, filled = false }) {
+export function makeStrip(form, { shape, value, sp, at, levels = 3, fix = null, was = null, earlier = null, filled = false }) {
   const isNew = form === 'new', chunk = [1, 1, 16, 32, 32];
   const store = makeZarr({ v: isNew ? 3 : 2, version: isNew ? '0.6' : '0.4', axes: AXES, shape: [1, 1, ...shape], dtype: 'uint16', value: ([, , z, y, x]) => value(z, y, x), chunk, shard: isNew ? [1, 1, 1, 8, 3] : null, scale: [1, 1, ...sp], place: [0, 0, ...at], levels, codecName: 'blosc' });
   const put = (k, x) => store.set(k, Buffer.from(JSON.stringify(x)));
@@ -20,7 +20,7 @@ export function makeStrip(form, { shape, value, sp, at, levels = 3, fix = null, 
   m.coordinateSystems = ['slab', ...(fix ? ['original'] : [])].map((name) => ({ name, axes: AXES }));
   m.datasets.forEach((q, l) => { q.coordinateTransformations = [{ type: 'sequence', name: `level-${q.path}-to-slab`, input: { path: q.path }, output: { name: 'slab' }, transformations: steps(now.map((v) => v * 2 ** l), place.map((v, a) => v + (now[a] * (2 ** l - 1)) / 2)) }]; });
   if (fix) m.coordinateTransformations = [{ type: 'sequence', name: 'correction', input: { name: 'original' }, output: { name: 'slab' }, transformations: steps(k, fix.shift) }];
-  d.attributes.allineate = { corrected: !!fix, ...(fix ? { transforms: { correction: { how: 'made up', ...(filled ? { missing_images: 'made up' } : {}) } } } : {}), numbers_before: { ome_zarr_version: '0.4', zarr_id: was } };
+  d.attributes.allineate = { corrected: !!fix, ...(fix ? { transforms: { correction: { how: 'made up', ...(filled ? { missing_images: 'made up' } : {}) } } } : {}), numbers_before: { ome_zarr_version: '0.4', zarr_id: was, ...(earlier ? { earlier_zarr_ids: earlier } : {}), coordinateTransformations: [{ path: '0', coordinateTransformations: steps(sp, at) }] } };
   put('zarr.json', d); return store;
 }
 
@@ -40,4 +40,7 @@ export const JOIN = { knots: OFF.map((o, i) => [STATED[i][1] + (SHAPE[1] / 2) * 
 /** counts of the tissue at a true place (um): never 0 */
 const tissue = (z, y, x) => Math.round(900 + 500 * Math.sin(y / 37) * Math.cos(x / 53) + 300 * Math.sin((x + y) / 19) + 2 * (z - 1000));
 /** the store of strip `i`, 0 to 2. New ones carry their correction */
-export const strip = (form, i, was = null, change = {}) => makeStrip(form, { shape: SHAPE, value: (z, y, x) => tissue(TRUE[i][0] + (z + 0.5) * SP[0], TRUE[i][1] + (y + 0.5) * H, TRUE[i][2] + (x + 0.5) * SP[2]), sp: SP, at: STATED[i], ...(form === 'new' ? { fix: FIX[i], was } : {}), ...change });
+export const strip = (form, i, was = null, change = {}) => makeStrip(form, { shape: SHAPE, value: (z, y, x) => tissue(TRUE[i][0] + (z + 0.5) * SP[0], TRUE[i][1] + (y + 0.5) * H, (change.fix || FIX[i]).shift[2] + STATED[i][2] + (x + 0.5) * SP[2]), sp: SP, at: STATED[i], ...(form === 'new' ? { fix: FIX[i], was } : {}), ...change });
+/** the same strip with room for missing camera images: it begins `BEFORE` voxels further left than the file before, which is before the slab's zero point, and ends as many further right */
+export const BEFORE = 100;
+export const filledStrip = (i, was = null) => strip('new', i, was, { filled: true, fix: { ...FIX[i], shift: FIX[i].shift.map((v, a) => v - (a === 2 ? BEFORE * SP[2] : 0)) }, shape: [SHAPE[0], SHAPE[1], SHAPE[2] + 2 * BEFORE] });

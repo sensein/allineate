@@ -20,7 +20,7 @@ class StripMeta:
     levels: list            # a Place for each level; None where it gives no voxel size. The place is that of level 0 for every level: old files
                             # state one for all, and new ones the middle of each level's first voxel
     before: Place | None    # level 0 as stated before the correction that the file carries; None without one
-    was: str | None         # the zarr that this one replaces
+    was: tuple              # the zarrs that stood in its place before, oldest first
     filled: bool            # camera images that were missing are empty parts now: places along x in the file before do not hold
 
     @property
@@ -42,14 +42,20 @@ def describe(attrs: dict) -> StripMeta:
     levels = [_place(d.get("coordinateTransformations")) for d in image["datasets"]]
     first = levels[0]
     levels = [p and Place(p.scale, first.translation if first else p.translation) for p in levels]
-    before = None
+    before, past = None, own.get("numbers_before", {})
     fix = next((t for t in image.get("coordinateTransformations", []) if t.get("name") == "correction"), None)
     if fix:
         by = _place([fix])
         if not by or not first:
             raise ValueError("the correction in the file of this strip has a form that is not known")
         before = Place(tuple(a / b for a, b in zip(first.scale, by.scale)), tuple((a - t) / b for a, t, b in zip(first.translation, by.translation, by.scale)))
-    return StripMeta([d["path"] for d in image["datasets"]], levels, before, own.get("numbers_before", {}).get("zarr_id"),
+        # taken off with a rounding error, which can make the grid of a slab a voxel longer: the numbers before are used as they were written
+        said = past.get("coordinateTransformations") and _place(past["coordinateTransformations"][0]["coordinateTransformations"])
+        if said:
+            before = Place(*(s if all(abs(a - b) < 1e-6 for a, b in zip(s, v)) else v
+                             for s, v in ((said.scale, before.scale), (said.translation, before.translation))))
+    was = tuple(i for i in [*past.get("earlier_zarr_ids", []), past.get("zarr_id")] if i)
+    return StripMeta([d["path"] for d in image["datasets"]], levels, before, was,
                      bool(own.get("transforms", {}).get("correction", {}).get("missing_images")))
 
 

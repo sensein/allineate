@@ -1,6 +1,6 @@
 // Neuroglancer shell: sidebar (sample / model selection) + an embedded Neuroglancer (our build, /ng/) whose hook runs the
 // weight-programmed models on exactly the visible field of view with WebGPU and writes the results back as annotation layers.
-import { Zarr, Slab, Line, lacking, resized, statedPlace, CHUNK_CACHE, freeChunks } from './zarr.js';
+import { Zarr, Slab, Line, lacking, resized, replaced as anew, madeOn, statedPlace, CHUNK_CACHE, freeChunks } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { ngState, ngStateVirtual } from './ng-state.js';
 import { banner } from './banner.js';
@@ -120,7 +120,11 @@ function setPrimary(st) {                                                       
 const pickers = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value });
 const nameOf = (at) => at.name || `${at.sub} ${at.stain} sample ${at.sample}`;
 /** the name of the image that labels belong to (its id); null: this page does not know it */
-const imageName = (asset) => { const a = assets.find((q) => q.zarr === String(asset || '').split('+')[0]); return a ? nameOf(a) : null; };
+const imageName = (asset) => { const id = String(asset || '').split('+')[0], a = assets.find((q) => q.zarr === id || (anew.get(q.zarr) || { was: [] }).was.includes(id)); return a ? nameOf(a) : null; };
+/** An image of the dandiset can be stored anew under another id (#242). Shapes and labels made on the one before hold, unless it got room for missing camera images (zarr.js, madeOn) */
+const madeHere = (kept, now) => { const m = kept && now && madeOn(kept, now); return !!m && !m.filled.length; };
+/** the strips that got such room, for a text */
+const filledText = (ids) => `${names(ids.map(chunkOf))} ${ids.length === 1 ? 'has a new file' : 'have new files'} since, with room for camera images that are missing`;
 const imageNamed = (asset) => imageName(asset) || 'an image that this page does not know';
 const setPickers = (at) => {
   $('stain').value = at.stain; $('sub').value = at.sub; fillSamples(); $('sample').value = at.sample; fillSessions(); $('session').value = at.session; fillStrips();
@@ -305,8 +309,19 @@ async function openingPlane(src, join) {
 /** the view of a link or project file with every slab named by all its strips: older ones name only some (#295). `ids`: those of the slab being opened, of `rows` */
 async function wholeSlabs(ng, ids, rows, skip) {
   const known = new Map(), named = []; withWholeSlabs(ng, (some) => { named.push(some); return null; });
+  const slabWith = (a) => assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain && !skip.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk).map((q) => q.zarr);
   await Promise.all(named.map(async (some) => {
-    const a = assets.find((q) => q.zarr === some[0]); if (!a || some.length < 2) return;
+    const a = assets.find((q) => q.zarr === some[0]) || some.map((id) => assets.find((q) => q.zarr === id)).find(Boolean) || null;
+    if (some.some((id) => !assets.some((q) => q.zarr === id))) {                  // made before the archive stored some strips anew (#242): by the names that they have now
+      const slabs = a ? [slabWith(a)] : [ids, ...[...new Set(assets.filter((q) => q.sub === rows[0].sub && q.session === rows[0].session && q.sample === rows[0].sample && q.stain !== rows[0].stain).map((q) => q.stain))].map((stain) => slabWith({ ...rows[0], stain }))];
+      for (const now of slabs) {
+        if (now.length !== some.length) continue; if (now !== ids) await new Slab(now).init(true).catch(() => {});
+        const m = madeOn(some.join('+'), now.join('+')); if (!m) continue;
+        if (m.filled.length) nameNote = `The link or file was made before, but ${filledText(m.filled)}. So results of models on this stain are left out.`; else known.set(some.join(), now); return;
+      }
+      return;
+    }
+    if (!a || some.length < 2) return;
     const all = rows.includes(a) ? rows : assets.filter((q) => q.sub === a.sub && q.session === a.session && q.sample === a.sample && q.stain === a.stain && !skip.includes(q.zarr)).sort((x, y) => x.chunk - y.chunk);
     if (!some.every((id) => all.some((q) => q.zarr === id)) || some.join() === (all === rows ? ids : all.map((q) => q.zarr)).join()) return;   // the same strips in another order are named anew too
     const z = all === rows ? null : new Slab(all.map((q) => q.zarr)); if (z) await z.init(true).catch(() => {});
@@ -335,8 +350,8 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     const L0 = (slabValues() ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
     const others = hiddenStains(stains, { ...at, session: rows[0].session }, src.before ? src.before.sp : sp, off, { cx: 0, cy: 0, z: 0, p: 1 }, skip); others.catch(() => {});   // read while the opening plane is looked up; their layers do not hold a place
     const opening = () => openingPlane(src, slabValues() ? join : null), z0 = ngOverride ? L0.shape[0] / 2 : await opening(); if (!latest()) return replaced(bt);
-    const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
-    const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
+    const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1], extent = L0.shape.map((n, a) => n + (L0.start || [0, 0, 0])[a]);   // extent: from the zero point of the slab, where the grid can start earlier
+    const view = { cx: extent[2] * sp[2] - wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
     const state = virtual ? ngStateVirtual(ids, { sp }, view, slabValues()) : ngState(ids, { sp, off }, view);   // virtual volume: our blended stitch, not Neuroglancer's native overlap compositing
     const extra = [];
     for (const { stain, layer } of await others) { state.layers.push(layer); extra.push({ stain, layer: layer.name }); }
@@ -348,7 +363,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     viewStain = at.stain; $('openwait').hidden = true;
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
     openFrame(f, 'ng/index.html?embedded=1', JSON.stringify(state)); $('ng').replaceWith(f);
-    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: L0.shape, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
+    current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: extent, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
     if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
     updateInfo(); return current;
@@ -545,7 +560,7 @@ async function nearSlab(role, c, h) {
   const z = new Slab(ids); await z.init(true); if (c.at.sub === 'MITU01') await readPlaces();
   const fits = !filesPlaces(), join = await joins.of(z).catch(() => null), L0 = (fits && join ? z.joined(join) : z).levels[0];   // as show() opens a slab
   const plane = (off, sp, at) => off[0] + (at - 0.5) * sp[0], [mine, its] = await Promise.all([c.opening(), openingPlane(z, fits ? join : null)]);   // um: both slabs on the plane they open on
-  return slabBeside(places, { ...c.at, sp: c.sp, off: c.off, shape: c.shape, plane: plane(c.off, c.sp, mine), corrected: !!c.joins && fits }, { ...s, sp: L0.sp, off: L0.origin, shape: L0.shape, plane: plane(L0.origin, L0.sp, its), corrected: !!join && fits }, role, ngStateVirtual(z.listed, { sp: L0.sp }, { cx: 0, cy: 0, z: 0, p: 1 }, slabValues()).layers[0], h.volumes.slabUrl(z.listed, slabValues()));
+  return slabBeside(places, { ...c.at, sp: c.sp, off: c.off, shape: c.shape, plane: plane(c.off, c.sp, mine), corrected: !!c.joins && fits }, { ...s, sp: L0.sp, off: L0.origin, shape: L0.shape.map((n, a) => n + (L0.start || [0, 0, 0])[a]), plane: plane(L0.origin, L0.sp, its), corrected: !!join && fits }, role, ngStateVirtual(z.listed, { sp: L0.sp }, { cx: 0, cy: 0, z: 0, p: 1 }, slabValues()).layers[0], h.volumes.slabUrl(z.listed, slabValues()));
 }
 /** the other slabs that the views of a set show: { list, has } */
 async function nearOf(set, c, h) {
@@ -1365,6 +1380,7 @@ let traceHook = null, renewed = 0;                                              
 // once. Any other time the person is asked, in Annotate, as the image may be open for something else, or by somebody else
 const draftOf = (t) => { const d = t && current && t.draft(); return d ? { ...d, state: { ...d.state, sets: project.otherSets(hook()) }, name: nameOf(current.at), ...(isLocal(current.image) ? {} : { open: current.image ? { image: specOf(current.image) } : { at: current.at } }) } : null; };
 const drafts = new Drafts({
+  same: madeHere,
   mark: () => { const t = frameAgain || traceApi(); return t ? t.draftMark : ''; }, now: () => { const t = traceApi(), f = frameAgain; return f ? { ...f.draftNow, making: f.draftNow.making || goesOn(t) } : t ? t.draftNow : { asset: null, unsaved: false, making: false }; }, take: () => (frameAgain ? frameAgain.draft : draftOf(traceApi())), kept: keepView,
   failed: () => tell('This browser has no room to keep your unsaved work. Save the project before you leave the page.', 'error', '', 15000),
   touched: () => { const t = traceApi(); return !!t && t.touched; },
@@ -1425,7 +1441,7 @@ function parkSaved() {
 let startUp = false;
 function openKept(o, asset) {
   if (opens === firstView) startUp = true;
-  if (startUp || !from.again || !shared || !shared.ng || plainView !== opens || hasShapes(o) || !talkBack || talkBack.asset !== asset) return false;
+  if (startUp || !from.again || !shared || !shared.ng || plainView !== opens || hasShapes(o) || !talkBack || (talkBack.asset !== asset && !madeHere(talkBack.asset, asset))) return false;
   startUp = true; offer = null; const shown = ui.image ? openSpec(ui.image, shared.ng, 'link', ui.views) : open(rebase(shared.ng)); firstView = opens;
   shown.then(() => { if (current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } }, () => {}); return true;
 }
@@ -1457,6 +1473,7 @@ window.__frameGoes = (e, t) => {
 async function offerDrafts(o) {
   const asset = readyFor(o), busy = () => window.__modes.mode !== 'annotate' || !!document.querySelector('dialog[open]') || o.t.info().drawing;
   if (o.asks || !asset || busy() || (o.more && !drafts.waits.now)) return; o.asks = true;
+  if (!o.apart) { o.apart = true; for (const d of await drafts.waiting()) { const m = madeOn(d.asset, asset); if (m && m.filled.length) tell(`Unsaved work from ${draftTime(d.at)} was made on this image before, but ${filledText(m.filled)}. So its places do not hold, and it cannot be shown. It is still kept in this browser.`, 'error', '', -1); } }
   const no = (o.no ||= new Set()), d = (await drafts.find(asset)).find((x) => !no.has(x.id)); if (traceApi() !== o.t) return;   // no: "Not now"
   if (!d) { o.more = drafts.waits.more; o.asks = !o.more; return; }
   await drafts.flush(); if (traceApi() !== o.t) return; if (busy()) { o.asks = false; return; }   // so the page knows whether the work here is kept
@@ -1548,7 +1565,8 @@ const q = new URLSearchParams(from.search), hashS = hashValue(from.hash, 's'), h
 const linked = from.unread ? { view: null, problems: [from.unread] } : hashS !== null ? readLinkedView(hashS, from.again ? Infinity : undefined) : { view: null, problems: [] }, shared = linked.view;   // what of it can be read (issue #356)
 // The comments of the shapes, after a reload (#506): an outline has none. A view that was kept before that cannot say whether there were any
 const talkBack = !from.again ? null : from.again.talk !== undefined ? from.again.talk : ((shared && shared.ng && shared.ng.layers) || []).some((l) => l && Array.isArray(l.annotations) && l.annotations.some((a) => /^trace-/.test((a && a.id) || ''))) ? { away: { unknown: true } } : null;
-const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })());
+const savedShapes = new SavedShapes(() => project, (() => { try { return sessionStorage; } catch (e) { return null; } })(), madeHere);
+window.__replaced = anew;                                                    // the images stored anew that this page knows (zarr.js), for the copy of that file in the viewer's page (ng-hook.js)
 savedShapes.start(talkBack, ((shared && shared.ng && shared.ng.layers) || []).flatMap((l) => (l && Array.isArray(l.annotations) ? l.annotations : [])).map((a) => (a && a.id) || '').filter((id) => /^trace-/.test(id)).map((id) => id.slice(6)));
 window.__shapesOut = () => !!frameAgain;                                         // read by trace-ui.js, as is the next one
 window.__talkAgain = () => (frameAgain ? frameAgain.talk : firstView === null || opens === firstView ? talkBack : null);   // read by the viewer's page (trace-ui.js)
@@ -1649,7 +1667,7 @@ function openedSlab() {
   const layers = h.core.layers(), { sub, sample, session } = c.at, strips = {}, leftOut = [];
   for (const { stain, layer } of c.channels) { const l = layers.find((q) => q.name === layer); if (l) strips[stain] = [...new Set(JSON.stringify(l.source).match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || [])]; }
   for (const a of assets) if (a.sub === sub && a.sample === sample && a.session === session && !(strips[a.stain] || []).includes(a.zarr)) leftOut.push(a.zarr);
-  return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp };
+  return { dandiset: '000108', subject: sub, sample, session, strips, leftOut, voxel: c.sp, replaced: Object.fromEntries(anew) };
 }
 // Python in the Run tab (#450). The code that drafted shapes, for the project file; and what is not saved goes to the browser before code runs, which can hold the
 // page for good. False: the browser did not keep all of it

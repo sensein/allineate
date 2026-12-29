@@ -258,6 +258,35 @@ export class StripJoin {
     return end;
   }
 
+  /**
+   * From where to where the strips reach at level `l`, per axis, in voxels of the page: all of every strip, also what lies before the
+   * first voxel of the page (then it is negative), and rows that another strip covers.
+   */
+  reach(l: number): { from: Vec3; to: Vec3 } {
+    const f = 2 ** l;
+    const from: Vec3 = [0, 0, 0];
+    const to: Vec3 = [0, 0, 0];
+    this.strips.forEach((s, i) => {
+      const n = at3((a) => Math.ceil(at(s.shape, a) / f));
+      const p = this.places[i];
+      const row = (y: number) => (y - this.org[1]) / this.sp[1] / f;
+      const y0 = p ? Math.floor(row(this.pageY(p.at[1]))) : this.shift(i, l, 0)[1];
+      const y1 = p ? Math.ceil(row(this.pageY(p.at[1] + s.shape[1] * p.h))) : y0 + n[1];
+      // sideways and in depth the warp is flat or runs one way between two knots, so its ends are at the knots
+      const knots = p ? this.knots.flatMap((k) => [Math.floor(row(k[0])) - 1, Math.floor(row(k[0])), Math.floor(row(k[0])) + 1]) : [];
+      for (const y of [y0, y1 - 1, ...knots.filter((q) => q > y0 && q < y1 - 1)]) {
+        const d = this.shift(i, l, y);
+        for (const a of [0, 2] as const) {
+          from[a] = Math.min(from[a], d[a]);
+          to[a] = Math.max(to[a], d[a] + n[a]);
+        }
+      }
+      from[1] = Math.min(from[1], y0);
+      to[1] = Math.max(to[1], y1);
+    });
+    return { from, to };
+  }
+
   /** The strip shown at row `y` of level `l`: the one with the larger share. */
   stripAt(l: number, y: number): number {
     let best = this.order[0]!;

@@ -55,6 +55,8 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
   constructor(
     private readonly project: () => ProjectOf<H, P>,
     private readonly tab: Session | null,
+    /** as in DraftsDeps */
+    private readonly same: (kept: string, now: string) => boolean = () => false,
   ) {
     try {
       const was = JSON.parse(tab?.getItem(KEY) ?? '{}') as Record<string, unknown>;
@@ -164,6 +166,12 @@ export class SavedShapes<S, P extends { sets: number; id: object }, H extends Vi
       failed: (e: unknown) => void;
     },
   ): Promise<'back' | 'missing' | null> {
+    // kept under the name that the image had before it was stored anew
+    const before = this.of.has(asset) ? undefined : [...this.of.keys()].find((at) => this.same(at, asset));
+    if (before !== undefined) {
+      this.of.set(asset, this.of.get(before)!);
+      this.of.delete(before);
+    }
     const k = this.of.get(asset) ?? (again?.now ? { away: null, state: null, project: null } : null);
     const file = this.project();
     let how: 'back' | 'missing' | null = null;
