@@ -187,6 +187,9 @@ export interface Said {
   planes?: PlaneInfo[];
 }
 
+/** how the files are opened for what the person asked for */
+const SEEN = { '': undefined, layers: 'together', stack: 'apart', beside: 'apart' } as const;
+
 export function installOpenData(o: OpenDataOptions) {
   const { doc } = o;
   const get = o.get ?? getJson;
@@ -206,7 +209,7 @@ export function installOpenData(o: OpenDataOptions) {
     refuseTooLarge(files);
     if (!zarrs && typeof how !== 'object') return reader.open(files.map(inputOf), { ...options, known: files });
     if (zarrs < files.length) throw new ReadError('OME-Zarrs and other files cannot be open together yet: open them apart');
-    const z = await openOmeZarrs(files, zarrJson, undefined, how);
+    const z = await openOmeZarrs(files, zarrJson, undefined, how ?? (options.apart && 'apart'));
     const info = inKnownSpace(await known, z.opened.info);
     return {
       info,
@@ -1028,9 +1031,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost && !(await agreed(cost))) return tell('');
       if (late()) return;
       if (cost) tell('Loading…');
-      const im: Opened = await (local
-        ? reader.open([...local], { known: r.files })
-        : openFiles(r.files, {}, how === 'layers' ? 'together' : undefined));
+      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files, {}, SEEN[how]));
       if (late()) return im.close();
       const cost_ = im.cost?.();
       if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');
@@ -1099,8 +1100,10 @@ export function installOpenData(o: OpenDataOptions) {
   /** whether the images stand side by side, and what to say when that was asked for and cannot be */
   function sideBySide(info: VolumeInfo, how: How): { beside: boolean; say: string } {
     const beside = how === 'beside' && info.shape === 'sections' && info.size[0] > 1;
-    const say = 'These images lie in one space, so they are open on each other. Switch one off and on in the list of images.';
-    return { beside, say: how === 'beside' && !beside ? say : '' };
+    // how they were placed is said with the image (laidText): here only why they do not stand side by side
+    const say =
+      'Only flat images of one kind can stand side by side, so these are open on each other. Switch one off and on in the list of images.';
+    return { beside, say: how === 'beside' && !beside && info.beside?.length ? say : '' };
   }
   async function sceneIn(f: { name: string; size?: number; url?: string }, signal?: AbortSignal): Promise<Scene> {
     if ((f.size ?? 0) > SCENE.bytes) throw new ReadError(`${f.name} is ${mb(f.size!)}. That is too large for a scene file`);
@@ -1610,7 +1613,7 @@ export function installOpenData(o: OpenDataOptions) {
         if (late()) return;
         refuseTooLarge(r.files);
         if (!(await may(costText(r.files))) || late()) return;
-        const im = await openFiles(r.files, {}, how === 'layers' ? 'together' : undefined);
+        const im = await openFiles(r.files, {}, SEEN[how]);
         if (late()) return im.close();
         if (!(await may(im.cost?.(), 'Open anyway')) || late()) return;
         handle?.close();

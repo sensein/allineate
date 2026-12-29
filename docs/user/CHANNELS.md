@@ -198,8 +198,10 @@ moving, zooming, and another plane change nothing.
   so. Press **Auto** to set it.
 - **Several slabs side by side** open without Auto, all with the same range, so that you can compare how bright they are. A stain that Auto set
   before goes back to that range, and gets its own again when its slab is alone.
-- Stains or channels that are shown together keep the ranges they open with, and so do images that lie over each other. Side by side, each picture
-  that stands alone in its view gets it.
+- Stains or channels that are shown together keep the ranges they open with. Side by side, each picture that stands alone in its view gets it.
+- **Images that lie on each other** each get their own, since bright field and dark field have very different ranges.
+- **A stack** has one range for each contrast, from the first plane of that contrast on screen. The next section of the same contrast is shown with
+  it, so that you can compare how bright they are. Press **Auto** at a plane to set the range of its contrast from that plane.
 - A stain that you show alone later, or the other contrast of a stack, gets it when it first comes on screen.
 - **Auto for every image** in **Display** switches it on and off, and the browser remembers it. Switched on, it counts at once for what is open, and
   for every image after it. What you set yourself stays, and the panel says so. Switched off, nothing on the screen changes: it counts from the

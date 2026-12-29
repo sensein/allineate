@@ -19,9 +19,10 @@ async function fresh(at, made = true, off = false, photo = false) { const ctx = 
   if (photo) { await stubDandiApi(ctx, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(r.request().url().includes(`/assets/${SAYS.asset_id}/`) ? SAYS : { count: 0, next: null, results: [] }) })); await ctx.route('**/slab-places.json', (r) => r.fulfill({ status: 503, body: '' })); }   // then there is no MRI
   if (off) await ctx.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p; }
 const up = (p, name) => p.waitForFunction((n) => { const c = window.__shell.current, h = c && window.__shell.hook(); return c && c.image && c.image.name.includes(n) && h && h.ready && h.colorLook && c.drawn; }, name, { timeout: 90000 });
+let way = '#od-open';
 async function open(p, ...names) {
   await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
-  for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click('#od-open'); if (await p.waitForSelector('#leave[open]', { timeout: 1500 }).catch(() => null)) await p.click('#leave-go');
+  for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); await p.click(way); if (await p.waitForSelector('#leave[open]', { timeout: 1500 }).catch(() => null)) await p.click('#leave-go');
   await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok'), null, { timeout: 30000 }); if (await p.isVisible('#od-ok')) await p.click('#od-ok'); await up(p, names[0]);
 }
 const first = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image')[0].shaderControls || {});
@@ -39,6 +40,12 @@ await D.open(A); await A.click('#ci-reset'); await A.waitForTimeout(2500); check
 // ---- a stack: each contrast once, when it is first on screen
 await open(A, '_BF', '_DF'); const one = await later(A, {}), z = await A.evaluate(() => { const e = document.getElementById('hw-plane-slider'), v = +e.value ? 0 : 1; e.value = String(v); e.dispatchEvent(new Event('input')); return v; }), both = await later(A, one);
 check('in a stack each contrast gets its own when it is first on screen', Object.keys(one).length > 0 && Object.keys(both).length > Object.keys(one).length && Object.entries(one).every(([k, v]) => both[k] === v || k === 'set'), JSON.stringify([z, one, both]));
+// ---- laid on each other: each image by itself, one after the other; a link shows the same, and what a person sets for one stays
+{ const all = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => l.shaderControls || {})), both2 = async (p) => { for (let i = 0; i < 80 && !(await all(p)).every((c) => Object.keys(c).length); i++) await p.waitForTimeout(250); await p.waitForTimeout(500); return all(p); };
+  way = '#od-on'; await open(A, '_BF', '_DF'); way = '#od-open'; const l = await both2(A); check('images on each other: each gets its own', l.length === 2 && l.every((c) => c.white > c.black) && l[0].white !== l[1].white, JSON.stringify(l)); await shot(A, 'on_each_other');
+  const B = await fresh(await link(A)); await up(B, '_BF'); await B.waitForTimeout(4000); check('   and a link shows the same', JSON.stringify(await all(B)) === JSON.stringify(l), JSON.stringify(await all(B))); await B.context().close();
+  await D.open(A); for (const k of [1, 2]) { await A.click(`#layerlist li:nth-child(${k}) button:has-text("Adjust")`); await A.click('#ci-reset'); await A.waitForTimeout(2500); const c = await all(A); check(`   Reset of image ${k} stays`, !Object.keys(c[k - 1]).length, JSON.stringify(c));
+    await A.click('#ci-auto'); await A.waitForTimeout(2500); check(`   and its Auto sets it again, not the other one`, JSON.stringify(await all(A)) === JSON.stringify(l), JSON.stringify(await all(A))); } }
 // ---- a gray volume, and a change in the meantime
 await open(A, '_T2w'); await A.waitForFunction(() => window.__shell.hook().openedAs(-1), null, { timeout: 30000 }); const t2 = await A.evaluate(() => window.__shell.hook().openedAs(-1)[0]), now = await later(A, t2); check('a gray volume, too', JSON.stringify(now.value) !== JSON.stringify(t2.value) || now.gamma !== t2.gamma, JSON.stringify([t2, now, await said(A)])); await shot(A, 'volume');
 await A.click('#ci-reset'); await A.waitForTimeout(1500); check('and Reset gives its opening values', JSON.stringify((await first(A)).value) === JSON.stringify(t2.value), JSON.stringify([t2, await first(A)]));

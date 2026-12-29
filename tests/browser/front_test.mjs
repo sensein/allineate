@@ -51,7 +51,7 @@ const fit = () => { const all = (s) => [...document.querySelectorAll(s)].filter(
 for (const [width, height] of [[1728, 1117], [1728, 1000], [1440, 900], [1440, 790], [1280, 700], [1194, 834], [834, 1194], [1180, 820], [820, 1180], [1024, 768], [768, 1024]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(300); const r = await p.evaluate(fit);
   await p.screenshot({ path: path.join(OUT, `front-${width}x${height}.png`) });
   check(`${width} x ${height}: all of it on one screen`, r.page <= r.window && !r.bad.length, JSON.stringify(r));
-  check(`${width} x ${height}: every dataset keeps its picture, name, sentence, button and Details`, r.pic.every((h) => h >= 90) && await p.$$eval('.f-card', (l) => l.every((c) => ['.f-pic img', 'h3', '.f-text', '.f-button', '.f-link'].every((s) => c.querySelector(s).getClientRects().length))) && (await p.$$eval('.f-button', (l) => l.every((e) => e.textContent === 'Open in Explore'))));
+  check(`${width} x ${height}: every dataset keeps its picture, name, sentence, button and Details`, r.pic.every((h) => h >= 90) && await p.$$eval('.f-card', (l) => l.every((c) => ['.f-pic img', 'h3', '.f-text', '.f-button', '.f-link'].every((s) => c.querySelector(s).getClientRects().length))) && (await p.$$eval('.f-card .f-button', (l) => l.every((e) => e.textContent === 'Open in Explore'))));
   if (width <= 1250) check(`${width} x ${height}: a tablet leaves out size and method`, !(await p.$$eval('.f-card > .f-facts', (l) => l.some((e) => e.getClientRects().length))));
   // fonts differ between systems: some room is left for wider letters
   await p.evaluate(() => { document.getElementById('front').style.letterSpacing = '.3px'; }); await p.waitForTimeout(150); const wide = await p.evaluate(fit); await p.evaluate(() => { document.getElementById('front').style.letterSpacing = ''; });
@@ -95,6 +95,8 @@ await p.waitForFunction(() => !location.search && !document.getElementById('abou
 // 3. a dandiset by its number; a pasted view; back
 await p.fill('#f-dandi', '000108'); await p.keyboard.press('Enter'); await p.waitForURL('**/?data=000108'); check('a dandiset number goes to the app', await shell(p));
 await p.goBack(); await front(p); check('back leads to the front page', await sees(p, '#front h1'));
+await p.click('#f-image'); await p.waitForURL('**/?app=explore&open=image'); { const there = () => p.waitForSelector('#opendata[open] #od-sets [data-dataset="001762"]', { timeout: 90000 }).then(() => true, () => false); check('"Open an image" leads to the datasets as pictures', await shell(p) && await there()); await p.reload(); check('   also after a reload', await there()); await p.keyboard.press('Escape'); check('   and closed, the page says what one can open', await p.waitForSelector('#hw-start .f-card', { timeout: 30000 }).then(() => true, () => false)); }
+await p.goBack(); await front(p);
 await p.evaluate(() => { location.hash = 's=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { app: 'annotate', sub: 'MITU01h3', stain: 'NN', sample: '4' } })); });
 check('an address with a view, put in on the front page, opens the view', await shell(p) && (await p.evaluate(() => document.body.dataset.hwMode)) === 'annotate' && !(await sees(p, '#front')));
 await p.context().close();

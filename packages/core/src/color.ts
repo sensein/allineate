@@ -105,6 +105,7 @@ const KIND_WORD = /^(brightfield|darkfield|phase contrast|interference contrast|
 function contrastOf(p: PlaneInfo | undefined): string {
   const said = p?.contrast?.trim() ?? '';
   const kind = KIND_WORD.test(said) ? undefined : KIND.exec(p?.name ?? '')?.[1];
+  if (kind === said) return said;
   return [said, kind].filter(Boolean).join(' ');
 }
 /** The contrasts of a stack, in the order of its planes; '' stands for images whose contrast is not known. */

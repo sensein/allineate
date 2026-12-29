@@ -66,6 +66,7 @@ export function installStart(d: StartDeps): void {
         waysIn({
           title: 'Open something else',
           id: 'start',
+          image: () => d.data(),
           data: (v) => d.data(v),
           folder: () => d.data('', 'here'),
           project: (f) => d.project(f),

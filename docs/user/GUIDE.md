@@ -30,7 +30,8 @@ window.
 Open <https://sensein.github.io/allineate/> in a recent desktop browser.
 
 The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view,
-with its other images in the list beside it. **Details** has size, license and how to cite it. Under "Open something else" you can
+with its other images in the list beside it. **Details** has size, license and how to cite it. **Open an image** shows all datasets with
+a picture of each slab or section, where you can also choose [several images](#images-together). Under "Open something else" you can
 open images of a dandiset, a folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
 skips it.
 
@@ -149,10 +150,12 @@ a picture here; there you can correct their sections and contrasts.
 - **On each other, to align them**: each image is a layer, also when they are different sections. OME-Zarr only.
 - **One after the other, as a stack**: for different sections. When the page does not know that they are different ones, the button says
   **Together, as their files say**.
-- **Side by side**: a stack with up to four images next to each other.
+- **Side by side**: a stack with up to four images next to each other, also when their files name a common space. Volumes cannot stand side by
+  side: they open on each other, and the page says so.
 
 Volumes, slides, or both can be open on each other. The list **Images** at the upper left of the view has a line for
-each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
+each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors. Each image gets its own
+black and white point when it opens ([Auto](CHANNELS.md)).
 
 - **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
   size. A small scan then lies at its place in a large one, and a bright-field image on the dark-field image of the same section. The

@@ -4,10 +4,15 @@ import { namesOf, waysToSee } from '../src/open-several.js';
 const zarr = (section?: string) => ({ zarr: true, section });
 describe('several images chosen under "Open"', () => {
   it('sections of different numbers can be a stack, on each other, or side by side', () => {
-    expect(waysToSee([zarr('20'), zarr('21')])).toEqual({ asStack: 'One after the other, as a stack', notOn: '', notBeside: '' });
+    expect(waysToSee([zarr('20'), zarr('21')])).toEqual({
+      asStack: 'One after the other, as a stack',
+      opens: 'stack',
+      notOn: '',
+      notBeside: '',
+    });
   });
   it('when it is not known that they are different sections, the files decide', () => {
-    expect(waysToSee([zarr('20'), zarr('20')]).asStack).toBe('Together, as their files say');
+    expect(waysToSee([zarr('20'), zarr('20')])).toMatchObject({ asStack: 'Together, as their files say', opens: '' });
     expect(waysToSee([zarr('20'), zarr()]).asStack).toBe('Together, as their files say');
   });
   it('names a few of them', () => {

@@ -34,6 +34,7 @@
 .f-ways { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
 :is(#front, #hw-start) .f-ways h2 { font-size:1.0625rem; margin-bottom:4px; }
 :is(#front, #hw-start) .f-ways :is(label, p) { font-size:.875rem; margin:6px 0 3px; color:var(--ink); }
+:is(#front, #hw-start) .f-open { display:block; box-sizing:border-box; width:100%; margin:0 0 12px; border:0; font-size:1rem; line-height:1.4; text-align:center; cursor:pointer; }
 .f-row { display:flex; gap:8px; } .f-row input { flex:1; min-width:0; } :is(#front, #hw-start) .f-ways input { padding:6px 8px; font-size:.9375rem; }
 .f-shot { position:relative; display:block; width:100%; height:100%; overflow:hidden; background:#000; }
 .f-shot img { display:block; width:100%; height:100%; object-fit:cover; }

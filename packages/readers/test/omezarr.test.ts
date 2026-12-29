@@ -382,6 +382,15 @@ describe('slides', () => {
     const st = fileNgState(v, '', { width: 900, height: 700 });
     expect(st.layers.map((l) => [l.name, (l as { opacity?: number }).opacity])).toEqual([['image', 1], ['image 2', 0.5]]); // prettier-ignore
   });
+  it('two slides that name one space are a stack where they are to stand side by side', async () => {
+    const get = from({
+      a: other('dark 1', null, [400, 300], ['y', 'x'], 0.5),
+      b: other('dark 1', null, [600, 400], ['y', 'x'], 0.5),
+    });
+    const { opened } = await openOmeZarrs([file('a'), file('b')], get, undefined, 'apart');
+    expect(opened.info).toMatchObject({ shape: 'sections', size: [2, 600, 400], options: { apart: true } });
+    expect(opened.info.beside).toBeUndefined();
+  });
   it('the name of its own system is not a space that images share', async () => {
     const get = from({ a: other('dark 1', null, [40, 40], ['y', 'x']), b: other('dark 2', null, [40, 40], ['y', 'x']) });
     expect((await openOmeZarrs([file('a'), file('b')], get)).opened.info).toMatchObject({ shape: 'sections', size: [2, 40, 40] });
