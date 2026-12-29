@@ -1,0 +1,44 @@
+{
+ "v": 1,
+ "dataset": "001762-template",
+ "version": "draft",
+ "entries": [
+  {
+   "id": "c91b2144-c2e7-45ac-9050-36911a771145",
+   "name": "001762: sections in the template",
+   "path": "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr",
+   "props": {
+    "subject": "MR243",
+    "sample": "brain"
+   },
+   "facts": {
+    "contrast": "MRI"
+   },
+   "thumb": "001762-template/stack.webp",
+   "note": "Tracer and Nissl sections at their places in an MRI template of another brain. Placed by software, and nobody has checked them.",
+   "open": {
+    "asCard": true,
+    "assets": [
+     {
+      "asset": "c91b2144-c2e7-45ac-9050-36911a771145",
+      "dandiset": "001762",
+      "version": "draft",
+      "path": "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr"
+     },
+     {
+      "asset": "24d4edeb-1be6-4543-a0a6-6a13315bc34e",
+      "dandiset": "001762",
+      "version": "draft",
+      "path": "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-FS_space-LINC_desc-stacked_DF.ome.zarr"
+     },
+     {
+      "asset": "e5a3d34d-7d54-4783-8770-2d1de75d698a",
+      "dandiset": "001762",
+      "version": "draft",
+      "path": "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-nissl_space-LINC_desc-stacked_BF.ome.zarr"
+     }
+    ]
+   }
+  }
+ ]
+}

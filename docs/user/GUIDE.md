@@ -254,7 +254,7 @@ sign says so. The photo has the regions of the slab.
 
 **From the brain to one slab, and back.** Open **Slabs on MRI**: all slabs of one brain at their places in its MRI. The bar at the bottom names the slab under
 the pointer. Click it to open that slab beside its MRI and photo, at the point that you clicked. A drag moves the view and opens nothing. Without the mouse,
-move the cross and press **Open slab**. The button **All slabs**, at the bottom right of the slab, leads back to the same point of the brain. The places were found by software, and nobody has checked them.
+move the cross and press **Open slab**. The button **All slabs**, at the bottom right of the slab, leads back to the same point of the brain. The places were found by software, and nobody has checked them. **Macaque sections in the template** works the same way for the tracer and Nissl sections of one macaque brain, with **All sections**. The template is another brain. Where sections lie close together, the page can name a neighbor.
 
 **Regions over all slabs on the MRI.** The view of all slabs on their MRI has the same line **Regions**, with the regions of the MRI. Outlines and names
 show in the xy, xz and yz views, over the MRI and over the stains. A slanted cut and the sections in the 3-D view show regions with **Fill** only, without names.

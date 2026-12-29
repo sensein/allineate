@@ -1,0 +1,197 @@
+{
+  "v": 1,
+  "id": "001762-template",
+  "name": "Macaque sections in the template",
+  "entries": "001762-template.json",
+  "license": "CC-BY-4.0",
+  "citation": "Celestine, Marina Rita; Ghosh, Satrajit; Gunalan, Kabilar; Haber, Suzanne; Lehman, Julia; Maffei, Chiara (2026) Haber Lab Connectome - Public data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001762/draft",
+  "properties": [
+    {
+      "key": "subject",
+      "label": "Subject"
+    },
+    {
+      "key": "sample",
+      "label": "Sample"
+    },
+    {
+      "key": "contrast",
+      "label": "Stain or contrast"
+    }
+  ],
+  "contrasts": [
+    {
+      "id": "MRI"
+    }
+  ],
+  "first": {
+    "path": "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr"
+  },
+  "front": {
+    "text": "An MRI template of the macaque brain, with the tracer and Nissl sections of one brain put at their places in it. Click a section to open it in full detail.",
+    "picture": {
+      "src": "featured/macaque-template.webp",
+      "alt": "A section through the MRI template of a macaque brain, in gray, crossed by many thin lines, purple and green, that are the tracer and Nissl sections",
+      "made": "Plane x = 156 of the template (0.25 mm): template in gray, tracer sections in purple, Nissl sections in green, each drawn three pixels wide of a picture twice this size",
+      "um": 66000,
+      "marks": [
+        {
+          "text": "Template and sections",
+          "x": 0,
+          "y": 0
+        }
+      ]
+    },
+    "species": "Macaque",
+    "modality": "MRI template and light microscopy",
+    "stains": ["tracer", "Nissl"],
+    "samples": "1 brain",
+    "bytes": 137357443,
+    "voxel": "0.25 mm template, 0.05 mm sections",
+    "archive": {
+      "name": "DANDI:001762, derivatives",
+      "url": "https://dandiarchive.org/dandiset/001762/draft/files?location=derivatives"
+    },
+    "facts_from": {
+      "text": "Metadata of the three volumes: 66 tracer and 72 Nissl sections. 135 of them can be opened: demo/stack-sections.json",
+      "samples": "derivatives/allineate, sub-MR243",
+      "bytes": "Size of the three volumes, DANDI API, 2026-12-28",
+      "voxel": "OME-Zarr metadata of the volumes",
+      "license": "DANDI:001762 and DANDI:001372, the source of the template, are CC-BY-4.0",
+      "note": "Metadata of the volumes, 28 December 2026"
+    },
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "cite_also": [
+      "Gong, Ting; Maffei, Chiara; Sung, Dongsuk; Bell, Elissa; Wu, Jingjing; Shao, Jasmine; Rosenblum, Emma W; Zeng, Xiangrui; Ramos-Llorden, Gabriel; Müller, Alina; Mahmutovic, Mirsad; Keil, Boris; Ghosh, Satrajit; Gunalan, Kabilar; Augustinack, Jean C; Huang, Susie Y; Haber, Suzanne N; Gonzales, Ricardo A; Habte, Ermias; Huszar, Istvan N; Dey, Neel; Hoffmann, Malte; Celestine, Marina R.; Lehman, Julia F.; Balbastre, Yaël; Yendiki, Anastasia (2026) NIH BRAIN CONNECTS - LINC UM1 - Macaque Data (Version draft) [Data set]. DANDI Archive. https://dandiarchive.org/dandiset/001372/draft"
+    ],
+    "note": "The template is another brain. The sections were placed in it and bent by software, and nobody has checked them. Where they lie close together, the page can name a neighbor. The sections are drawn one voxel thick, because their thickness is not known.",
+    "view": {
+      "v": 1,
+      "ui": {
+        "sub": "",
+        "stain": "",
+        "sample": "",
+        "session": "",
+        "mode": "image",
+        "imageId": "f7caf9328adf1f7748f938bef3131d48a5918a71982c39864d38e1fce636699f7",
+        "name": "template_res-250um_desc-MSME_T2w.ome.zarr",
+        "image": {
+          "v": 2,
+          "id": "f7caf9328adf1f7748f938bef3131d48a5918a71982c39864d38e1fce636699f7",
+          "files": [
+            {
+              "asset": "c91b2144-c2e7-45ac-9050-36911a771145",
+              "dandiset": "001762",
+              "version": "draft",
+              "path": "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr"
+            }
+          ],
+          "beside": [
+            {
+              "asset": "24d4edeb-1be6-4543-a0a6-6a13315bc34e",
+              "dandiset": "001762",
+              "version": "draft",
+              "path": "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-FS_space-LINC_desc-stacked_DF.ome.zarr"
+            },
+            {
+              "asset": "e5a3d34d-7d54-4783-8770-2d1de75d698a",
+              "dandiset": "001762",
+              "version": "draft",
+              "path": "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-nissl_space-LINC_desc-stacked_BF.ome.zarr"
+            }
+          ],
+          "options": {},
+          "voxel": [250, 250, 250],
+          "shape": "volume",
+          "content": "6779d613edb6a48043"
+        },
+        "even": true,
+        "app": "explore",
+        "explore": {
+          "filter": {
+            "dataset": "001762-template"
+          }
+        }
+      },
+      "ng": {
+        "dimensions": {
+          "x": [0.00025, "m"],
+          "y": [0.00025, "m"],
+          "z": [0.00025, "m"]
+        },
+        "displayDimensions": ["x", "y", "z"],
+        "position": [156, 168, 98],
+        "crossSectionScale": 0.85,
+        "projectionScale": 380,
+        "layers": [
+          {
+            "type": "image",
+            "localDimensions": {
+              "d0'": [1, ""],
+              "d1'": [1, ""]
+            },
+            "localPosition": [0.5, 0.5],
+            "tab": "rendering",
+            "opacity": 1,
+            "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+            "name": "image",
+            "shaderControls": {
+              "value": {
+                "range": [100, 1700]
+              }
+            }
+          },
+          {
+            "type": "image",
+            "localDimensions": {
+              "d0'": [1, ""],
+              "d1'": [1, ""]
+            },
+            "localPosition": [0.5, 0.5],
+            "tab": "rendering",
+            "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+            "name": "image 2",
+            "shaderControls": {
+              "value": {
+                "range": [100, 2600]
+              },
+              "color": "#c08cff"
+            },
+            "opacity": 1,
+            "blend": "additive"
+          },
+          {
+            "type": "image",
+            "localDimensions": {
+              "d0'": [1, ""],
+              "d1'": [1, ""]
+            },
+            "localPosition": [0.5, 0.5],
+            "tab": "rendering",
+            "shader": "// allineate gray image v1\n#uicontrol invlerp value\n#uicontrol vec3 color color(default=\"#ffffff\")\n#uicontrol bool fire checkbox(default=false)\n#uicontrol float brightness slider(min=-0.5, max=0.5, step=0.01, default=0)\n#uicontrol float contrast slider(min=0.2, max=4, step=0.05, default=1)\n#uicontrol float gamma slider(min=0.2, max=3, step=0.05, default=1)\nfloat tone(float u, float light, float steep, float power) {\n  // what is at its default is left out: every step counts where the page is drawn without a graphics card\n  if (steep != 1.0 || light != 0.0) u = clamp((u - 0.5) * steep + 0.5 + light, 0.0, 1.0);\n  return power != 1.0 ? pow(u, power) : u;\n}\nvec3 tint(float u, vec3 rgb, bool lut) {\n  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;\n}\nvoid main() {\n  float u = tone(value(), brightness, contrast, gamma);\n  // in 3-D, gray lets the dark parts through and a color does not\n  if (!fire && color == vec3(1.0)) emitGrayscale(u);\n  else emitRGB(tint(u, color, fire));\n}",
+            "shaderControls": {
+              "value": {
+                "range": [2500, 15000]
+              },
+              "color": "#5ac86e"
+            },
+            "name": "image 3",
+            "opacity": 1,
+            "blend": "additive"
+          }
+        ],
+        "showDefaultAnnotations": false,
+        "layout": "4panel",
+        "crossSectionOrientation": [1, 0, 0, 0],
+        "projectionOrientation": [1, 0, 0, 0],
+        "crossSectionBackgroundColor": "#000000",
+        "projectionBackgroundColor": "#000000"
+      }
+    }
+  },
+  "features": {
+    "slabs": {
+      "file": "stack-sections.json"
+    }
+  }
+}
