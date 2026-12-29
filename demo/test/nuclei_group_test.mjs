@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
+import { tinyEntries } from './tiny_model.mjs';
 const PORT = +(process.env.PORT || 8498), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), SITE = process.env.SITE;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -12,14 +13,13 @@ const csp = watchCsp(browser);
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 600) : '')); };
 
 // ---- a strip with rows of small bright discs; the model finds single objects
-const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), ID = 'e4500000-0000-4000-8000-000000000450', MODEL = 'tiny';
-const bright = (y, x) => Math.hypot((y % 16) - 8, (x % 16) - 8) < 4 + (Math.floor(x / 16) % 3);
+const um = (name) => ({ name, type: 'space', unit: 'micrometer' }), ID = 'e4500000-0000-4000-8000-000000000450', MODEL = 'tiny_cells';
+const bright = (y, x) => Math.hypot((y % 16) - 8, (x % 16) - 8) < 4 + (Math.floor(x / 16) % 2);
 const store = makeZarr({ v: 2, codecName: 'blosc', dtype: 'uint16', axes: [{ name: 't', type: 'time', unit: 'second' }, { name: 'c', type: 'channel' }, um('z'), um('y'), um('x')], shape: [1, 1, 8, 192, 256], chunk: [1, 1, 8, 64, 64],
-  scale: [1, 1, 5, 20, 20], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
+  scale: [1, 1, 2, 1, 1], levels: 3, value: ([, , , y, x]) => (bright(y, x) ? 2000 : 20) });
 const strip = { zarr: ID, sub: 'MADEUP', session: '20260101h00m00s00', sample: '1', stain: 'YO', chunk: 1 }, link = { v: 1, ui: { sub: strip.sub, stain: strip.stain, sample: strip.sample, session: strip.session, mode: 'slab', app: 'annotate' } };
-const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8')), like = registry.models.find((m) => m.id === 'unet3d_tissue');
-registry.models = [{ ...like, id: MODEL, label: 'Tiny network of the unit tests (made up)', files: [{ name: 'tiny3d.onnx', precision: 'fp32', bytes: 907, sha256: 'a889f501bed97dfa95f431d08c729364f8ca66f7e3f214419e2db586cebfbbc1' }], zoom_um_per_px: [0.01, 1000], run: { ...like.run, settings: [{ ...like.run.settings[0], name: 'fg_thr' }], inputs: [{ ...like.run.inputs[0], planes: [3, 27] }] },
-  outputs: { type: 'instance', classes: ['nucleus'] }, onnx: { input: 'x', outputs: ['tissue_prob', 'tissue_prob'], multiple: [4, 16, 16], decode: { kind: 'instances', prob: 0, dist: 1, fg_thr: 0.5, seed_thr: 0.5, min_volume_um3: 1 }, tile: { core: 48, halo: 8 }, z_context: 1, norm: 'view', px_per_voxel: 2 } }];
+const registry = JSON.parse(fs.readFileSync(path.join(SITE, 'models/registry.json'), 'utf8'));
+registry.models = tinyEntries(registry).filter((m) => m.id === MODEL);   // it marks bright spots about the size of a cell
 const until = (p, f, ms = 30000, arg = null) => p.waitForFunction(f, arg, { timeout: ms }).then(() => true, () => false);
 async function open(it = link) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } }), p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(e.message)); p.on('dialog', (d) => d.accept());
@@ -28,7 +28,7 @@ async function open(it = link) {
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => { const q = new URL(r.request().url()).searchParams, keys = [...store.keys()].map((k) => `zarr/${ID}/${k}`).filter((k) => k.startsWith(q.get('prefix')) && k > (q.get('start-after') || '')).sort();
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); });
   await ctx.route('**/assets.json', (r) => r.fulfill({ json: [strip] })); await ctx.route('**/models/registry.json', (r) => r.fulfill({ json: registry }));
-  await ctx.route('**/tiny3d.onnx', async (r) => { return r.fulfill({ path: path.join(HERE, '../../packages/runtime/test/fixtures/tiny3d.onnx') }).catch(() => {}); });
+  await ctx.route('**/cells3d.onnx', (r) => r.fulfill({ path: path.join(HERE, '../../packages/runtime/test/fixtures/cells3d.onnx') }));
   await p.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(it))}`);
   check('the page opens the strip in Annotate', await until(p, () => { const h = window.__modes && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length && window.__modes.mode === 'annotate'); }, 90000), p.errs.join(' ; ')); return p;
 }
@@ -44,9 +44,9 @@ await p.keyboard.press('r'); await until(p, () => document.querySelector('#hw-ru
 check('the tab says that the result is one annotation', /one annotation, which you keep or remove as a whole/.test(await text('#hw-run-aslayer')), await text('#hw-run-aslayer'));
 const said = await run(), [first] = await found(), n = first && first.objects;
 check('it says how many it found, and that they are one entry', new RegExp(`^${n} objects found on \\d+ planes?\\.`).test(said) && /one entry in Annotations/.test(said), said);
-check('there is one proposal for all of them, with the count, the model and the area', (await found()).length === 1 && n >= 2 && first.name === `Nuclei: ${n}` && first.model === MODEL && first.area > 0, JSON.stringify(first));
+check('there is one proposal for all of them, with the count, the model and the area', (await found()).length === 1 && n > 20 && first.name === `Nuclei: ${n}` && first.model === MODEL && first.area > 0, JSON.stringify(first));
 check('the result is still over the image, and nothing is in the list yet', (await results()).length === 1 && !(await groups()).length && !(await T('t.unsaved()')));
-await p.click('#hw-run-see'); check('it is shown above the annotations: not saved until it is kept', await until(p, () => !document.getElementById('hw-found').hidden, 5000) && /^Nuclei: \d+ found by a modelNot saved until/.test(await text('#hw-found p')) && /from Tiny network of the unit tests · in [\d.]+ mm²/.test(await text('#hw-found li .region-meta')), await text('#hw-found'));
+await p.click('#hw-run-see'); check('it is shown above the annotations: not saved until it is kept', await until(p, () => !document.getElementById('hw-found').hidden, 5000) && /^Nuclei: \d+ found by a modelNot saved until/.test(await text('#hw-found p')) && /from Tiny network of the unit tests · in [\d.]+ (mm|µm)²/.test(await text('#hw-found li .region-meta')), await text('#hw-found'));
 await p.screenshot({ path: path.join(SHOTS, 'nuclei_group_found.png') });
 
 // ---- Remove takes the result off the image; taking the result off removes the proposal
@@ -56,7 +56,7 @@ await p.keyboard.press('r'); await run(); await p.click('#hw-run-layers button:h
 // ---- Keep: one entry in the list, and the labels show them in place of the result
 await run(); await p.click('#hw-run-see'); await p.click('#hw-found li .hw-found-keep'); await rowsAre(1); let [g] = await groups(), [row] = await listed();
 check('Keep makes one entry of all of them', (await listed()).length === 1 && row.text === `Nuclei: ${n}` && g.n === n && !(await found()).length, JSON.stringify([row, g]));
-check('it says from what, on how much of the image, and that it is not saved', /^from Tiny network of the unit tests · in [\d.]+ mm²$/.test(row.meta) && /found by software/.test(row.title) && row.unsaved && (await T('t.unsaved()')).count === 1, JSON.stringify(row));
+check('it says from what, on how much of the image, and that it is not saved', /^from Tiny network of the unit tests · in [\d.]+ (mm|µm)²$/.test(row.meta) && /found by software/.test(row.title) && row.unsaved && (await T('t.unsaved()')).count === 1, JSON.stringify(row));
 check('the result is not twice on the image', !(await results()).length && (await names()).includes('trace: cells'), (await names()).join());
 check('the counts of the list have it', /^All 1$/.test(await text('#regions-show [data-show=all]')) && /^Not saved 1$/.test(await text('#regions-show [data-show=new]')), await text('#regions-show'));
 await until(p, () => !!document.querySelector('.neuroglancer-scale-bar-container, .neuroglancer-scale-bar'), 5000); await p.waitForTimeout(4000); await p.screenshot({ path: path.join(SHOTS, 'nuclei_group_list.png') });
@@ -97,7 +97,7 @@ await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.ch
 await other.evaluate(() => { const b = document.getElementById('hw-blind'); b.checked = false; b.dispatchEvent(new Event('change')); }); check('... and they come back after it', await rowsAre(1, other) && (await names(other)).includes('trace: cells'));
 
 // ---- a shape drawn on the whole slab first: the labels are coarser than the result, and the nuclei go onto that grid
-await T('t.clear()'); const zoom = (k) => p.evaluate((f) => { window.__shell.hook().core.viewer.navigationState.zoomFactor.value *= f; }, k); await zoom(5); await p.waitForTimeout(500);
+await T('t.clear()'); const zoom = (k) => p.evaluate((f) => { window.__shell.hook().core.viewer.crossSectionScale.value *= f; }, k); await zoom(5); await p.waitForTimeout(500);
 await p.evaluate(async () => { const h = window.__shell.hook(), c = h.core.position(), m = h.core.dimensionNames(), at = (y, x) => { const g = [...c]; g[m.indexOf('y')] = y; g[m.indexOf('x')] = x; return g; };
   await h.trace.trace([at(20, 20), at(20, 120), at(120, 120), at(120, 20)], 'z', { task: 'regions', cls: 5, mode: 'add' }, { kind: 'polygon', fill: true }); }); await zoom(1 / 5); await p.waitForTimeout(500);
 const coarse = (await T('t.info()')).grid.level; await p.keyboard.press('r'); if (!(await p.isVisible('#hw-run-panel'))) await p.keyboard.press('r'); await run(); const many = (await found())[0].objects; await p.click('#hw-run-see'); await p.click('#hw-found li .hw-found-keep'); await rowsAre(1); [g] = await groups();
