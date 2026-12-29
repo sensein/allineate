@@ -3,7 +3,7 @@
     python scripts/illumination_eval.py --cache DIR --out DIR sub-MITU01:128:YO [...]
 
 Reads one level of all strips of an acquisition over HTTP (cached as npz) and writes one JSON per slab plus figures.
-Held-out tissue (bank-manifests/v1/splits.json) is refused. See docs/models/ILLUMINATION.md."""
+Held-out tissue (sensein/anyzoom snapshot-bank/v1/splits.json) is refused. See docs/models/ILLUMINATION.md."""
 from __future__ import annotations
 
 import argparse

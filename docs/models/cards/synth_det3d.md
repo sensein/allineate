@@ -7,7 +7,7 @@
 | task | cells |
 | backend | onnx |
 | role | menu |
-| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; allineate.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
+| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; anyzoom.checks.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
 | outputs | instance: nucleus |
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0) |
@@ -22,7 +22,7 @@
 - full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)
 - no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy
 - valid for nuclear / somatic stains (YO, NN) at in-plane voxels of 5.25 um or less (as trained): elsewhere the output is untrained
-- instances are decoded per tile core (an object crossing a core boundary gets two ids)
+- instances over a border of the tiles are decoded whole (packages/runtime/src/join.ts)
 - input percentiles (p01 / p99 of the voxels with data) are taken per tile, over its 128 x 128 read box and the slab, as training took them per 16 x 128 x 128 view; a tile mostly outside the tissue is stretched by its own range and may give spurious detections there (not evaluated)
 - weights: Hugging Face sensein/allineate, folder synth-detect-v2, pinned to commit af4b45b9, fetched at run time and checked against the size and sha256 above
 - no acceptance gate has been run (coverage, empty views, intensity, levels, time)

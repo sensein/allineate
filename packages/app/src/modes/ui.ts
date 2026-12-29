@@ -37,7 +37,7 @@ import {
 } from './annotate-bars.js';
 import { labelAtPointer, type PointerAt, type RegionAt, type ShapeAt } from './at-pointer.js';
 import type { OverlayViewer } from '../structures/overlay.js';
-import { annotatePanel, type Label, type PanelRegion } from './annotate-panel.js';
+import { annotatePanel, type Label, type PanelCells, type PanelRegion } from './annotate-panel.js';
 import { shownText } from '../../../annotate/src/project.js';
 import { commentsPanel } from './comments-panel.js';
 import type { Rec } from '../../../annotate/src/comments.js';
@@ -66,7 +66,7 @@ import {
   type ReviewState,
 } from './review.js';
 import { busy, COMPARE } from './busy.js';
-import { runPanel, type RunDeps, type RunHook } from './run-panel.js';
+import { fromModel, runPanel, type RunDeps, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
@@ -131,6 +131,9 @@ interface TraceLike extends NonNullable<RunHook['trace']> {
   naming?: { names(): Map<string, string>; stain(): string };
   /** every shape as the list shows it */
   regions?(): Region[];
+  /** many small objects, each group one entry (#681) */
+  groups?(): PanelCells[];
+  goToGroup?(id: string): unknown;
   /** how many shapes of the saved file wait for the person's approval of their layer, after a reload (#531) */
   readonly waiting?: number;
   setHidden?(id: string, on: boolean): boolean;
@@ -894,6 +897,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const annots = annotatePanel(
     {
       regions: () => (shell.hook()?.trace?.regions?.() as PanelRegion[] | undefined) ?? null,
+      cells: () => shell.hook()?.trace?.groups?.() ?? [],
+      fromModel: (id) => fromModel(id, shell.hook()?.shapeModels?.() ?? []),
+      goCells: (g) => {
+        const t = shell.hook()?.trace;
+        if (t?.hold?.()) return;
+        if (g.hidden) t?.setHidden?.(g.id, false);
+        t?.goToGroup?.(g.id);
+      },
       waiting: () => shell.hook()?.trace?.waiting ?? 0,
       current: currentLabel,
       classes: () => classes().map(listLabel),

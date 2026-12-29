@@ -36,7 +36,8 @@ export interface RunLabel {
 export interface RunResult {
   /** the result is on the image as these layers, not as shapes */
   layers?: string[];
-  /** how many objects are in it, and on how many planes: of a model */
+  /** how many objects are in it, and on how many planes: of a model. group: they are one entry of the list too (#681); false: they are too many for it */
+  group?: boolean;
   objects?: number;
   planes?: number;
   found?: number;
@@ -74,6 +75,10 @@ export interface Proposal {
   plane: number;
   here: boolean;
   chosen: boolean;
+  /** many small objects as one (#681): how many, what the list calls them, and the model; `area` is that of the image that was looked at */
+  objects?: number;
+  name?: string;
+  model?: string;
 }
 /** what packages/app/site/ng-hook.js gives */
 export interface RunHook {
@@ -157,6 +162,11 @@ export interface RunPanel {
 
 /** "Tissue: 3-D U-Net draft": what stands in brackets is on the model's card */
 export const modelName = (m: Pick<RunModel, 'label'>): string => m.label.replace(/ \(.*$/, '');
+/** "from synthetic-data 2-D detector": what found a group of objects, by its id; one that this site does not list is named by the id */
+export function fromModel(id: string, models: readonly Pick<RunModel, 'id' | 'label'>[]): string {
+  const m = models.find((x) => x.id === id);
+  return `from ${m ? modelName(m).replace(/^[^:]*: /, '') : shownText(id, 60)}`;
+}
 /** what a person must know before they use it */
 export function warnText(m: Pick<RunModel, 'status' | 'training_data'>): string {
   const rules = /no human labels/i.test(m.training_data) ? ' It learned from labels made by rules, not by people.' : '';
@@ -208,7 +218,7 @@ const ALIGN_ABOUT = [
 ];
 const ALONE = 'It needs two images that are open together. Choose them in Open.';
 
-/** a model that finds single objects finds thousands: too many for a list of annotations, so they are a layer over the image */
+/** a model that finds single objects finds thousands: one entry of the list holds them all, and a layer shows them until the person keeps them */
 export const givesLayer = (m: Pick<RunModel, 'outputs'>): boolean => m.outputs.type === 'instance';
 /** the label that a class of a model has in our own lists; the model brings no label of its own */
 const OWN: Record<string, RunLabel> = {
@@ -243,7 +253,10 @@ export function resultLines(r: RunResult): string[] {
     const n = r.objects?.toLocaleString('en-US');
     if (n === undefined)
       return [`${s(r.layers.length, 'result')} added.${took}`, `${where} Nobody has checked ${r.layers.length === 1 ? 'it' : 'them'}.`];
-    return [`${n} object${n === '1' ? '' : 's'} found on ${s(r.planes ?? 1, 'plane')}.${took}`, `${where} Nobody has checked it.`, ...part];
+    const first = `${n} object${n === '1' ? '' : 's'} found on ${s(r.planes ?? 1, 'plane')}.${took}`;
+    if (r.group) return [first, 'They are one entry in Annotations: keep or remove them there. Nobody has checked them.', ...part];
+    const many = r.objects ? ['They are too many for one entry in Annotations. Zoom in, then run again.'] : [];
+    return [first, `${where} Nobody has checked it.`, ...many, ...part];
   }
   if (r.unmarked) return [`Nothing found: the code did not call ng.segmentation.${took}`, ...points];
   const out = [(r.found ? `${s(r.found, 'shape')} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`) + took];
@@ -332,7 +345,7 @@ export function runPanel(d: RunDeps): RunPanel {
   const layerNote = h(
     'p',
     { className: 'note', id: 'hw-run-aslayer' },
-    'It finds many small objects. They come as a layer over the image, not as annotations.',
+    'It finds many small objects. They come as one annotation, which you keep or remove as a whole.',
   );
   const problem = h('p', { id: 'hw-run-problem', className: 'hw-warn', role: 'status' });
   const go = h('button', { type: 'button', id: 'hw-run-go', className: 'primary', onclick: () => void run() }, 'Run on this view');
@@ -551,16 +564,17 @@ export function runPanel(d: RunDeps): RunPanel {
   const foundHead = h('strong', {});
   const all = (what: string, title: string, id: string, f: () => unknown) =>
     h('button', { type: 'button', id, title, onclick: () => void Promise.resolve(f()).then(() => render()) }, what);
+  const foundAll = h(
+    'div',
+    { className: 'hw-found-all' },
+    all('Keep all', 'They become annotations: outlines without a fill', 'hw-found-keep', () => d.hook()?.trace?.keep?.()),
+    all('Remove all', 'Run again to get them back', 'hw-found-drop', () => d.hook()?.trace?.discard?.()),
+  );
   const found = h(
     'section',
     { id: 'hw-found', 'aria-label': 'Found by a model', hidden: true },
     h('p', {}, foundHead, h('br'), 'Not saved until you keep them.'),
-    h(
-      'div',
-      { className: 'hw-found-all' },
-      all('Keep all', 'They become annotations: outlines without a fill', 'hw-found-keep', () => d.hook()?.trace?.keep?.()),
-      all('Remove all', 'Run again to get them back', 'hw-found-drop', () => d.hook()?.trace?.discard?.()),
-    ),
+    foundAll,
     rows,
   );
   function renderFound() {
@@ -570,14 +584,17 @@ export function runPanel(d: RunDeps): RunPanel {
     if (sig === foundSig) return;
     foundSig = sig;
     found.hidden = !list.length;
-    foundHead.textContent = `${s(list.length, 'shape')} found by a model`;
+    const shapes = list.filter((p) => p.objects === undefined).length;
+    foundAll.hidden = !shapes; // the row of a group has the same two buttons
+    foundHead.textContent = `${shapes ? s(shapes, 'shape') : list[0]?.name} found by a model`;
     const at = document.activeElement as HTMLElement | null;
     const held = at && rows.contains(at) ? [at.closest('li')?.dataset.id, at.className] : null;
     const top = rows.scrollTop;
     rows.replaceChildren(
       ...list.map((p, i) => {
-        const name = `${labelName(p.label)} ${i + 1}`;
+        const name = p.name ?? `${labelName(p.label)} ${i + 1}`;
         const size = sizeText({ area: p.area, unit: 'mm' });
+        const from = p.model ? fromModel(p.model, models) : '';
         const swatch = h('i', { className: 'hw-swatch' });
         swatch.style.background = p.color;
         const notes = [p.holes ? `${s(p.holes, 'hole')} not shown` : '', p.cut ? 'reaches the edge of what was run' : ''].filter(Boolean);
@@ -595,13 +612,17 @@ export function runPanel(d: RunDeps): RunPanel {
           );
         const li = h(
           'li',
-          { dataset: { id: p.id } },
+          { className: p.objects === undefined ? '' : 'hw-found-cells', dataset: { id: p.id } },
           h(
             'button',
             {
               type: 'button',
               className: 'hw-found-go',
-              title: [`${name}, plane ${p.plane}, ${size}`, ...notes, 'Go to it'].join('. '),
+              title: [
+                p.model ? `${name}, ${from}, in ${size} of the image` : `${name}, plane ${p.plane}, ${size}`,
+                ...notes,
+                p.model ? 'Go to them' : 'Go to it',
+              ].join('. '),
               onclick: () => {
                 t?.goToProposal?.(p.id);
                 render();
@@ -609,7 +630,7 @@ export function runPanel(d: RunDeps): RunPanel {
             },
             swatch,
             h('span', {}, name),
-            h('span', { className: 'region-meta' }, `z ${p.plane} · ${size}`),
+            h('span', { className: 'region-meta' }, p.model ? `${from} · in ${size}` : `z ${p.plane} · ${size}`),
           ),
           act('hw-found-keep', 'Keep', 'Keep', () => t?.keep?.([p.id])),
           act('hw-found-drop', '✕', 'Remove', () => t?.discard?.([p.id])),
@@ -983,7 +1004,7 @@ export function runPanel(d: RunDeps): RunPanel {
         resultText.replaceChildren(...lines.map((t, i) => h('p', { className: i ? 'note' : '' }, t)));
       }
       resultText.classList.toggle('hw-warn', !!result.error);
-      seeBtn.hidden = aligns() || !!result.layers || !d.hook()?.trace?.proposals?.().length;
+      seeBtn.hidden = aligns() || (!!result.layers && !result.group) || !d.hook()?.trace?.proposals?.().length;
     }
   }
   return {

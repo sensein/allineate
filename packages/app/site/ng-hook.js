@@ -9,7 +9,7 @@ import { UNPACK } from './unpack.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
-import { fractionalTransform } from './trace.js';
+import { fractionalTransform, runsOf } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
 import { PYTHON_MAX, pythonValues, withValues } from './python-run.js';
 import {
@@ -794,7 +794,13 @@ async function findShapes(ctx, choice, o) {
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
   if (givesLayer(entry)) {                                                       // the link keeps the job, and it has no place for other settings: the model's own are used
     showRun({ P: { ...params }, R, j, d, off, zarr, plan, key: entry.id, entry, gx0: gx, gy0: gy });
-    return { objects: R.comps.length, planes: params.zB2 - params.zA2, layers: core.layers().filter((x) => isHwLayer(x.name) && x.type === 'segmentation').map((x) => x.name), partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
+    const { level, box: [y0, y1, x0, x1], zA2, zB2 } = params, k = 2 ** level, v = R.variant || {}, mm2 = zarr.levels[level].sp[1] * zarr.levels[level].sp[2] / 1e6, layers = core.layers().filter((x) => isHwLayer(x.name) && x.type === 'segmentation').map((x) => x.name);
+    const got = runsOf((zl) => assembleLabels(R.blocks, [x0, x1, y0, y1, zl, zl + 1], [0, 0, 0]), [zA2, zB2, y0, y1, x0, x1]);   // null: too many for one entry of the list. They are one entry there (#681), beside the layer
+    traceApi.proposeCells(got && got.n ? { ...got, level, src: srcSpec, layers, gone: () => layers.forEach(window.__hwNg.removeResult), places: on.places, covered: R.blocks.reduce((n, b) => n + (b.x1 - b.x0) * (b.y1 - b.y0) * (b.z1 - b.z0), 0) / (zB2 - zA2) * mm2,
+      planes: [Math.floor(zA2 * k + off[0] + 1e-6), Math.ceil(zB2 * k + off[0] - 1e-6) - 1], y: (y0 + y1) / 2 * k + off[1], x: (x0 + x1) / 2 * k + off[2],
+      run: { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings, input: { stain: await stainOf(srcSpec.ids), assets: srcSpec.ids, ...(srcSpec.joined ? { joined: true } : {}), form: pick.form, planes: pick.planes },
+        plane: Math.floor(z), level, um_per_voxel: +zarr.levels[level].sp[2].toFixed(4), box: params.box, planes: [zA2, zB2], ...(R.complete ? {} : { tiles: [R.nUsed, R.nTiles] }), at: new Date().toISOString() } } : null);
+    return { objects: got ? got.n : R.comps.length, planes: zB2 - zA2, layers, group: !!(got && got.n), partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
   }
   const v = R.variant || {}, { level, box, zA, zB } = params, r = await proposeMarks([{ level, box, zA, zB, labels: (zl) => assembleLabels(R.blocks, [box[2], box[3], box[0], box[1], zl, zl + 1], [0, 0, 0]) }], { zarr, off, z, srcSpec, o, on, whole: R.complete,
     run: { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings }, input: { form: pick.form, planes: pick.planes } });
@@ -852,7 +858,7 @@ window.__hwNg.runShapesPython = async (code, choice, o) => {
 /** the results that are layers: of models, of Python, and those that came with a link or a file. id: it can be computed again */
 const isResult = (n) => isHwLayer(n) || /^py: /.test(n);
 window.__hwNg.resultLayers = () => core.layers().filter((l) => isResult(l.name) && l.name !== LAYER).map((l) => ({ name: l.name, id: segIdOf(l) }));
-window.__hwNg.removeResult = (name) => { if (isResult(name)) core.setLayers((cur) => cur.filter((l) => l.name !== name && !(isHwLayer(name) && l.name === LAYER))); };
+window.__hwNg.removeResult = (name) => { traceApi.layerGone(name); if (isResult(name)) core.setLayers((cur) => cur.filter((l) => l.name !== name && !(isHwLayer(name) && l.name === LAYER))); };
 window.__hwNg.stopShapes = () => runtime.scheduler.cancelLane('shapes', 'stopped');
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
 // `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled
@@ -934,7 +940,7 @@ window.__hwNg.placesOnScreen = placesOnScreen;
 // the places that the visible results and shapes were made with (#295)
 window.__hwNg.resultPlaces = () => {
   const runs = core.layers().filter((l) => l.type === 'segmentation' && l.visible !== false).flatMap((l) => { const v = volumeIdOf(layerSourceUrl(l) || ''); if (!v || v.which !== 'seg') return []; try { const s = SegmentationStore.paramsOf(v.id).src; return s && s.virtual && !FILE_VOLUME_ID.test(s.ids[0]) ? [(s.joined && joinKnown.get(slabKey(s.ids))) || 'stated'] : []; } catch (e) { return []; } });
-  return [...new Set([...runs, ...(traceApi ? traceApi.shapes().map((s) => s.params && s.params.places).filter(Boolean) : [])])].sort();
+  return [...new Set([...runs, ...(traceApi ? [...traceApi.shapes().map((s) => s.params && s.params.places), ...traceApi.groups().map((g) => g.places)].filter(Boolean) : [])])].sort();
 };
 // where the slab lies at the current x and y (#236): { z, top, middle, bottom } in level-0 planes, or null. A slab is bent, so it differs from place to place.
 window.__hwNg.slabDepth = async (ids, joined = false) => {

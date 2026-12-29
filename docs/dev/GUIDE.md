@@ -209,7 +209,7 @@ runtime runs exported networks (backend `onnx`, see [ONNX-BROWSER.md](ONNX-BROWS
    an exported network it must agree with the `onnx` block, which is what runs.
 3. **Credits.** Add the model and its publications to `packages/app/site/credits.json`.
 4. **Gates.** Run the evaluation harness with `--gate-content docs/models/gates/content.json`
-   ([EVALUATION.md](../models/EVALUATION.md#registry-gates-and-model-cards)), then `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
+   ([EVALUATION.md](https://github.com/sensein/anyzoom/blob/main/docs/checks.md#registry-gates-and-model-cards)), then `python scripts/model_gates/report.py --apply`, which writes the gate report, the card, STATUS.md and the status.
    Never set a status by hand: pytest runs `report.py --check`. [STATUS.md](../models/STATUS.md) says what the gates
    measure and what they do not.
 5. **Tests.** `python -m pytest -q tests/test_registry.py` and `node tests/browser/registry_test.mjs`, then run the model in
@@ -290,5 +290,5 @@ the code already: when the test names it for a new dataset, add it to `GENERAL` 
   list, an ontology or free text, provenance). The library is `src/allineate/labels.py`. [QA.md](../labels/QA.md) is the
   protocol for the gold set. Pseudo-labels are weak labels and are never part of an evaluation
   ([decision](../labels/DECISION-pseudo-labels.md)).
-- [bank-manifests/v1/README.md](../../bank-manifests/v1/README.md) describes the snapshot bank: 3234 multi-zoom views,
+- [snapshot-bank/v1/README.md in sensein/anyzoom](https://github.com/sensein/anyzoom/tree/main/snapshot-bank/v1) describes the snapshot bank: 3234 multi-zoom views,
   their splits and a public sample. The shards stay on ORCD scratch.

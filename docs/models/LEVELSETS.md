@@ -1,8 +1,12 @@
 # Level sets and laminar depth for tissue and layers (issue #156)
 
+> The programs that made these numbers (the benchmark, its figures, and its command line) left with the snapshot bank and are no longer in this repository. They are in its
+> [history up to commit `0897a222`](https://github.com/sensein/allineate/tree/0897a222972931e7e2b89e2909b82ee2ffa35f4a/src/allineate/levelsets), and the commands below work there.
+> The level sets themselves are in `src/allineate/levelsets/`.
+
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
-Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](USE-CASES.md)). A proof
+Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](https://github.com/sensein/anyzoom/blob/main/docs/checks-use-cases.md)). A proof
 of concept: tissue and white-matter probabilities become level sets (pial and white-matter boundaries), and the
 gray matter between them gets a cortical depth (equidistant and equivolume) and discrete layers. The method is scored
 for accuracy on curved-cortex phantoms with known equivolume layers, and for consistency against the current heads
@@ -62,7 +66,7 @@ white-matter boundary, and is defined only in the gray matter and only when both
    (region force plus mean-curvature smoothing), re-initialized every 5 steps. Missing voxels of masked cases start
    from the probability interpolated from the observed voxels on both sides (normalized Gaussian interpolation) and
    carry p = 0.5, so only curvature moves the boundary there (gap fill).
-3. **White matter** (`bench.wm_probability`): the bank's gray/white rule made soft (a logistic of a quarter of the
+3. **White matter** (`depth.wm_probability`): the bank's gray/white rule made soft (a logistic of a quarter of the
    robust half-range), times P(tissue); level set as in 1-2, then **nested** inside the tissue
    (`phi_wm >= phi_pial`, CRUISE's constraint).
 4. **Depth.** Equidistant: `d_pial / (d_pial + d_wm)` with Euclidean distances. Equivolume (`core.depth_equivolume`):

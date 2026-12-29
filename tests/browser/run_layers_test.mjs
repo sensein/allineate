@@ -38,11 +38,11 @@ const run = async (b = '#hw-run-go') => { await until(p, () => !document.getElem
 
 // ---- a model that finds many small objects
 await p.keyboard.press('r'); await until(p, () => document.querySelector('#hw-run-model')?.options.length === 3);
-check('the model is there, says that it is experimental, and that its result is a layer', /^Experimental\./.test(await text('#hw-run-warn')) && await p.isVisible('#hw-run-aslayer'), await text('#hw-run-warn'));
+check('the model is there, says that it is experimental, and what its result is', /^Experimental\./.test(await text('#hw-run-warn')) && await p.isVisible('#hw-run-aslayer'), await text('#hw-run-warn'));
 check('it asks for no label and offers no settings that a link could not carry', !(await p.isVisible('#hw-run-label')) && !(await p.isVisible('#hw-run-leave')) && !(await p.$('#hw-run-set-fg_thr')) && !(await p.isVisible('#hw-run-as')) && !(await p.isVisible('#hw-run-layers')));
 const said = await run(), one = await results();
-check('it says how many it found, and that nobody has checked it', /^[1-9][\d,]* objects? found on \d+ planes?\./.test(said) && /layer over the image\. Nobody has checked it/.test(said), said);
-check('the result is one layer, no shape is proposed', one.length === 1 && /nucleus/.test(one[0].name) && !!one[0].id && !(await p.evaluate(() => window.__shell.hook().trace.proposals().length)), JSON.stringify(one));
+check('it says how many it found, and that nobody has checked it', /^[1-9][\d,]* objects? found on \d+ planes?\./.test(said) && /one entry in Annotations.*Nobody has checked them/.test(said), said);
+check('the result is one layer, and one proposal for all of it', one.length === 1 && /nucleus/.test(one[0].name) && !!one[0].id && (await p.evaluate(() => window.__shell.hook().trace.proposals().map((x) => x.objects > 0).join())) === 'true', JSON.stringify(one));
 check('it is listed, with Run again and Remove, and still said to be unchecked', JSON.stringify(await rows()) === JSON.stringify([[one[0].name.replace(/^allineate /, ''), 'Run again', 'Remove']]) && /Nobody has checked/.test(await text('#hw-run-layers')), JSON.stringify(await rows()));
 check('it is in Display too', await p.evaluate((n) => [...document.querySelectorAll('.ch-ov')].some((e) => e.dataset.layer === n), one[0].name) || await until(p, (n) => [...document.querySelectorAll('.ch-ov')].some((e) => e.dataset.layer === n), 10000, one[0].name));
 await p.screenshot({ path: path.join(SHOTS, 'run_layers_model.png') });
