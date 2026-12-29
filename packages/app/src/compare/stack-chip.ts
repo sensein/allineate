@@ -88,6 +88,10 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     if (!to || heard === to) return;
     heard = to;
     let from: [number, number] | null = null;
+    const moved = (e: PointerEvent) => !!from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > STILL;
+    // moved away once, it stays a drag when it comes back
+    to.addEventListener('pointermove', (e: PointerEvent) => void (moved(e) && (from = null)), { capture: true, passive: true });
+    to.addEventListener('pointercancel', () => void (from = null), true);
     const over = () => {
       const m = o.core()?.viewer.mouseState;
       const now = o.core();
@@ -101,7 +105,8 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     to.addEventListener(
       'pointerdown',
       (e: PointerEvent) => {
-        const plain = e.button === 0 && !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
+        // a second finger: the two of them move the view
+        const plain = e.isPrimary && e.button === 0 && !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey);
         // the views themselves, not the buttons and lists over them
         from = plain && (e.target as Element | null)?.closest?.('.neuroglancer-rendered-data-panel') ? [e.clientX, e.clientY] : null;
         if ((e.target as Element | null)?.closest?.('button, input, select, a, label')) from = null;
@@ -111,7 +116,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
     to.addEventListener(
       'pointerup',
       (e: PointerEvent) => {
-        const still = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) <= STILL;
+        const still = from && !moved(e);
         from = null;
         const s = still && !busy && o.opens() ? o.now() : null;
         const at = s?.image && over();
@@ -167,14 +172,14 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       const um = p && at && inMri(p, slab, at);
       if (um)
         show(
-          'slab',
+          `slab ${stack.file}`,
           '',
           back,
           once(() => toStack(stack, list)),
         );
       else if (p && at)
         show(
-          'lost',
+          `lost ${stack.file}`,
           `It is not known exactly where this ${pieceIn(list)} lies in the stack.`,
           back,
           once(async () => void (await stack.show())),

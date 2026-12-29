@@ -147,6 +147,18 @@ describe('the section at a point of the template', () => {
     expect(slabAt(bent, q, ['FS_DF'])?.sample).toBe('c19s30');
     expect(slabAt(plane, q, ['FS_DF'])).toBeNull();
   });
+  // voxels of the stacked volumes more than 0.6 mm off the flat plane of their section, and the section that the volume gives them
+  const VOXELS: [string, string, Point][] = [
+    ['c19s37', 'FS_DF', [-21025.0, 7325.0, 20175.0]],
+    ['c19s27', 'FS_DF', [725.0, 18325.0, 15375.0]],
+    ['c19s59', 'FS_DF', [825.0, -2175.0, 17875.0]],
+    ['c19s25', 'FS_DF', [-11475.0, 15825.0, 30975.0]],
+    ['c09s27', 'nissl_BF', [-12925.0, 24825.0, 3975.0]],
+    ['c09s21', 'nissl_BF', [14225.0, 27575.0, 11575.0]],
+    ['c09s40', 'nissl_BF', [3175.0, 7975.0, 4275.0]],
+    ['c09s35', 'nissl_BF', [-20325.0, 9725.0, 21875.0]],
+  ];
+  it.each(VOXELS)('names %s (%s) at a voxel of it', (key, stain, p) => expect(slabAt(list, p, [stain])?.sample).toBe(key));
   it('is one that the page can open: each has a place in the list of the sections', () => {
     for (const [key, { stains }] of Object.entries(list.slabs)) {
       expect(all.slabs[key]?.stains[stains[0]!]?.slab_from_mri_um, key).toBeTruthy();
