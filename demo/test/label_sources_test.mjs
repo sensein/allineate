@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
-import { ctl, inWorkbench, option, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, fourPanels, inAnnotate, option, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8439), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -68,11 +68,11 @@ const tool = async (t) => { await ctl(page, '#trace-tool', t); await until(page,
 const shown = () => page.$$eval('#trace-label-results button', (bs) => bs.map((b) => [...b.children].map((c) => c.textContent)));
 const waitRev = (r) => until(page, (k) => window.__shell.hook().trace.rev > k, r, 30000);
 
-await page.goto(inWorkbench(`http://localhost:${PORT}/`));
+await page.goto(inAnnotate(`http://localhost:${PORT}/`));
 if (!(await hookReady(page))) { check('hook ready with the trace API', false); await done(); }
 const frame = ngFrame(page);
 await frame.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 });
-await frame.evaluate(() => window.viewer.layout.restoreState('4panel'));
+await fourPanels(page);
 check('hook ready, 4-panel layout', await ready(frame));
 await page.evaluate(() => { document.getElementById('tracepanel').open = true; });
 await ctl(page, '#trace-on', true); await ctl(page, '#trace-task', 'regions'); await ctl(page, '#trace-cls', '5'); await ctl(page, '#trace-fill', true);
@@ -147,7 +147,7 @@ await until(page, () => [...document.querySelectorAll('#trace-label-results butt
 await press(page, '#trace-label-results button', 'UBERON:0001950');
 await tool('edit'); await page.mouse.click(cx - 80, cy - 60);
 await until(page, (id) => (window.__shell.hook().trace.selection() || {}).id === id, st.shapes[0].id, 5000);
-await page.evaluate(() => { document.getElementById('regionspanel').dataset.live = '1'; }); await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);   // Workbench does not show the list
+await until(page, () => document.querySelector('#regions-list li[data-id][aria-current]'), null, 5000);
 const before = st, r1 = st.rev; await option(page, '#hw-shape-label', 'Neocortex'); await waitRev(r1);
 st = await T();
 check('relabel gives the selected shape the current label (its fill and class unchanged)', st.shapes[0].label.term === 'UBERON:0001950' && st.shapes[0].label.class === 5 && st.shapes[0].cls === 5
@@ -168,9 +168,9 @@ check('the export (schema 1.5.0) carries one label of each source, with the CURI
 async function fresh(url = null) {
   const ctx = await browser.newContext({ viewport: VIEW }), ols = []; await stubOls(ctx, ols, { offline: true });
   const p = await ctx.newPage(); watch(p, 'fresh ');
-  await p.goto(inWorkbench(url || `http://localhost:${PORT}/`));
+  await p.goto(inAnnotate(url || `http://localhost:${PORT}/`));
   const ok = await hookReady(p), fr = ok && ngFrame(p);
-  if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fr.evaluate(() => window.viewer.layout.restoreState('4panel')); await ready(fr); }
+  if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fourPanels(p); await ready(fr); }
   return { ctx, p, fr, ols };
 }
 let F = await fresh();

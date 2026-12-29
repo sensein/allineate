@@ -12,16 +12,15 @@
 // asked about again and does not run (review of PR #87), and after a reload every layer waits for review again. A project file with
 // the same layers (P) is restored through the shell's restore() and its code waits in the panel too, named after the file. A shell framed by
 // a page of another origin (F) refuses approval and says why (with no service worker, as in a browser that refuses service workers
-// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). In the modes UI (#176) the page goes to
-// Workbench for the link's code, also since no button leads there (#450). The question is seen whichever mode the link names, in
-// each mode a person goes on to, and in a small window; the yes works in each of them. The banner sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
+// to third-party frames: with one, the worker's frame-ancestors 'self' refuses the frame outright, which csp_test checks). The question is seen
+// whichever mode the link names, in each mode a person goes on to, and in a small window; the yes works in each of them. The banner sits under the top bar, and the page runs under its own Content Security Policy with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
-import { inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { writeProject } from '../project.js';   // the page's own project writer (packages/annotate), as project_test uses it
 import { packedHash, viewIn } from './link.mjs';
@@ -112,7 +111,7 @@ const panelItems = (p) => p.evaluate(() => [...document.querySelectorAll('#rv-di
 }));
 
 // ---------------------------------------------------------------- tab A: a Python layer and a link to it
-const A = await fresh('A', inWorkbench(`http://127.0.0.1:${PORT}/index.html`));
+const A = await fresh('A', inAnnotate(`http://127.0.0.1:${PORT}/index.html`));
 let fA; try { fA = await hookOf(A); } catch (e) { check('A: the viewer starts', false, e.message); await finish(); }
 const CODE = `import numpy as np
 v = await ng.read(depth=3)
@@ -153,7 +152,6 @@ const addInPage = (f, L) => f.evaluate((l) => {
 const P2 = { ...P1, name: 'review long', code: LONG }, P3 = { ...P2, encoding: 'another' };
 state.ng.layers.push(withParams(pyL, 'py: review long', P2), withParams(pyL, 'py: review long (copy)', P3));
 const link = linkA.replace(/#.*$/, packedHash(state));   // packed, as Share copies it (#466): its code waits like that of a link written out
-check('a link made in Workbench does not name it (#450)', !('app' in state.ui) && !!state.ui.sample, JSON.stringify(state.ui.app));
 check('the link: three Python layers, two pieces of code (one encoded two ways), the long one over 1200 characters',
   LONG.length > 1200 && enc(P2) !== enc(P3) && state.ng.layers.filter((l) => /^py: /.test(l.name)).length === 3, `${LONG.length} characters`);
 
@@ -164,15 +162,14 @@ const asked = (p) => p.evaluate(() => { const b = document.getElementById('rv-ba
 const WAITS = 'This link carries Python for 3 layers. Nothing has run.';
 for (const [app, viewport, tour] of [['explore', undefined, ['annotate', 'review', 'explore']], ['annotate', undefined, ['explore', 'review', 'annotate']], ['review', undefined, ['annotate', 'explore', 'review']],
   ['workbench', undefined, []], ['annotate', { width: 390, height: 844 }, ['explore', 'review', 'annotate']]]) {
-  const what = `a link that names ${app}${viewport ? ', in a small window' : ''}`, t1 = Date.now();
+  const first = app === 'workbench' ? 'explore' : app, what = `a link that names ${app}${viewport ? ', in a small window' : ''}`, t1 = Date.now();
   const L = await fresh(what, link.replace(/#.*$/, '#s=' + encodeURIComponent(JSON.stringify({ ...state, ui: { ...state.ui, app } }))), null, undefined, viewport);
   try {
     const f = await hookOf(L), nothingRan = async () => (await probe(f, 'py: review long')).status === 403 && !/LINK-CODE-RAN/.test(await f.evaluate(() => window.__hwNg.pyOut || ''))
       && !(await events(f)).some((m) => /^python: (segmentation|regenerated)|starting regeneration/.test(m)) && !L.dialogs.length;
-    await L.page.waitForFunction((w) => document.querySelector('#rv-bar span')?.textContent === w && document.body.dataset.hwMode === 'workbench', WAITS, { timeout: 120000 }).catch(() => null);
+    await L.page.waitForFunction((w) => document.querySelector('#rv-bar span')?.textContent === w, WAITS, { timeout: 120000 }).catch(() => null);
     const seen = [[await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]];
-    check(`${what}: the page shows Workbench with the question, and says that Workbench is going away`, seen[0].join() === `workbench,${WAITS}` && await L.page.isVisible('#pycode') && await L.page.$eval('#hw-going span', (n) => { const r = n.getBoundingClientRect(); return /going away/.test(n.innerText)
-        && [r.top + 2, r.bottom - 2].every((y) => document.elementFromPoint(r.left + 4, y) === n); }), JSON.stringify(seen));
+    check(`${what}: the page is in ${first} with the question`, seen[0].join() === `${first},${WAITS}`, JSON.stringify(seen));
     for (const [i, m] of tour.entries()) {                                          // by mouse and by keyboard
       const b = L.page.locator(`#hw-modeswitch button[data-mode="${m}"]`); if (i % 2) { await b.focus(); await L.page.keyboard.press('Enter'); } else await b.click();
       await sleep(1200); seen.push([await L.page.evaluate(() => document.body.dataset.hwMode), await asked(L.page)]);
@@ -182,7 +179,7 @@ for (const [app, viewport, tour] of [['explore', undefined, ['annotate', 'review
     await L.page.click('#rv-bar-review', { timeout: 10000 }); const open = await dialogOpen(L.page), codes = (await panelItems(L.page)).map((i) => i.sha).sort();
     await L.page.keyboard.press('Escape'); await sleep(300);
     check(`${what}: its button shows the code, closing that is no yes, and nothing ran`, open && codes.join() === [sha(CODE), sha(LONG)].sort().join() && !(await dialogOpen(L.page)) && (await asked(L.page)) === WAITS && await nothingRan(), JSON.stringify({ open, codes: codes.length, asked: await asked(L.page) }));
-    if (app === 'explore') {                                                         // the yes, in a mode that has no Python pane
+    if (app === 'explore') {                                                         // the yes, in a mode that has no Python
       await L.page.click('#rv-bar-review'); await L.page.waitForFunction(() => !document.getElementById('rv-run').disabled, null, { timeout: 10000 }); await L.page.click('#rv-run');
       const t2 = Date.now(); let r; while ((r = await probe(f, 'py: review probe')).status !== 200 && Date.now() - t2 < 240000) await sleep(1000);
       check(`${what}: after the yes in Explore the code runs, and the question is gone`, r.status === 200 && r.labeled > 0 && !(await asked(L.page)) && (await L.page.evaluate(() => document.body.dataset.hwMode)) === 'explore', JSON.stringify(r)); }
@@ -203,7 +200,7 @@ check('B: one banner for the link\'s three Python layers, no native dialog, the 
   `${JSON.stringify(bar)} | dialogs ${JSON.stringify(B.dialogs)} (${secs(t0)})`);
 check('B: the editor still holds the person\'s own code', (await B.page.inputValue('#pycode')) === OWN);
 const modeB = await B.page.evaluate(() => window.__modes && window.__modes.mode);
-check('B: the page shows Workbench, with the review banner above it and the Python panel beside the view', modeB === 'workbench' && await B.page.isVisible('#rv-bar-review') && await B.page.isVisible('#pycode'),
+check('B: the page stays in the mode of the link, with the question above the view', modeB === 'annotate' && await B.page.isVisible('#rv-bar-review'),
   `mode ${modeB}`);
 const before = await probe(fB, 'py: review long');
 check('B: before review the volume answers 403 and nothing ran', before.status === 403 && !(await events(fB)).some((m) => /^python: (segmentation|regenerated)/.test(m)), JSON.stringify(before));
@@ -433,7 +430,7 @@ await B.ctx.close();
 // through the review panel like a link's, named after the file; nothing runs, and the only native dialog is the page's "Load the
 // project file ...?" before it loads anything.
 const LOAD = /^Load the project file /;
-const PF = await fresh('P', inWorkbench(`http://127.0.0.1:${PORT}/index.html`), null, (m) => LOAD.test(m));
+const PF = await fresh('P', inAnnotate(`http://127.0.0.1:${PORT}/index.html`), null, (m) => LOAD.test(m));
 try {
   await hookOf(PF);
   const { bytes } = await writeProject({ ng: state.ng, ui: state.ui });
@@ -448,9 +445,9 @@ try {
   await sleep(2000); barP = await barOf(PF.page);
   const itemsP = await fP.evaluate(() => window.__hwNg.pyReview()), probeP = await probe(fP, 'py: review long'), modeP = await PF.page.evaluate(() => document.body.dataset.hwMode);
   const ranP = /LINK-CODE-RAN/.test(await fP.evaluate(() => window.__hwNg.pyOut || '')) || (await events(fP)).some((m) => /starting regeneration|regenerated segmentation/.test(m));
-  check('P: a project file\'s Python layers, restored with restore(), wait in the review panel named after the file (Workbench, 403, nothing ran)',
+  check('P: a project file\'s Python layers, restored with restore(), wait in the review panel named after the file (403, nothing ran)',
     !!lastP && lastP.ok && barP.shown && barP.state === 'pending' && /^The project file review-probe\.allineate\.zip carries Python for 3 layers\. Nothing has run\.$/.test(barP.text)
-    && itemsP.length === 2 && itemsP.every((i) => i.decision === 'pending') && probeP.status === 403 && !ranP && modeP === 'workbench',
+    && itemsP.length === 2 && itemsP.every((i) => i.decision === 'pending') && probeP.status === 403 && !ranP && modeP === 'annotate',
     `${lastP && lastP.msg} | bar ${JSON.stringify(barP)} | ${JSON.stringify(itemsP.map((i) => [i.decision, i.layers.map((l) => l.name)]))} | probe ${JSON.stringify(probeP)} | mode ${modeP} | ran ${ranP}`);
   check('P: no native dialog about the code (only "Load the project file ...?"), no page errors',
     PF.dialogs.length === 1 && LOAD.test(PF.dialogs[0]) && !PF.errs.length, [...PF.dialogs, ...PF.errs].join(' | ').slice(0, 400));

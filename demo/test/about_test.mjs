@@ -4,7 +4,7 @@
 // a change of category, back and forward, a reload, the front page), the keyboard (arrows, Home and End, Tab, Esc; not with Alt,
 // Ctrl or Cmd), an iPad, an iPad mini and a phone (one row that does not wrap, nothing cut, also during a search and with a wider
 // font: the search gives way), the list that cannot be loaded or does not come ("Try again"), a list with markup and bad links in
-// every text, the license files it links, Workbench, and the page's Content Security Policy. Quick: no model is run.
+// every text, the license files it links, Annotate, and the page's Content Security Policy. Quick: no model is run.
 // Env: SITE=<assembled tree>, PORT, SHOT_DIR
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
@@ -364,11 +364,11 @@ for (const [what, viewport, file] of [['an iPad', { width: 820, height: 1180 }, 
 
 // ---- 8. from another mode
 {
-  const p = await page('index.html?app=workbench');
-  await p.click('#bn-about'); await ready(p);
+  const p = await page('index.html?app=annotate');
+  await p.click('#hw-more'); await p.click('#bn-about'); await ready(p);
   const n = await p.evaluate(() => document.querySelectorAll('#about-body .about-entry').length);
-  check('from Workbench the panel opens and renders too', n >= SECTIONS.about.people, n);
-  check('no page errors from Workbench', p.errs.length === 0, p.errs.join(' ; '));
+  check('from Annotate the panel opens and renders too', n >= SECTIONS.about.people, n);
+  check('no page errors from Annotate', p.errs.length === 0, p.errs.join(' ; '));
   await p.context().close();
 }
 check('no Content Security Policy violations', csp.ok(), csp.summary());

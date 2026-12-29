@@ -17,8 +17,8 @@ viewer has started (freehand region tracing); collaboration is planned ([roadmap
 - **Modes.** The page is laid out in three modes around our own Neuroglancer build (pinned commit), switched from the top
   bar without reloading the viewer: **Explore** browses DANDI 000108 sample by sample and opens one with
   its stains as channels, or side by side with other stains, samples and results; **Annotate** holds the tracing and shape
-  tools and the regions list; **Review** steps through items with the keyboard. Running models and Python moves into Annotate
-  ([#450](https://github.com/sensein/allineate/issues/450)); until then both are at `?app=workbench`. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
+  tools and the regions list; **Review** steps through items with the keyboard. Models and Python run in Annotate,
+  under **Run**. A link opens the mode it was copied in, an older link opens in Explore ([`docs/design/UI-MODES.md`](docs/design/UI-MODES.md)).
 - **Viewing.** You choose subject, stain, sample and acquisition. Adjacent strips of a slab are stitched in the browser
   into one virtual volume, served to Neuroglancer by a service worker. Only the chunks in view are fetched from DANDI's S3
   bucket. You can also paste a dashboard or Neuroglancer link.
@@ -62,8 +62,7 @@ The menu is generated from the model registry, [`demo/models/registry.json`](dem
 card per model. A model is **stable** only when every automated gate passes: it covers the whole view, outputs nothing on
 empty, flat, dark or saturated views, stays consistent under brightness / contrast / gamma changes and across pyramid
 levels, and fits a time budget per view. **Experimental** models failed at least one gate, or the gates were not run. They
-are shown only behind "show experimental models", with a warning. **No model is stable today**: the menu shows only "none"
-(and a note pointing to the toggle) until one is. There is no model for vessels or for cortical regions at the moment.
+are listed in **Run** with the words "Experimental. Check every result." **No model is stable today.** There is no model for vessels or for cortical regions at the moment.
 
 | Model | Status | Task | Notes |
 |---|---|---|---|

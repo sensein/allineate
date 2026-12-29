@@ -60,18 +60,18 @@ Use **Load project** (▾ beside **Save** in the top bar) or drop the file anywh
    and loads the traced labels and shapes. Annotate shows one plane, so a view saved with several panels opens with one
    there. Annotate's settings come back as saved, and the shapes the annotation list hid stay hidden. A setting the page
    does not accept is left out with a note, and the default is used for it. Built-in model layers are recomputed when Neuroglancer asks for them, at most 3 without asking (it asks about
-   the rest, and before downloading model weights). "Re-run when the view settles" is always off after a load.
+   the rest, and before downloading model weights). No model runs again by itself after a load.
    A file can have the shapes of several images. The page shows those of the image that the file was saved on, and says where
    the others are. They come when you open that image, and saving keeps all of them. Shapes on the photo and on the MRI have a
    document each (`trace-photo`, `trace-mri`). They come when that picture stands beside the image.
-5. **Python layers wait for your review.** The page opens the Python pane, and a banner says the file carries Python
+5. **Python layers wait for your review.** A banner at the top says the file carries Python
    code; the review panel it opens shows the code in full with line numbers, size and SHA-256 (the same hash as in the
    file's manifest), and marks invisible and bidirectional characters ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)), with the
    data each layer reads. Until you choose **Allow on this data until reload**, the layer's volume answers "waiting for
    approval" and nothing runs. Approval applies to this load, to this exact code and to that data: the same code on other
    data is asked about again, and loading the file again asks again.
 6. If the file has code for the Python panel, or code that drafted shapes, it waits in the same review panel. It enters the editor (in the
-   Python pane) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
+   drawer of **Run**, in Annotate) only when you choose **Put in the editor**, and it is never run on load. Read it and run it yourself only if
    you trust it.
 
 A label file (`.json` from **Export**) dropped on the page is loaded like **Load labels**.

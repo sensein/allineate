@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### The Workbench is gone (issue #450)
+
+Models and Python are now in **Annotate**, under **Run**. The page has three modes: Explore, Annotate, and Review. `?app=workbench`, and a link that was
+made there, open in Explore and say where the tools are. A model no longer runs again by itself when the view changes, also not from an old link.
+Python code from a link still waits until you allow it.
+
 ### Open an image, with pictures (issue #654)
 
 **Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab

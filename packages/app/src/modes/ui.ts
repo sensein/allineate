@@ -42,25 +42,11 @@ import { shownText } from '../../../annotate/src/project.js';
 import { commentsPanel } from './comments-panel.js';
 import type { Rec } from '../../../annotate/src/comments.js';
 import { BUILT_IN } from './catalog.js';
-import { adopt, byId, download, h, isTextField, section, setControl } from './dom.js';
+import { adopt, byId, download, h, isTextField, setControl } from './dom.js';
 import { buildExplore, type Channel, type ExploreShell, type OtherSlab } from './explore.js';
 import { modesCss, safeLayout, startsEmpty } from './first.js';
 import { installStart, type Kept } from './start-panel.js';
-import {
-  PANE_KEY,
-  PANE_MIN_H,
-  PANE_MIN_W,
-  clampPane,
-  defaultPane,
-  nudgePane,
-  parsePane,
-  serializePane,
-  type PaneState,
-  LIST_KEY,
-  nextListWidth,
-  stepListWidth,
-  type ListWidth,
-} from './pane.js';
+import { LIST_KEY, nextListWidth, stepListWidth, type ListWidth } from './pane.js';
 import {
   DECISION_KEYS,
   DECISIONS,
@@ -84,7 +70,7 @@ import { runPanel, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
-  SHOWN_MODES,
+  MODES,
   blindHides,
   decodeAnnotate,
   ARRANGE_KEY,
@@ -285,12 +271,7 @@ export interface ModesApi {
   readonly notice: string;
   /** the review of labeled structures (#288) */
   readonly structures: StructuresApi;
-  /**
-   * Show Workbench with the Python pane open (#218), without changing the open state the person stored: code the person put in
-   * the editor from the review panel (#67) is then on screen even when they had collapsed the pane.
-   */
-  showPythonPane(): void;
-  /** the editor with the person's own code, in the mode on screen */
+  /** the editor with the person's own code: the drawer of Run, in Annotate */
   showCode(): void;
 }
 
@@ -386,7 +367,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   // ------------------------------------------------------------ top bar
   const modeButtons = new Map<ModeName, HTMLButtonElement>();
   const switcher = h('nav', { id: 'hw-modeswitch', 'aria-label': 'Mode' });
-  for (const m of SHOWN_MODES) {
+  for (const m of MODES) {
     const b = h('button', {
       type: 'button',
       textContent: MODE_SPECS[m].label,
@@ -521,34 +502,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     chan.open = true;
   }
 
-  // ------------------------------------------------------------ Workbench (left): today's sidebar, in sections ("all controls")
-  const dataSec = section('Data', true);
-  adopt(dataSec, ['stain', 'sub', 'sample', 'session', 'mode', 'strip']);
-  const modelSec = section('Model', true);
-  adopt(modelSec, ['model', 'modelstain', 'showexp', 'expwarn', 'modelnote', 'depth', 'runrow', 'modelreads', 'auto']);
-  const displaySec = section('Display', true);
-  adopt(displaySec, ['segalpha', 'fit', 'regen']);
-  const aboutSec = section('Info and about', true);
-  adopt(aboutSec, ['legend']);
-  const info = byId('info'); // about the open image: in Explore's panel, and here while this mode is still there
-  const aside = document.querySelector('aside');
-  if (aside) {
-    for (const n of [...aside.querySelectorAll(':scope > h1, :scope > p.sub, :scope > p.note')]) aboutSec.append(n);
-  }
-  aboutSec.append(
-    h(
-      'p',
-      { className: 'note' },
-      'Browsing samples is in ',
-      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), showData()) }, 'Explore'),
-      ', tracing in ',
-      h('a', { href: '#', onclick: (e: Event) => (e.preventDefault(), setMode('annotate')) }, 'Annotate'),
-      '.',
-    ),
-  );
-  panel('workbench', 'above', h('span', {}, 'Workbench is going away. Models and Python will move to Annotate.')).id = 'hw-going';
-  panel('workbench', 'left', h('h3', {}, 'All controls'), dataSec, modelSec, displaySec, aboutSec);
-
+  const info = byId('info'); // about the open image
   // ------------------------------------------------------------ Explore: the DANDI 000108 browser (#150)
   let notice: HTMLElement | null = null;
   const explore = buildExplore({
@@ -1586,72 +1540,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     h('p', { className: 'note' }, 'Decisions are kept in this page only (export them as JSON or CSV); project files do not hold them yet.'),
   );
 
-  // ------------------------------------------------------------ Workbench
-  const wbCode = h('div', { className: 'hw-wb-code' });
-  adopt(wbCode, ['pydemo', 'pycode']);
-  const wbRun = h('div', { className: 'hw-row' });
-  adopt(wbRun, ['pyrun', 'pyselftest']);
-  const tabs = h('div', { className: 'hw-tabs', role: 'tablist' });
-  const tabBody = h('div', { className: 'hw-tabbody' });
-  adopt(wbCode, ['pyreads']);
-  const consoleTab = h('div', { dataset: { tab: 'console' } });
-  adopt(consoleTab, ['pyout', 'pynote']);
-  const figTab = h(
-    'div',
-    { dataset: { tab: 'figures' }, hidden: true },
-    h(
-      'p',
-      { className: 'note' },
-      'Figures (PNG images from the code, e.g. matplotlib) will appear here once the Python bridge can send images to the page (planned, #19).',
-    ),
-  );
-  const layerList = h('ul', { id: 'hw-wb-layers' });
-  const layTab = h(
-    'div',
-    { dataset: { tab: 'layers' }, hidden: true },
-    h('p', { className: 'note' }, 'Layers in the view: show or hide them (nothing is deleted).'),
-    layerList,
-  );
-  tabBody.append(consoleTab, figTab, layTab);
-  for (const [k, label] of [
-    ['console', 'Console'],
-    ['figures', 'Figures'],
-    ['layers', 'Layers'],
-  ] as const) {
-    const b = h(
-      'button',
-      { type: 'button', role: 'tab', dataset: { tab: k }, 'aria-selected': String(k === 'console'), onclick: () => showTab(k) },
-      label,
-    );
-    tabs.append(b);
-  }
-  const pyPane = panel('workbench', 'right', h('h3', {}, 'Python on this view'), wbCode, wbRun, tabs, tabBody);
-  pyPane.id = 'hw-pypane';
-  pyPane.setAttribute('role', 'region');
-  pyPane.setAttribute('aria-label', 'Python on this view');
-  // the divider between the viewer and the pane (#218): drag it to resize; its handle collapses and expands the pane
-  const pyHandle = h('button', { type: 'button', id: 'hw-py-handle', 'aria-controls': 'hw-pypane', 'aria-expanded': 'true' });
-  const pySplit = h('div', { className: 'hw-split', id: 'hw-py-split', dataset: { for: 'workbench' } }, pyHandle);
-  app.append(pySplit);
-  let pane: PaneState = defaultPane();
-  try {
-    pane = parsePane(localStorage.getItem(PANE_KEY));
-  } catch {
-    /* private mode */
-  }
-  // what is stored is the person's own choice: a pane opened by a link (setPaneOpen(true, false)) stays open on screen but
-  // is stored as it was, until the person toggles or resizes it
-  let savedOpen = pane.open;
-  const narrow = window.matchMedia('(max-width:820px)'); // the one-column layout (#185): the pane sits below the viewer
-  const stacked = () => narrow.matches;
-  const paneSize = () => (stacked() ? pyPane.getBoundingClientRect().height : pyPane.getBoundingClientRect().width);
-  function savePane() {
-    try {
-      localStorage.setItem(PANE_KEY, serializePane({ ...pane, open: savedOpen }));
-    } catch {
-      /* private mode */
-    }
-  }
   /** Neuroglancer lays out its panels on the frame's resize event: send one once the grid has its new size */
   function ngResize() {
     requestAnimationFrame(() => {
@@ -1662,115 +1550,12 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       }
     });
   }
-  function applyPane() {
-    document.body.dataset.hwPy = pane.open ? 'open' : 'closed';
-    for (const [k, v] of [
-      ['--hw-py-w', pane.w],
-      ['--hw-py-h', pane.h],
-    ] as const)
-      if (v) app.style.setProperty(k, `${v}px`);
-      else app.style.removeProperty(k);
-    pyHandle.setAttribute('aria-expanded', String(pane.open));
-    pyHandle.setAttribute('aria-label', 'Python pane');
-    pyHandle.setAttribute(
-      'aria-keyshortcuts',
-      stacked()
-        ? 'Enter Space ArrowUp ArrowDown Shift+ArrowUp Shift+ArrowDown'
-        : 'Enter Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight',
-    );
-    pyHandle.textContent = stacked() ? (pane.open ? '▾' : '▴') : pane.open ? '›' : '‹';
-    pyHandle.title = `${pane.open ? 'Collapse' : 'Expand'} the Python pane (Enter or Space); arrow keys or dragging the divider resize it`;
-  }
-  function setPaneOpen(open: boolean, save = true) {
-    if (save) savedOpen = open;
-    if (pane.open === open) return;
-    pane.open = open;
-    applyPane();
-    if (save) savePane();
-    ngResize();
-  }
-  /** Workbench with the pane open; what is stored stays the person's choice (a link or the review panel opened it) */
-  function showPythonPane() {
-    if (session.mode !== 'workbench') setMode('workbench');
-    setPaneOpen(true, false);
-  }
-  /** the person's own code: in the drawer of Run in Annotate, elsewhere in the Python pane */
+  /** the person's own code: in the drawer of Run in Annotate */
   function showCode() {
-    if (session.mode !== 'annotate') return showPythonPane();
+    if (session.mode !== 'annotate') setMode('annotate');
     setList(true);
     runs.showCode();
   }
-  /** set the pane's size (kept within its limits), opening it; drawn at once, stored and sent to Neuroglancer by the caller */
-  function sizePane(x: number) {
-    if (stacked()) pane.h = clampPane(x, window.innerHeight, PANE_MIN_H);
-    else pane.w = clampPane(x, document.querySelector('main')!.getBoundingClientRect().width + (pane.open ? paneSize() : 0), PANE_MIN_W);
-    if (!pane.open) savedOpen = true; // dragging or a key opened a collapsed pane: the person's choice
-    pane.open = true; // resizing a pane a link opened stores its size, not an open state the person did not choose
-    applyPane();
-  }
-  pyHandle.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's and the system's own shortcuts
-    const next = nudgePane(pane.open ? paneSize() : 0, e.key, e.shiftKey, stacked());
-    if (next === null) return;
-    e.preventDefault();
-    if (!pane.open) {
-      if (next > 0) setPaneOpen(true); // a growing key opens the pane at its stored size
-      return;
-    }
-    sizePane(next);
-    savePane();
-    ngResize();
-  });
-  // a press on the divider is captured, so a drag goes on over the Neuroglancer frame; a press and release on the handle
-  // without moving toggles the pane (the captured release may not send the handle a click). The click handler serves the
-  // keyboard (Enter, Space) and any click that came without that press.
-  let drag: { x: number; y: number; size: number; id: number; onHandle: boolean } | null = null;
-  let dragged = false;
-  let pointerToggled = false;
-  pyHandle.addEventListener('click', () => {
-    if (!pointerToggled) setPaneOpen(!pane.open);
-  });
-  pySplit.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    drag = { x: e.clientX, y: e.clientY, size: pane.open ? paneSize() : 0, id: e.pointerId, onHandle: e.target === pyHandle };
-    dragged = false;
-    pySplit.setPointerCapture(e.pointerId);
-  });
-  pySplit.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const d = stacked() ? drag.y - e.clientY : drag.x - e.clientX; // toward the viewer grows the pane
-    if (!dragged && Math.abs(d) < 4) return; // a click on the handle, not a drag
-    if (!dragged) document.body.classList.add('hw-dragging');
-    dragged = true;
-    const x = drag.size + d;
-    if (!pane.open && x < (stacked() ? PANE_MIN_H : PANE_MIN_W) / 2) return; // a collapsed pane opens once dragged out far enough
-    sizePane(x);
-  });
-  const endDrag = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const { onHandle } = drag;
-    drag = null;
-    if (dragged) {
-      document.body.classList.remove('hw-dragging');
-      savePane();
-      ngResize();
-    } else if (onHandle && e.type === 'pointerup') setPaneOpen(!pane.open);
-    else return;
-    pointerToggled = true; // the click this release may still send the handle is not a second toggle
-    setTimeout(() => (pointerToggled = false), 0);
-  };
-  pySplit.addEventListener('pointerup', endDrag);
-  pySplit.addEventListener('pointercancel', endDrag);
-  narrow.addEventListener('change', () => {
-    applyPane();
-    ngResize();
-  });
-  applyPane();
-  const showTab = (k: string) => {
-    for (const b of tabs.querySelectorAll<HTMLElement>('button')) b.setAttribute('aria-selected', String(b.dataset.tab === k));
-    for (const d of tabBody.children) (d as HTMLElement).hidden = (d as HTMLElement).dataset.tab !== k;
-    if (k === 'layers') renderWbLayers();
-  };
 
   // ------------------------------------------------------------ the viewer
   const hook = () => {
@@ -1812,7 +1597,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
 
   // Neuroglancer's own panel for a layer (its program and sliders) starts closed; these buttons open it where a mode has room for it
-  const ngButtons = [explore.view, displaySec].map((at) => {
+  const ngButtons = [explore.view].map((at) => {
     const b = h('button', { type: 'button', className: 'hw-ng-panel', onclick: () => toggleNgPanel() }, 'Neuroglancer panel');
     b.title = "Neuroglancer's own controls of a layer: all sliders, and the program that draws it";
     at.append(b);
@@ -1840,7 +1625,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     render();
     if (to === 'annotate') enterAnnotate();
     if (to === 'review') enterReview();
-    if (to === 'workbench') renderWbLayers();
   }
 
   /** a mode the person picks: leaving Annotate would end a shape that is being drawn, so the page asks first */
@@ -1864,7 +1648,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     document.body.dataset.hwMode = session.mode;
     closePop();
     placeNotes();
-    if (info) (session.mode === 'workbench' ? aboutSec : explore.infoSlot).append(info);
+    if (info) explore.infoSlot.append(info);
     structures.setActive(session.mode === 'review');
     placeShared();
     placePlanes();
@@ -2619,23 +2403,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     exportedRecords = review.records;
   }
 
-  // ------------------------------------------------------------ Workbench
-  function renderWbLayers() {
-    const c = core();
-    const v = viewer();
-    if (!c || !v) return;
-    layerList.replaceChildren(
-      ...c.layers().map((l) => {
-        const cb = h('input', {
-          type: 'checkbox',
-          checked: l.visible !== false,
-          onchange: () => setLayersVisible(v, [l.name], cb.checked),
-        });
-        return h('li', {}, h('label', { className: 'check' }, cb, `${l.name} (${l.type ?? 'layer'})`));
-      }),
-    );
-  }
-
   // ------------------------------------------------------------ keys (also inside the Neuroglancer frame, before its own bindings)
   /** The name that is being typed (of a shape, or the person's own) belongs into the file. The person can type on. */
   function finishName() {
@@ -2820,7 +2587,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     m.style.setProperty('--hw-head', `${head}px`);
   }
   let seenCore: CoreLike | null = null;
-  const seenPy = new Set<string>();
   /** the line in the top bar that names the data on screen. What it says decides the rows of the bar in a small window (#367) */
   function renderDataLine() {
     const cur = shell.current;
@@ -2876,14 +2642,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       if (session.mode === 'annotate') enterAnnotate(true);
       if (session.mode === 'review') enterReview();
     }
-    // a view carrying Python code (a link, a project file): it waits in the shell's review panel (#67), whose banner sits under
-    // the top bar, and nothing runs until the person allows it there; meanwhile show Workbench with the Python pane open, where
-    // its output appears once allowed. The code is not put in the editor: the panel shows it, and puts editor code there on request.
-    const pending = (shell.hook() as { pendingPy?: { id: string }[] } | null | undefined)?.pendingPy ?? [];
-    if (pending.some((p) => !seenPy.has(p.id))) {
-      for (const p of pending) seenPy.add(p.id);
-      showPythonPane();
-    }
     sayPart();
     renderStains();
     placeFeet();
@@ -2910,7 +2668,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     if (session.mode === 'explore' && tick % 2 === 0) {
       explore.tick();
     }
-    if (session.mode === 'workbench' && !layTab.hidden && tick % 5 === 0) renderWbLayers();
     tick++;
   }, 400);
 
@@ -2950,7 +2707,6 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return { dataset, all: !Object.values(rest).some(Boolean) };
     },
     openFirst: explore.openFirst,
-    showPythonPane,
     showCode,
     linkState: () => encodeModes(session),
     get session() {

@@ -71,9 +71,9 @@ const up = await until(A, () => { const h = window.__shell && window.__modes && 
 check('the app is ready', up);
 const shown = await A.evaluate(() => [...document.querySelectorAll('#hw-modeswitch button[data-mode]')].map((b) => b.dataset.mode));
 check('the page has its modes', shown.join() === 'explore,annotate,review', shown.join());
-const modes = [...shown, 'workbench'];                                            // not in the bar any more (#450), but it still opens at its own address
+const modes = shown;
 const T = (f, a) => A.evaluate(`window.__shell.hook().trace.${f}(${a === undefined ? '' : JSON.stringify(a)})`), shapes = async () => (await T('shapes')).length;
-const setMode = async (m) => { await A.evaluate((x) => { const b = document.querySelector(`#hw-modeswitch button[data-mode="${x}"]`); if (b && b.getClientRects().length) b.click(); else window.__modes.setMode(x); }, m); await sleep(1500); };
+const setMode = async (m) => { await A.evaluate((x) => { document.querySelector(`#hw-modeswitch button[data-mode="${x}"]`).click(); }, m); await sleep(1500); };
 const shapesAre = (n) => until(A, (k) => window.__shell.hook().trace.shapes().length === k, n, 20000);
 // a polygon that is being drawn: a drag that is canceled and a file that is refused leave it, the view and the shapes as they are
 await setMode('annotate'); await A.click('button[data-tool="polygon"]'); const box = await A.locator('#ng').boundingBox(), dot = (x, y) => A.mouse.click(box.x + x, box.y + y);

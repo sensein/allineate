@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "the shell: UI modes, channel manager, sidebar, Python workbench",
+  "description": "the shell: UI modes, channel manager, the Run panel",
   "exports": {
     ".": "./src/index.ts"
   }

@@ -7,7 +7,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { linkWith, toWorkbench } from './controls.mjs';
+import { linkWith, toAnnotate } from './controls.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8439);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -24,12 +24,12 @@ await page.goto(linkWith(`http://localhost:${PORT}/?app=explore&sub=MITU01`, { m
 const up = await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready); }, null, { timeout: 150000 }).then(() => true, (e) => { console.log(String(e).slice(0, 300)); return false; });
 check('hook ready', up);
 if (!up) { await browser.close(); srv.close(); process.exit(1); }
-await toWorkbench(page);                                                  // Run lives in the Workbench's side panel
+await toAnnotate(page); await page.click('#hw-run-open'); await page.waitForSelector('#hw-run-go', { state: 'visible' });
 const badge = () => page.evaluate(() => { const b = document.getElementById('epbadge'); return { hidden: b.hidden, text: b.textContent, state: b.dataset.state, title: b.title }; });
 const report = async (ep) => { await page.evaluate((e) => { window.__shell.hook().ep = e; }, ep);
   await page.waitForFunction((t) => document.getElementById('epbadge').title === t, null, { timeout: 5000 }).catch(() => {}); };
-const box = () => page.evaluate(() => { const r = (id) => { const e = document.getElementById(id).getBoundingClientRect(); return { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.width), h: Math.round(e.height) }; }; return { run: r('run'), badge: r('epbadge') }; });
-const shot = (n) => page.locator('#run').scrollIntoViewIfNeeded().then(() => page.screenshot({ path: path.join(OUT, `ep-badge-${n}.png`) }));
+const box = () => page.evaluate(() => { const r = (id) => { const e = document.getElementById(id).getBoundingClientRect(); return { x: Math.round(e.x), y: Math.round(e.y), w: Math.round(e.width), h: Math.round(e.height) }; }; return { run: r('hw-run-go'), badge: r('epbadge') }; });
+const shot = (n) => page.locator('#hw-run-go').scrollIntoViewIfNeeded().then(() => page.screenshot({ path: path.join(OUT, `ep-badge-${n}.png`) }));
 
 await report({ ep: 'webgpu', epReason: 'WebGPU' });
 let b = await badge(); check('WebGPU in use: green GPU badge', !b.hidden && b.text === 'GPU' && b.state === 'gpu' && /WebGPU/.test(b.title), JSON.stringify(b)); await shot('gpu');

@@ -2,8 +2,9 @@
 // identical shapes, shown on their own planes only; a label document of schema 1.0.0 and a link from before shapes (outlines without plane
 // data) still load. Drawing, undo and the planes of the outlines as drawn: shapes_test.mjs.
 // Env: SITE=<assembled tree> (served locally); SHOT_DIR; PORT
-import { browser, check, done, drawAfterReorder, fetchBox, firstDiff, hookReady, inWorkbench, ngFrame, page, PORT, ready, refresh, reorder, same, T, until, VIEW, visibility, watch } from './shapes_page.mjs';
+import { browser, check, done, drawAfterReorder, fetchBox, firstDiff, hookReady, inAnnotate, ngFrame, page, PORT, ready, refresh, reorder, same, T, until, VIEW, visibility, watch } from './shapes_page.mjs';
 import { viewIn } from './link.mjs';
+import { fourPanels } from './controls.mjs';
 
 await reorder();
 const shapes = await drawAfterReorder(), st = await refresh();
@@ -16,9 +17,9 @@ check('export: label schema 1.5, lines as polylines on their plane, closed shape
   `${doc.annotations.length} annotations: ${doc.annotations.map((a) => `${a.type}/${a.properties.kind}`).join(', ')}`);
 async function fresh(url = null) {
   const ctx = await browser.newContext({ viewport: VIEW }), p = await ctx.newPage(); watch(p, 'fresh ');
-  await p.goto(inWorkbench(url || `http://localhost:${PORT}/`));
+  await p.goto(inAnnotate(url || `http://localhost:${PORT}/`));
   const ok = await hookReady(p), fr = ok && ngFrame(p);
-  if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fr.evaluate(() => window.viewer.layout.restoreState('4panel')); await ready(fr); }
+  if (fr) { await fr.waitForFunction(() => (window.viewer.state.toJSON().layers || []).some((l) => l.type === 'image'), null, { timeout: 60000 }); if (!url) await fourPanels(p); await ready(fr); }
   return { ctx, p, fr };
 }
 let F = await fresh();

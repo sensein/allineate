@@ -29,7 +29,7 @@ These are the decisions of the first plan (December 2026) that are still in forc
 | `@hwseg/readers` | TIFF, PNG and JPEG files in a worker, served as a volume; metadata of OME-Zarr ([design](../design/DATA-SOURCES.md)) | app                |
 | `@hwseg/annotate`| annotation tools, editable label store, project file                                            | collab, app        |
 | `@hwseg/collab`  | peer-to-peer rooms: view sync, presence, per-peer annotation layers, merge                     | app                |
-| `@hwseg/app`     | the shell: UI modes, channel manager, sidebar, Python workbench                                | (top of the graph) |
+| `@hwseg/app`     | the shell: UI modes, channel manager, the Run panel                                            | (top of the graph) |
 
 Dependencies point down the table: `app` may use everything, `core` nothing. `runtime` and `models` may use `core`.
 Pure logic (no DOM, no network, no GPU) is kept in modules that run in node so it can be unit-tested with Vitest; DOM,

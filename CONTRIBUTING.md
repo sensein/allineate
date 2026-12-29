@@ -103,7 +103,7 @@ Agents work for a person, and that person is responsible for what they push. On 
 A model is listed as stable only when every acceptance gate passes. Its status in
 [demo/models/registry.json](demo/models/registry.json) follows from the gates in [scripts/model_gates/](scripts/model_gates/),
 and [docs/models/STATUS.md](docs/models/STATUS.md) shows the results. Today no model is stable, so the model menu
-selects none by default, and every model sits behind "show experimental models".
+selects none by default, and every model in the list of **Run** says "Experimental. Check every result."
 
 - Change a status only by committing new gate outputs and running `python scripts/model_gates/report.py --apply`. pytest
   runs `report.py --check`, so a status edited by hand fails CI.

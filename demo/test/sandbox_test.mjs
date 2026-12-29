@@ -116,7 +116,7 @@ for (const [who, base] of nested) {
   check(`${who}: it stands above the front page and covers nothing of it`, await t.evaluate(() => { const f = document.getElementById('front').getBoundingClientRect(), b = document.getElementById('site-label')?.getBoundingClientRect(); return !!b && b.bottom <= f.top + 0.5; }));
   const fits = await t.evaluate(() => [document.documentElement.scrollHeight, innerHeight]); check(`${who}: the front page fits in the window with it`, fits[0] <= fits[1], fits.join());
   await t.goto(base + '?app=explore&sub=MITU01'); await app(t);
-  for (const mode of ['explore', 'annotate', 'review', 'workbench']) { await t.evaluate((m) => window.__modes.setMode(m), mode); await t.waitForTimeout(700); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-${mode}.png`) });
+  for (const mode of ['explore', 'annotate', 'review']) { await t.evaluate((m) => window.__modes.setMode(m), mode); await t.waitForTimeout(700); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-${mode}.png`) });
     check(`${who}: the label is seen in ${mode} and covers nothing`, l && l.text.startsWith(TEXT[who]) && l.seen && l.free && l.h < 40, JSON.stringify(l)); }
   await t.setViewportSize({ width: 700, height: 900 }); await t.waitForTimeout(500); l = await label(t); await t.screenshot({ path: path.join(OUT, `label-${who}-narrow.png`) }); check(`${who}: also in a narrow window`, l && l.seen, JSON.stringify(l));
   check(`${who}: the viewer's frame has no label of its own`, !(await frame(t).$('#site-label'))); await t.close();

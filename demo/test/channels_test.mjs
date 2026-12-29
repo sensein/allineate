@@ -11,7 +11,7 @@
 //   strip directly; a single-stain view is unchanged;
 // - in two tabs of one browser, a stain added to an open stitched view carries its tab's page token, its chunks over the second
 //   strip come from that tab, and Auto over the second strip reads that strip, also after the service worker is stopped (#134);
-// - in the UI modes (#185): the panel sits beside the view in Explore (open) and Annotate (folded), in Workbench's controls
+// - in the UI modes (#185): the panel sits beside the view in Explore (open) and Annotate (folded), and in Review
 //   (folded), each mode keeping it open or folded; in Explore it colors the stains Explore opened hidden, and opening the
 //   sample again adds no second layer of a stain the view already has;
 // - all of it under the site's Content Security Policy (issue #71): no violations.
@@ -24,7 +24,7 @@ import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { runNamed, toWorkbench } from './controls.mjs';
+import { ctl, runNamed } from './controls.mjs';
 import { viewIn } from './link.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
@@ -163,7 +163,7 @@ async function openPanel(t) {
   await sleep(300);
 }
 /** switch the UI mode from the top bar (#185) */
-const setMode = async (t, m) => { await (m === 'workbench' ? toWorkbench(t.page) : t.page.click(`#hw-modeswitch [data-mode="${m}"]`)); await sleep(800); };
+const setMode = async (t, m) => { await t.page.click(`#hw-modeswitch [data-mode="${m}"]`); await sleep(800); };
 
 // ---- 1. a deep link with a second stain
 const ctxA = await newCtx();
@@ -369,7 +369,7 @@ if (process.env.DOCS || DSF >= 2) {
 }
 
 // ---- 7. make NN the model input: the first channel swaps, the sample stays
-await setMode(A, 'workbench'); check('the settings of the model name the stain it reads', await A.page.inputValue('#modelstain') === 'YO' && (await A.page.$$eval('#modelstain option', (l) => l.map((e) => e.value))).includes('NN')); await A.page.selectOption('#modelstain', 'NN'); await setMode(A, 'explore');
+await setMode(A, 'annotate'); check('the settings of the model name the stain it reads', await A.page.inputValue('#modelstain') === 'YO' && (await A.page.$$eval('#modelstain option', (l) => l.map((e) => e.value))).includes('NN')); await ctl(A.page, '#modelstain', 'NN'); await setMode(A, 'explore');
 await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && h.ready && h.core.layers().filter((l) => l.type === 'image');
   return im && im.length === 2 && /^NN /.test(im[0].name); }, null, { timeout: 240000 }).catch(() => {});
 await sleep(2000);
@@ -379,8 +379,8 @@ check('"Stain it reads": NN becomes the main stain and the first channel, YO the
   ui.stain === 'NN' && ui.sample === '90' && ui.sub === 'MITU01' && im.length === 2 && /^NN/.test(im[0].name) && /^YO/.test(im[1].name),
   JSON.stringify({ ui, names: im.map((l) => l.name) }));
 
-// ---- 8. strip mode: the same strip of each stain (native zarr sources); the View picker is in Workbench's Data section
-await setMode(A, 'workbench'); await A.page.selectOption('#mode', 'strip'); await setMode(A, 'explore');
+// ---- 8. strip mode: the same strip of each stain (native zarr sources)
+await ctl(A.page, '#mode', 'strip');
 await A.page.waitForFunction(() => { const h = window.__shell.hook(), im = h && h.ready && h.core.layers().filter((l) => l.type === 'image');
   return im && im.length === 2 && im.every((l) => /zarr:\/\//.test(JSON.stringify(l.source))); }, null, { timeout: 240000 }).catch(() => {});
 im = await images(A);
@@ -645,7 +645,7 @@ const M = await openShell(ctxM, BASE + 'index.html?sub=MITU01&stain=YO&sample=90
   check('opening the sample again: one layer per stain (the manager adds no NN next to the one Explore opens)',
     im.length === 2 && im.filter((l) => /^NN/.test(l.name)).length === 1, im.map((l) => l.name).join(' | '));
   // one place in every mode, and it stays as the person left it
-  for (const m of ['annotate', 'review', 'workbench', 'explore']) { const w = await mode(m); check(`${m}: the same panel at the same place, still open`, w.mode === m && w.button && w.open && w.has, JSON.stringify(w)); }
+  for (const m of ['annotate', 'review', 'explore']) { const w = await mode(m); check(`${m}: the same panel at the same place, still open`, w.mode === m && w.button && w.open && w.has, JSON.stringify(w)); }
   // the keys: C opens and closes, Shift + C is Auto
   await M.page.click('#hw-display-close'); const shut = await where(); await M.page.keyboard.press('c'); const again = await where(); await M.page.keyboard.press('c');
   check('× closes it, C opens and closes it', !shut.open && again.open && !(await where()).open, JSON.stringify([shut, again]));

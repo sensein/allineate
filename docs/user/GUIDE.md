@@ -598,7 +598,7 @@ A project file, exported labels and a copied link wait until the last shape is f
 
 **Unsaved work.** Shapes and painted labels count as saved once they are in a project file or a label export.
 Annotations drawn with Neuroglancer's own tools count once they are in a project file, and review decisions once they are
-exported. Before anything drops unsaved work (opening another sample or stain, **Fit whole slab**, a new review queue),
+exported. Before anything drops unsaved work (opening another sample or stain, a new review queue),
 the page lists what would be lost and asks. **Stay** (or Esc) keeps the current view, and **Go on without it** drops the
 work. Closing or reloading the tab makes the browser ask too.
 
@@ -845,6 +845,6 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
   a moment, because all parts at this zoom are read again. The message goes when the parts have come or are out of view.
 - **A stroke does nothing:** check that a drawing tool is chosen (not **Select**) and that you draw on an x-y, x-z or y-z
   panel. The status line says why a shape was refused.
-- **Python does not start:** run **Self-test** (see [Models and Python](#9-models-and-python)).
+- **Python does not start:** the output in the drawer of **Run** says why (see [Models and Python](#9-models-and-python)).
 - **Report a problem** as an issue on [GitHub](https://github.com/sensein/allineate/issues). Include the link from
   **Copy link**, your browser and its version, and the log from the status.
