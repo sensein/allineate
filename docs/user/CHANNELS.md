@@ -201,7 +201,9 @@ moving, zooming, and another plane change nothing.
 - Stains or channels that are shown together keep the ranges they open with, and so do images that lie over each other. Side by side, each picture
   that stands alone in its view gets it.
 - A stain that you show alone later, or the other contrast of a stack, gets it when it first comes on screen.
-- To switch it off, take the tick from **Auto when an image opens** in **Display**. This counts from the next image on, and the browser remembers it.
+- **Auto for every image** in **Display** switches it on and off, and the browser remembers it. Switched on, it counts at once for what is open, and
+  for every image after it. What you set yourself stays, and the panel says so. Switched off, nothing on the screen changes: it counts from the
+  next image on.
 
 - **It is about what is in view.** After zooming, press it again: the result is another one. Zoom into the region you care about first.
 - **The empty part does not count** where it is clearly apart from the tissue. The line below the buttons says "Set from the tissue in view". Where

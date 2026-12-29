@@ -79,7 +79,7 @@ function el(tag, attrs = {}, ...kids) {
 
 /** o.root: the Channels panel, with the parts of channels-ui.js; o.hook(): the Neuroglancer page's window.__hwNg;
  * o.slab: the stains of a slab (channels-ui.js); o.image(): the opened image on screen, or null; o.plane(): its plane; o.log(message, kind);
- * o.fresh(): the number of the view when the page itself made it, null for one of a link, a file, or a scene */
+ * o.number(): the number of the view, null when nothing is open; o.fresh(): the same when the page itself made it, null for one of a link, a file, or a scene */
 export function installColor(o) {
   document.head.append(el('style', {}, CSS));
   const slab = o.slab;
@@ -114,7 +114,7 @@ export function installColor(o) {
   more.ontoggle = () => { try { localStorage.setItem(MORE_KEY, more.open ? '1' : '0'); } catch (e) { /* no storage: for this page only */ } };
   const pick = el('div', { class: 'ci-bar', id: 'ci-views', role: 'group', 'aria-label': 'View', hidden: '' }, el('span', {}, 'View'));   // side by side: which view the panel is about
   const opens = el('input', { type: 'checkbox', id: 'ci-open' }); try { opens.checked = localStorage.getItem(OPEN_KEY) !== '0'; } catch (e) { opens.checked = true; }
-  const own = el('div', { id: 'ci' }, pick, other, of, list, every, el('div', { class: 'ci-bar' }, el('label', { title: 'Counts from the next image on' }, opens, 'Auto when an image opens')), more, el('p', { class: 'note' }, 'Only the picture changes, never the data.'));
+  const own = el('div', { id: 'ci' }, pick, other, of, list, every, el('div', { class: 'ci-bar' }, el('label', { title: 'For what is open, and for every image after it. What you set yourself stays.' }, opens, 'Auto for every image')), more, el('p', { class: 'note' }, 'Only the picture changes, never the data.'));
   o.root.querySelector('summary').after(own);
   let opened = '';                                                              // the image the lines of the panel are about
   let view = null;                                                              // what the panel acts on: { h, im, beside, z, rows, row }, and for a color image { set }; of a slab `im` is null
@@ -241,7 +241,7 @@ export function installColor(o) {
   const fit = (z) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: displayOf(v).gray, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
     ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
-    look(); if (!view) return; touch(); said.textContent = '';
+    look(); if (!view) return; touch(true); said.textContent = '';
     if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
     if (!view.slab) return fit(view.z); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
     busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
@@ -257,7 +257,8 @@ export function installColor(o) {
   // ---- Auto when an image opens (#545): once for each image that is shown alone, from the whole plane, and only where nobody has set anything: not in a
   // link, a file, or a scene, and not what a person changed. Stains and channels that are shown together, and images over each other, keep the range they open with
   const WAIT = 10000;                                                             // Auto comes in this time after the image is there, or not at all: no late change
-  const start = { view: null, on: true, done: new Set(), since: {}, empty: {}, tries: 0, busy: false };
+  const start = { view: null, on: true, asked: false, done: new Set(), gave: new Set(), since: {}, empty: {}, tries: 0, busy: false };   // asked: the person switched it on for this view; gave: what Auto has set
+  const KEPT = 'Your own settings were kept. Press Auto to replace them.', TOGETHER = 'What is shown together keeps its common range.';
   const given = new Map();                                                      // what it gave a picture beside the stains, by role: such a look does not go on to the next slab
   /** what it may set now: { key, open: whether it is as it opened, run } */
   function lone(h) {
@@ -277,31 +278,41 @@ export function installColor(o) {
       const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
       return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
     }
-    const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || !was) return [];
-    const { channel: c, at, layer } = on[0], first = grayDisplay(was[im.apart ? c : 0], at, im.dtype), open = (d) => ['black', 'white', 'gamma', 'brightness', 'contrast'].every((k) => d[k] === first[k]);
+    const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
+    const { channel: c, at, layer } = on[0]; if (!was) return [{ key: `channel ${c}`, open: false }];   // a link or a file set it
+    const first = grayDisplay(was[im.apart ? c : 0], at, im.dtype), open = (d) => ['black', 'white', 'gamma', 'brightness', 'contrast'].every((k) => d[k] === first[k]);
     return [{ key: `channel ${c}`, open: open(on[0].display), async run() {
       const w = await h.grayLook({ plane: z, channel: c, whole: true }); look(); const r = view && view.im === im && view.rows.find((q) => q.channel === c); if (!w || !r || !open(r.display) || start.done.has(`channel ${c}`)) return w;
       patch(layer, { shaderControls: withGrayDisplay(r.controls, { ...NEUTRAL, ...range(w) }, at, im.dtype) }); return w; } }];
   }
-  const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), run: () => slab.autoOpening(layer, () => !start.done.has(`stain ${layer}`)) });
-  function begin() { const id = o.fresh(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, done: new Set(), since: {}, empty: {}, tries: 0 }); return id; }
+  const stainAt = (layer) => ({ key: `stain ${layer}`, open: slab.isOpening(layer), auto: slab.isAuto(layer), run: () => slab.autoOpening(layer, () => !start.done.has(`stain ${layer}`)) });
+  function begin() { const id = o.number(); if (id !== start.view) Object.assign(start, { view: id, on: opens.checked, asked: false, done: new Set(), gave: new Set(), since: {}, empty: {}, tries: 0 }); return id; }
+  const aboutKey = () => (view.picture ? `picture ${view.picture.role}` : view.slab ? `stain ${view.row.layer}` : isColor(view) ? `contrast ${view.set}` : `channel ${view.row.channel}`);
   /** a person sets something of what the panel is about: from now on it is theirs, also when Auto is being worked out for it */
-  function touch() { if (begin() !== null && view) start.done.add(view.picture ? `picture ${view.picture.role}` : view.slab ? `stain ${view.row.layer}` : isColor(view) ? `contrast ${view.set}` : `channel ${view.row.channel}`); }
+  function touch(byAuto = false) { if (begin() === null || !view) return; const key = aboutKey(); start.done.add(key); if (byAuto) start.gave.add(key); else start.gave.delete(key); }
+  const say = (t) => { if (view && view.slab) slab.say(t); else said.textContent = t; };
+  /** several are over each other, or slabs are side by side: they open without Auto, and stay so */
+  const together = (h) => (h.sets && h.sets.on ? h.sets.slabs() : !!view && (view.rows.filter((r) => r.shown).length > 1 || !view.slab && (view.beside >= 0 || !!(view.im.beside && view.im.beside.length))));
   async function atOpening() {
     const id = begin(), h = hook();
-    if (id === null || start.busy || busy || dragging || !h) return; start.busy = true;
+    if (id === null || o.fresh() === null && !start.asked || start.busy || busy || dragging || !h) return; start.busy = true;
     try {
       for (const q of lone(h)) {
-        if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); continue; }
+        if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
         if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
         const until = (start.since[q.key] ??= Date.now()) + WAIT, ran = Promise.resolve(q.run()), late = Symbol('late'); ran.catch(() => {}); let timer = 0;
         const w = await Promise.race([ran, new Promise((r) => { timer = setTimeout(() => r(late), Math.max(0, until - Date.now())); })]); clearTimeout(timer);
-        if (o.fresh() !== id) return; if (w === late) { if (!start.done.has(q.key)) { start.done.add(q.key); said.textContent = 'Auto was not ready in time. Press Auto to set it.'; } continue; } if (start.done.has(q.key)) continue; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
-        start.done.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
+        if (o.number() !== id) return; if (w === late) { if (!start.done.has(q.key)) { start.done.add(q.key); said.textContent = 'Auto was not ready in time. Press Auto to set it.'; } continue; } if (start.done.has(q.key)) continue; if (!w && (start.empty[q.key] = (start.empty[q.key] || 0) + 1) < 8) continue;   // nothing of it is there yet, or no tissue: look again for some seconds
+        start.done.add(q.key); if (w) start.gave.add(q.key); start.tries = 0; if (!view || !view.slab) said.textContent = AUTO_SAYS[w ? w.of : 'none'];
       }
-    } catch (e) { if (o.fresh() === id && ++start.tries > 3) { start.on = false; o.log(`Auto when the image opened: ${e.message}`, 'info'); } } finally { start.busy = false; render(); }
+    } catch (e) { if (o.number() === id && ++start.tries > 3) { start.on = false; o.log(`Auto when the image opened: ${e.message}`, 'info'); } } finally { start.busy = false; render(); }
   }
-  opens.onchange = () => { try { localStorage.setItem(OPEN_KEY, opens.checked ? '1' : '0'); } catch (e) { /* no storage: for this page only */ } };
+  /** switched on: it counts at once, for all of this view that nobody has set. Switched off: from the next image on, and nothing on the screen changes */
+  opens.onchange = () => {
+    try { localStorage.setItem(OPEN_KEY, opens.checked ? '1' : '0'); } catch (e) { /* no storage: for this page only */ }
+    if (!opens.checked) return; look(); if (begin() === null) return; const h = hook(); said.textContent = '';
+    Object.assign(start, { on: true, asked: true, done: new Set(start.gave), since: {}, empty: {}, tries: 0 }); if (h && together(h)) say(TOGETHER); atOpening();
+  };
 
   // ---- the page
   /** the lines that name what is shown, made again when they are others: a switch, a color, the name, and with several channels "Only" */

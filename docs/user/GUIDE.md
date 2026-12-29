@@ -117,7 +117,7 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
   point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. Auto runs once by itself when
-  an image opens; **Auto when an image opens** in Display switches that off.
+  an image opens; **Auto for every image** in Display switches that off.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 

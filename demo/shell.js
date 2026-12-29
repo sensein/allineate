@@ -90,7 +90,7 @@ const channels = installChannels({
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
-const colors = installColor({ root: $('chanpanel'), slab: channels.panel, fresh: () => (current && plainView === opens && dressed !== opens ? opens : null), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
+const colors = installColor({ root: $('chanpanel'), slab: channels.panel, fresh: () => (current && plainView === opens && dressed !== opens ? opens : null), number: () => (current ? opens : null), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
 $('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put them into the one panel over the image
 $('ci-more').querySelector('summary').after($('filesrow'));                       // for checking the original data: under More
 // labels and brain regions over the image (#419), below the settings of the image. Of a slab they hold for its strips at their corrected places

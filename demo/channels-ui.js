@@ -279,8 +279,8 @@ export function installChannels(o) {
       edit((s) => setDisplay(s, layer, { brightness: 0, contrast: 1, lo: w.lo, hi: w.hi, gamma: w.gamma })); status(AUTO_SAYS[w.of]);
     } catch (e) { if (core() === c) status(`The image could not be read: ${e.message}`, true); }
   }
-  /** nobody has set this stain: it is as it is when it opens alone */
-  const isOpening = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer); return !!ch && isOpeningRange(ch) && atRest(ch); };
+  /** nobody has set this stain: it is as it is when it opens alone, or has the range that the page measured for it beside others */
+  const isOpening = (layer) => { const ch = state && state.channels.find((q) => q.layer === layer), fit = ch && fitOf(ch); return !!ch && atRest(ch) && (isOpeningRange(ch) || !!fit && ch.lo === fit.lo && ch.hi === fit.hi && ch.gamma === 1); };
   /** Auto when the image opens (color-ui.js), from the whole plane: what it found; null: no tissue, or something else has set the range meanwhile */
   async function autoOpening(layer, free) {
     const n = round, plane = await samplePlane(layer, true); if (n !== round) return null; read(); if (!isOpening(layer) || !free()) return null;
@@ -356,7 +356,7 @@ export function installChannels(o) {
     only: (layer) => edit((s) => showOnly(s, layer)),
     async add(stain) { extras = [...new Set([...extras, stain])]; adding = true; changedView(); try { await addStain(stain); } finally { adding = false; changedView(); } },
     get adding() { return adding; },
-    auto: autoChannel, autoTogether, autoOpening, isOpening, original, say: status,
+    auto: autoChannel, autoTogether, autoOpening, isOpening, isAuto: (layer) => !!state && state.channels.some((c) => c.layer === layer && isAuto(c)), original, say: status,
     isReset: (layer) => !state || !opened || isStainReset(opened, state, layer),
     reset(layer) { read(); if (!state || !opened) return; forget(layer); status(''); commit(resetStain(opened, state, layer)); },
     /** of views side by side, which say themselves what they show: the settings of a stain alone */
