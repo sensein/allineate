@@ -56,8 +56,8 @@ export async function openData(page) {
 export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
 /** an open page goes to Annotate */
 export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
-/** Annotate has put its layout (one plane), its tool, and its chrome into the viewer. What a test sets before that is undone */
-const settled = (page) => page.waitForFunction(() => { const v = document.getElementById('ng')?.contentWindow?.viewer; return document.body.dataset.hwMode === 'annotate' && v && v.showScaleBar.value === false; }, null, { timeout: 60000 });
+/** Annotate is ready: its last step in a new viewer is the tool Select, after its layout of one plane. What a test sets before that is undone */
+const settled = (page) => page.waitForFunction(() => { const h = window.__shell?.hook(), o = document.body.dataset.hwMode === 'annotate' && h?.ready && h.trace?.options(); return !!o && o.on && o.tool === 'edit'; }, null, { timeout: 60000 });
 /** Freehand draws, in Annotate */
 export async function drawing(page) {
   await settled(page); await ctl(page, '#trace-on', true); await ctl(page, '#trace-tool', 'freehand');
