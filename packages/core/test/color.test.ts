@@ -136,6 +136,24 @@ describe('automatic black point, white point and gamma', () => {
     const r = colorLook(pixels(...glass, ...pale, ...shades(9000, [190, 180, 195], 0.97)), 38000, 255)!;
     expect(r.white).toBeGreaterThan(lightnessOf([215 / 255, 215 / 255, 215 / 255]));
   });
+  it.each([
+    ['a faint stain', [200, 188, 204], 0.96],
+    ['a nearly gray stain', [190, 188, 190], 0.9],
+    ['a dark stain', [90, 60, 110], 0.7],
+  ] as const)('knows clean white glass: %s', (_, stain, f) => {
+    for (const white of [255, 252]) {
+      const r = colorLook(pixels([9000, [white, white, white]], ...shades(6000, stain, f)), 15000, 255)!;
+      expect(r).toMatchObject({ of: 'tissue', ground: 2 });
+      expect(r.white).toBeGreaterThan(0.98);
+    }
+  });
+  it('says nothing about a view of the dark ground, and does not make tissue of its noise', () => {
+    const [ground, tissue] = [shades(7000, [4, 4, 5], 0.8), shades(3000, [16, 20, 34], 0.9)];
+    const all = pixels(...ground, ...tissue);
+    expect(colorLook(pixels(...ground), 7000, 255, 0, { data: all, n: 10000 })).toBeNull();
+    const r = colorLook(pixels(...shades(9000, [5, 5, 5], 0.6)), 9000, 255)!;
+    expect(1 / (r.white - r.black)).toBeLessThanOrEqual(8.01);
+  });
   it('leaves a photo of light tissue on a dark grid as it is', () => {
     const grid: typeof glass = [...shades(5000, [70, 72, 74], 0.8), ...shades(1500, [175, 175, 175], 0.97)];
     expect(colorLook(pixels(...grid, ...shades(8000, [225, 205, 180], 0.85)), 14500, 255)).toMatchObject({

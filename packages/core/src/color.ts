@@ -159,6 +159,16 @@ function scanned(data: ArrayLike<number>, n: number, most: number): Rgb[] {
   }
   return out;
 }
+/** the part of the pixels, black ones aside, that is white as stored */
+function blankIn(data: ArrayLike<number>, n: number, most: number): number {
+  let [some, white] = [0, 0];
+  for (let i = 0; i < n; i++) {
+    const p = [data[i]!, data[n + i]!, data[2 * n + i]!];
+    if (Math.max(...p) > 0) some++;
+    if (Math.min(...p) >= BLANK * most) white++;
+  }
+  return some ? white / some : 0;
+}
 /** the color that is shown as gray (ColorDisplay.gray), or the luminance */
 const grayOf = (p: Rgb, gray: number): number =>
   gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
@@ -170,7 +180,7 @@ function isBright(values: readonly number[]): boolean {
 }
 const middle = (v: readonly number[]): number => Float64Array.from(v).sort()[Math.floor(v.length / 2)]!;
 
-/** how much a color image is stretched, and how far its tissue may then be from black or white: one stretch for bright and dark field */
+/** how much a color image on glass is stretched, as the dark-field view on the front page is, and how far its tissue may then be from white */
 const STRETCH = 2.94;
 const FAR = 0.41;
 /** on glass: a faint stain is stretched more, up to so much, until its tissue is this far from white */
@@ -182,6 +192,10 @@ const STEP = 0.24;
 /** colors weaker than this are gray, as glass is */
 const PALE = 0.02;
 const AS_IT_IS: ColorLook = { black: 0, white: 1, gamma: 1, of: 'stored', ground: GROUND.unknown };
+/** the ground is not stretched into noise */
+const DIMMEST = 8;
+/** the part of a plane that is white as stored: from the first on it may be clean glass, from the second on it is what lies around the tissue */
+const WHITE = [0.05, 0.2] as const;
 /** too few to tell from */
 const FEW = 100;
 
@@ -194,11 +208,16 @@ function glassOf(all: readonly (readonly [number, number])[]): number | null {
   const n = new Float64Array(200);
   let [gray, some] = [0, 0];
   for (const [l, color] of all) {
-    if (l < light) continue;
-    some++;
-    if (color < PALE && ++gray) n[Math.min(199, Math.floor(l * 200))]!++;
+    if (l >= light) some++;
+    if (color >= PALE) continue;
+    if (l >= light) gray++;
+    n[Math.min(199, Math.floor(l * 200))]!++;
   }
-  return gray < Math.max(FEW, 0.5 * some) ? null : (n.indexOf(Math.max(...n)) + 0.5) / 200;
+  if (gray < Math.max(FEW, 0.5 * some)) return null;
+  let peak = Math.floor(light * 200);
+  for (let b = peak; b < 200; b++) if (n[b]! > n[peak]!) peak = b;
+  // glass is a peak of its own. Where there are more a little darker, this is only the end of the tissue
+  return n[Math.max(0, peak - 2)]! >= n[peak]! ? null : (peak + 0.5) / 200;
 }
 /** the lightness that parts dim from light pixels best (Otsu) */
 function partedAt(values: readonly number[]): number {
@@ -222,8 +241,7 @@ function partedAt(values: readonly number[]): number {
  * What suits a color image, from its pixels in view and those of the whole plane, coarser: one stretch of the lightness, gentle enough that the
  * colors stay calm. On a light ground glass becomes white; on a dark one the ground stays nearly black, and dim tissue is lifted until it is
  * clear of it. An image that is far enough from its ground already is left as it is, and so is a light one without glass, such as a photo.
- * Shown as gray, it has the rule of every gray image
- * (autolook.ts). Null when there is nothing to see.
+ * Shown as gray, it has the rule of every gray image (autolook.ts). Null when there is nothing to see.
  */
 export function colorLook(
   data: ArrayLike<number>,
@@ -247,22 +265,24 @@ export function colorLook(
   });
   const lights = all.map((p) => p[0]);
   const seen = here.map(lightnessOf);
-  if (isBright(lights)) {
-    const glass = glassOf(all);
+  const white = blankIn(plane.data, plane.n, most);
+  if (isBright(lights) || white >= WHITE[1]) {
+    const glass = glassOf(all) ?? (white >= WHITE[0] ? 1 : null);
     if (glass === null) return AS_IT_IS;
     const tissue = seen.filter((l) => l < glass - 0.02);
     if (tissue.length < FEW) return null;
-    const white = Math.min(1, glass - 0.008); // the noise of glass is white as well
-    const away = Math.max(white - middle(tissue), 0.001);
+    const top = glass - 0.008; // the noise of glass is white as well
+    const away = Math.max(top - middle(tissue), 0.001);
     const stretch = Math.max(1, Math.min(MOST, FAR / away, Math.max(STRETCH, NEAR / away)));
-    return { black: Math.max(0, white - 1 / stretch), white, gamma: 1, of: 'tissue', ground: GROUND.light };
+    return { black: Math.max(0, top - 1 / stretch), white: top, gamma: 1, of: 'tissue', ground: GROUND.light };
   }
   const edge = partedAt(lights);
   const [under, over] = [lights.filter((l) => l < edge), lights.filter((l) => l >= edge)];
   if (under.length < FEW || over.length < FEW) return null;
   const lit = seen.filter((l) => l >= edge);
-  const [ground, tissue] = [middle(under), middle(lit.length < FEW ? over : lit)];
-  const stretch = Math.max(1, STEP / Math.max(tissue - ground, 0.001));
+  if (lit.length < FEW) return null;
+  const [ground, tissue] = [middle(under), middle(lit)];
+  const stretch = Math.min(DIMMEST, Math.max(1, STEP / Math.max(tissue - ground, 0.001)));
   if (stretch === 1) return AS_IT_IS;
   // a ground that is nearly black stays black, and the tissue is lifted as far
   const black = ground - DIM / stretch;
