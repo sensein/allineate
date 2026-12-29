@@ -172,7 +172,7 @@ def test_gates_measured_by_anyzoom_decide_the_status():
 def test_a_model_card_ends_with_the_section_of_the_checks(tmp_path, monkeypatch):
     gr = _gate_report()
     monkeypatch.setattr(gr, "EVAL", tmp_path)
-    m = json.loads((ROOT / "demo/models/registry.json").read_text())["models"][0]
+    m = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"][0]
     plain = gr.card(m, None)
     (tmp_path / m["id"]).mkdir()
     (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation\n\nnumbers\n\n\n")
