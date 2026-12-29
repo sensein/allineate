@@ -72,4 +72,6 @@ describe('the two mappings', () => {
   it('the choice is saved only with settings that it acts on', () => {
     expect(withColorDisplay({}, { space: 1 })).toEqual({});
     expect(withColorDisplay({}, { space: 1, black: 0.2 })).toEqual({ space: 1, black: 0.2 });
-    expect(withColorDisplay({ space: 1, black: 0.2 }, { black
+    expect(withColorDisplay({ space: 1, black: 0.2 }, { black: 0 })).toEqual({});
+  });
+});

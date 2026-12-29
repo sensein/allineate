@@ -7,7 +7,7 @@ export type Triple = readonly [number, number, number];
 export const COLOR_SPACES = ['CIELAB', 'OKLab, gentler'] as const;
 /** how far the strength of a color follows the contrast */
 const FOLLOW = 0.35;
-/** Darker than this (CIELAB, OKLab), a color grows no further with the lightness: the last steps of 8 bits have colors by chance. */
+/** Darker than this (CIELAB, OKLab), a color fades to gray: the last steps of 8 bits have colors by chance. */
 const DARK = [0.02, 0.12] as const;
 /** halvings to find the strongest color that the screen can show */
 const STEPS = 8;
@@ -100,7 +100,8 @@ export function toned(rgb: Triple, t: Tone, space: number, gray = false): Triple
   const at = (k: number) => toLinear([light, s[1] * k, s[2] * k], space);
   const fits = (v: Triple) => Math.min(...v) >= -0.0001 && Math.max(...v) <= 1.0001;
   const spread = (1 / Math.max(1 - t.black / Math.max(t.white, 0.002), 0.002)) ** FOLLOW;
-  const strong = gray ? 0 : t.saturation * spread * Math.max(1, light / Math.max(s[0], DARK[space ? 1 : 0]));
+  const dark = DARK[space ? 1 : 0];
+  const strong = gray ? 0 : t.saturation * spread * Math.max(1, light / Math.max(s[0], dark)) * cut(s[0] / dark);
   let v = at(strong);
   if (!fits(v)) {
     let [lo, hi] = [0, strong];
@@ -150,7 +151,8 @@ export const TONED_GLSL: readonly string[] = [
   '  if (light > 0.0) light = pow(light, gamma);',
   '  if (light <= 0.0 || light >= 1.0) return vec3(light);',
   `  float spread = pow(1.0 / max(1.0 - black / max(white, 0.002), 0.002), ${num(FOLLOW)});`,
-  `  float k = gray ? 0.0 : saturation * spread * max(1.0, light / max(s.x, space > 0 ? ${num(DARK[1])} : ${num(DARK[0])}));`,
+  `  float dark = space > 0 ? ${num(DARK[1])} : ${num(DARK[0])};`,
+  '  float k = gray ? 0.0 : saturation * spread * max(1.0, light / max(s.x, dark)) * clamp(s.x / dark, 0.0, 1.0);',
   '  // the hue stays: a color that the screen cannot show gets weaker, and is not cut off',
   '  v = toLinear(vec3(light, s.yz * k), space);',
   '  if (!fits(v)) {',
