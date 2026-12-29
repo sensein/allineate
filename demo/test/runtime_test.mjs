@@ -230,7 +230,9 @@ if (PARTS.includes('continuous')) {
   pans.push(await pan(t, -300)); await sleep(1500);                              // a pan during that run, then one more run
   await waitTile(t, 120000).catch(() => {});
   pans.push(await pan(t, 200));
-  await sleep(1000);
+  // its run starts once the view settles, on a busy machine later than any fixed time: before that, nothing runs and the page seems idle
+  await t.page.waitForFunction((from) => { const s = window.__hwNg.runtime.scheduler; return [...s.history, ...s.running, ...s.queued].some((j) => j.lane === 'view' && j.submitted > from); }, pans[pans.length - 1], { timeout: 60000, polling: 50 })
+    .catch(() => console.log('TIMEOUT  no run within 60 s after the last pan'));
   await waitIdle(t, 900000);
   // writing the result is not a view change: no further run starts on the unchanged view (and the view stays where it was)
   const nJobs = (await viewJobs(t)).length;
@@ -374,7 +376,7 @@ if (PARTS.includes('linkqueue') || !process.env.PARTS) {                     // 
   else {
     const c = LINK_CORE, cy = Math.floor((a.P.box[0] + a.P.box[1]) / 2 / c) * c, cx = Math.floor((a.P.box[2] + a.P.box[3]) / 2 / c) * c;
     const Ps = [-1, 1, 3].map((k) => ({ ...a.P, box: [cy - c, cy + c, cx + (k - 1) * c, cx + (k + 1) * c], tile: { ...a.P.tile, core: c } }));
-    const seg = state.layers.find((l) => l.type === 'segmentation' && /^(allineate|hwseg) /.test(l.name));
+    const seg = state.layers.find((l) => l.type === 'segmentation' && /^allineate /.test(l.name));
     const c2 = await context(REPLAY_VIEW), page = await c2.newPage(), errs = [];
     page.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(`console: ${m.text().slice(0, 200)}`); });

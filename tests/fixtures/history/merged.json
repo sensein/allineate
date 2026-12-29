@@ -545,14 +545,14 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "fa5fa403673814d73bdf1aa0f5f735797c9b4749cd5622e8d79c80fb4c0a9837",
+      "doc_hash": "dfa8cdc5e6d8afa8e2eedecffda5b4aeb74b33ac850825e2ac14942ca0673c6d",
       "doc_id": "ccmzup40",
       "level": 6,
       "set": "regions__a1"
      },
      {
       "author": "b2",
-      "doc_hash": "17eb41591495c728bd272b7303ccec0d681a12a967766eb1fbac5991cebef75c",
+      "doc_hash": "8f79ae4e1c4641384ac053649c38c49ac8078b89847e755a6a7a4883e2b8fc9f",
       "doc_id": "ccmzup40",
       "level": 6,
       "set": "regions__b2"
@@ -575,14 +575,14 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "fa5fa403673814d73bdf1aa0f5f735797c9b4749cd5622e8d79c80fb4c0a9837",
+      "doc_hash": "dfa8cdc5e6d8afa8e2eedecffda5b4aeb74b33ac850825e2ac14942ca0673c6d",
       "doc_id": "ccmzup40",
       "level": 6,
       "set": "regions__a1"
      },
      {
       "author": "b2",
-      "doc_hash": "17eb41591495c728bd272b7303ccec0d681a12a967766eb1fbac5991cebef75c",
+      "doc_hash": "8f79ae4e1c4641384ac053649c38c49ac8078b89847e755a6a7a4883e2b8fc9f",
       "doc_id": "ccmzup40",
       "level": 6,
       "set": "regions__b2"
@@ -596,7 +596,7 @@
    "source": "consensus"
   }
  ],
- "schema": "hwseg.labels",
+ "schema": "allineate.labels",
  "schema_version": "1.5.0",
  "version": null,
  "volume": {

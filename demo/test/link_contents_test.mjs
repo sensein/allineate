@@ -6,17 +6,17 @@
 // review panel, so B's own copy leaves it out unless the one box in the notice is ticked; after approval it regenerates. A traces a region and
 // clicks "Export labels": the dialog says what the file records (the annotator name, the export time), and "Omit my current
 // name" writes "anonymous". The name lives in sessionStorage only. Then (review of #90) A loads a label file credited to "Alice"
-// with a merged record (hwseg.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
+// with a merged record (allineate.merge: a pseudonymous author id, params.identity with the display name and the original annotator;
 // a draft's params.exported_annotator; a display name written into notes), traces as "Bob K." and omits the name: the notice names
 // each name that stays, with its field, and the file holds exactly those names and not "Bob K.".
-// The page is the modes UI (#176): A works in Workbench, whose top bar holds "Copy link"; the controls are set as the modes UI sets
+// The page is the modes UI (#176): A works in Annotate, and copies its link from "Share"; the controls are set as the modes UI sets
 // them (controls.mjs). Everything runs under the site's Content Security Policy, with no violations (#71).
 // Env: SITE=<assembled tree>, SHOT_DIR, PORT.
 import { chromium } from 'playwright';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { ctl, inWorkbench, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
+import { ctl, drawing, inAnnotate, press, VIEW } from './controls.mjs';   // the page is the modes UI (#176)
 import { watchCsp } from './csp_watch.mjs';
 import { copyOnlyInClick, viewIn } from './link.mjs';
 
@@ -84,7 +84,7 @@ async function copyWith(p, button) {                                            
 }
 
 // ---------------------------------------------------------------- A: a Python layer, copied with and without its code
-const A = await fresh('A', inWorkbench(`${ORIGIN}/index.html`), { fn: () => { try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('hw-annotator', 'legacy name'); } } catch (e) { /* */ } } });
+const A = await fresh('A', inAnnotate(`${ORIGIN}/index.html`), { fn: () => { try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('hw-annotator', 'legacy name'); } } catch (e) { /* */ } } });
 let fA; try { fA = await hookOf(A); } catch (e) { check('A: the viewer starts', false, e.message); await finish(); }
 const store = await A.page.evaluate(() => ({ field: document.getElementById('trace-annotator').value, local: localStorage.getItem('hw-annotator'), session: sessionStorage.getItem('hw-annotator') }));
 check('A: an annotator name kept in localStorage by an earlier version moves to this tab\'s sessionStorage', store.field === 'legacy name' && store.local === null && store.session === 'legacy name', JSON.stringify(store));
@@ -158,7 +158,7 @@ await B.ctx.close();
 
 // ---------------------------------------------------------------- A: export labels, named and without the current name
 await ctl(A.page, '#trace-annotator', 'e2e person');
-await ctl(A.page, '#trace-on', true); await ctl(A.page, '#trace-task', 'regions'); await ctl(A.page, '#trace-cls', '5'); await ctl(A.page, '#trace-mode', 'add');
+await drawing(A.page); await ctl(A.page, '#trace-task', 'regions'); await ctl(A.page, '#trace-cls', '5'); await ctl(A.page, '#trace-mode', 'add');
 await A.page.waitForFunction(() => window.__shell.hook().trace.options().on, null, { timeout: 5000 });
 await fA.waitForFunction(() => [...window.viewer.display.panels].some((p) => p.sliceView && p.element.getBoundingClientRect().width > 100), null, { timeout: 60000 });
 const panel = await fA.evaluate(() => { const p = [...window.viewer.display.panels].find((q) => q.sliceView && q.element.getBoundingClientRect().width > 100), b = p.element.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; });
@@ -201,7 +201,7 @@ check('A: the name is kept in sessionStorage only, never in localStorage', store
 await A.page.screenshot({ path: `${OUT}/link_contents_A.png` });
 
 // ---------------------------------------------------------------- A: names that came with loaded labels (review of #90)
-// A label file credited to "Alice" (the export above, renamed), with a record merged from another file (hwseg.merge, #63): the
+// A label file credited to "Alice" (the export above, renamed), with a record merged from another file (allineate.merge, #63): the
 // author id as annotator, params.identity with the display name and the original annotator, a draft's params.exported_annotator,
 // and a display name written into notes; a version and a history by Alice.
 const alice = JSON.parse(named.text), pid = Math.max(...alice.provenance.map((p) => p.id)) + 1;

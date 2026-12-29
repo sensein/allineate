@@ -26,7 +26,7 @@ from concurrent.futures import ProcessPoolExecutor
 import illumination_eval as EV
 import numpy as np
 
-from hwseg import illumination as IL
+from allineate import illumination as IL
 
 S3 = "https://dandiarchive.s3.amazonaws.com/zarr/"
 ASSETS = os.path.join(os.path.dirname(__file__), "..", "demo", "assets.json")
@@ -64,7 +64,7 @@ def code():
     """Git blob ids of the code that makes the files: `git log --find-object=<id>` finds the commit on any branch."""
     here = os.path.dirname(os.path.abspath(__file__))
     out = {}
-    for f in ("src/hwseg/illumination.py", "scripts/illumination_eval.py", "scripts/illumination_fields.py"):
+    for f in ("src/allineate/illumination.py", "scripts/illumination_eval.py", "scripts/illumination_fields.py"):
         with open(os.path.join(here, "..", f), "rb") as h:
             b = h.read()
         out[f] = hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest()

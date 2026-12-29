@@ -1,9 +1,9 @@
-"""hwseg.merge and names (issue #129) and label set name length (issue #130).
+"""allineate.merge and names (issue #129) and label set name length (issue #130).
 
 * Display names and the input records' own annotators go into one removable field, ``params.identity`` (never into free
   text): a save without names deletes that key, makes annotators and version authors "anonymous", and then no seeded
   name is left. The source record's notes and other params are copied as they are.
-* ``<task>__<author>`` must fit ``hwseg.labels.SET_NAME_MAX`` (64, the label schema's and both project readers' limit):
+* ``<task>__<author>`` must fit ``allineate.labels.SET_NAME_MAX`` (64, the label schema's and both project readers' limit):
   the merge refuses a longer one before it builds anything.
 
 ``tests/fixtures/merge/merged-names.json`` is the seeded merge below (``UPDATE_MERGE_FIXTURES=1`` rewrites it); the
@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-19"
 ASSET = "sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr"
@@ -168,8 +168,8 @@ def test_distinct_ids_sharing_a_long_prefix_stay_distinct_through_a_round_trip()
 
 
 def test_a_merge_at_the_limit_saves_in_a_project_file():
-    """With the project file of #22 (hwseg.project): skipped until it is on this branch's base."""
-    P = pytest.importorskip("hwseg.project")
+    """With the project file of #22 (allineate.project): skipped until it is on this branch's base."""
+    P = pytest.importorskip("allineate.project")
     a, b = "p" * 54 + "x", "p" * 54 + "y"
     res = M.merge_documents({a: regions_layer(a), b: regions_layer(b)}, merged_by="m", date=DATE)
     back = P.read(P.write(labels={"trace": res.doc}))

@@ -1,7 +1,7 @@
 // What a view costs when images lie turned, pressed together or many at once in it (issue #242).
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { applied, inverse, type Affine } from '@hwseg/core';
+import { applied, inverse, type Affine } from '@allineate/core';
 import { costTogether, placedCost, viewCost, VIEW_COST, type Costly } from '../src/view-cost.js';
 
 /** `halved`: the axes z, y, x that each level makes coarser */

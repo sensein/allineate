@@ -1,7 +1,7 @@
 // Which images are side by side, and where each view looks (issue #280): the part a link or a project file keeps. A view
 // of a stack names its image by its number (`plane`); a view of a sample with stains names it by its role (view-set.ts, issue #306). Pure.
 import { invert, apply, type ImageSize, type Pose } from './align.js';
-import type { PlaneAlign } from '@hwseg/core';
+import type { PlaneAlign } from '@allineate/core';
 
 /** A place in the common plane (um) and the zoom (um per screen pixel). */
 export interface Place {

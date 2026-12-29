@@ -6,7 +6,7 @@ links and project files.
 
 ## One description of a volume
 
-Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwseg/core`):
+Everything that needs to know an image reads one record, `VolumeInfo` (in `@allineate/core`):
 
 | Field | Meaning |
 |---|---|
@@ -30,7 +30,7 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 | `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
 | `ng-state.ts`, `channels.ts` | shaders for 16-bit counts; channels are stains of one acquisition |
 | `trace.ts`, `trace-ui.js`, `plan.ts`, `geometry.ts`, `ng-hook.js` | level `l` is `2 ** l` times coarser on **all** axes |
-| `trace-ui.js` `volumeDict`; `hwseg.labels` | sizes in µm always known; `dandiset: '000108'` |
+| `trace-ui.js` `volumeDict`; `allineate.labels` | sizes in µm always known; `dandiset: '000108'` |
 | `shell.js` (`assets`, pickers, `named`), `project.ts` `sources`, `explore.ts`, review | subject, stain, sample, session name the image |
 | `csp.ts` | the pages may read image data from one host |
 

@@ -63,6 +63,19 @@ export function pythonValues(code: string, chosen: Record<string, unknown> = {})
   }
   return out;
 }
+/** the code with what the person chose in its setting lines: a layer keeps its code and is computed from it again, so the values must stand there */
+export function withValues(code: string, values: Record<string, number>): string {
+  return code
+    .split(/(\r?\n)/)
+    .map((raw) => {
+      const head = /^#\s*setting:/.exec(raw);
+      const name = head && LINE.exec(raw.slice(head[0].length, 300).trim())?.[1];
+      if (!name || !Object.hasOwn(values, name)) return raw;
+      const v = values[name]!.toFixed(12).replace(/\.?0+$/, ''); // the line takes no exponent
+      return raw.replace(new RegExp(`(\\b${name}\\s+)-?[\\d.]+`), (_, a: string) => a + v);
+    })
+    .join('');
+}
 export const codeLines = (code: string): number => code.replace(/\s+$/, '').split('\n').length;
 
 const CODES_KEY = 'hw-run-codes';

@@ -5,10 +5,10 @@ import math
 import numpy as np
 import pytest
 
-from hwseg.evaluate import consistency as K
-from hwseg.evaluate import models as M
-from hwseg.evaluate import stats as ST
-from hwseg.evaluate import views as V
+from allineate.evaluate import consistency as K
+from allineate.evaluate import models as M
+from allineate.evaluate import stats as ST
+from allineate.evaluate import views as V
 
 
 def syn_stacks(n=4, levels=(0, 1, 2), edge=-100.0, **kw):
@@ -154,7 +154,7 @@ def test_contrast_consistency_separates_invariant_and_fixed_threshold_models():
 
 
 def test_transforms_keep_no_data_and_are_monotone():
-    from hwseg.evaluate import transforms as T
+    from allineate.evaluate import transforms as T
     rng = np.random.default_rng(0)
     v = (3.0 + rng.random((2, 32, 32))).astype(np.float32)
     v[:, :, :4] = 0
@@ -213,7 +213,7 @@ def test_reference_agreement_objects_against_the_scene():
 
 def test_strata_agreement_reuses_the_train_metrics_report():
     vs = V.load_public_sample()
-    const = M.EvalModel(lambda v, sp: np.eye(7)[0], list(__import__("hwseg.snapshot").snapshot.TISSUES), name="c")
+    const = M.EvalModel(lambda v, sp: np.eye(7)[0], list(__import__("allineate.snapshot").snapshot.TISSUES), name="c")
     r = K.strata_agreement(K.Runner(const), vs, n_boot=50)
     assert r["status"] == "ok" and r["n"] == 147 and r["kind"] == "consistency"
     assert r["report"]["balanced_accuracy"] == pytest.approx(1 / 7)    # a constant answer is at chance
@@ -234,7 +234,7 @@ def soft_tissue(t=5.0, k=3.0):
 def truth_docs(views, source="human", cls="cortex"):
     """Label documents on synthetic views: tissue right of the edge (as cortex), background left, a band unlabeled
     and a strip marked ignore."""
-    from hwseg import labels as L
+    from allineate import labels as L
     docs = []
     for v in views:
         doc = L.LabelDocument(L.VolumeRef(shape=v.volume.shape, voxel_size_um=v.voxel_um, snapshot_id=v.id))
@@ -262,8 +262,8 @@ def acc_views(n_donors=6, split="gold"):
 
 
 def test_truth_must_be_human_and_maps_through_the_hierarchy():
-    from hwseg import labels as L
-    from hwseg.evaluate import accuracy as A
+    from allineate import labels as L
+    from allineate.evaluate import accuracy as A
     vs = acc_views(2)
     by = {v.id: v for v in vs}
     with pytest.raises(L.SchemaError):
@@ -275,8 +275,8 @@ def test_truth_must_be_human_and_maps_through_the_hierarchy():
 
 
 def test_accuracy_report_with_nested_grouped_cv_cutoffs():
-    from hwseg import labels as L
-    from hwseg.evaluate import accuracy as A
+    from allineate import labels as L
+    from allineate.evaluate import accuracy as A
     vs = acc_views(6)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
     r = A.accuracy(soft_tissue(), items, n_boot=50, outer_k=3, inner_k=2, min_positives=5)
@@ -299,7 +299,7 @@ def test_accuracy_report_with_nested_grouped_cv_cutoffs():
 
 
 def test_accuracy_applies_cutoffs_tuned_on_a_separate_set():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     tune_v, gold_v = acc_views(4, "tune"), acc_views(2, "gold")
     for v in gold_v:
         v.id = v.id.replace("don", "gold")
@@ -313,7 +313,7 @@ def test_accuracy_applies_cutoffs_tuned_on_a_separate_set():
 
 
 def test_nested_cutoff_finds_the_separating_threshold_and_needs_three_groups():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     rng = np.random.default_rng(0)
     grid = np.round(np.linspace(0.02, 0.98, 49), 4)
     counts, groups = [], []
@@ -328,7 +328,7 @@ def test_nested_cutoff_finds_the_separating_threshold_and_needs_three_groups():
 
 
 def test_accuracy_without_annotations_is_reported_as_not_run():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     r = A.accuracy(soft_tissue(), [])
     assert r["status"] == "not run" and "no annotations" in r["reason"]
 
@@ -344,8 +344,8 @@ def one_donor_views(n_acq=4):
 
 
 def test_accuracy_with_one_donor_resamples_acquisitions_never_views():
-    from hwseg.evaluate import accuracy as A
-    from hwseg.evaluate import report as R
+    from allineate.evaluate import accuracy as A
+    from allineate.evaluate import report as R
     vs = one_donor_views(4)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
     r = A.accuracy(soft_tissue(), items, n_boot=50, outer_k=3, inner_k=2, min_positives=5)
@@ -396,7 +396,7 @@ def cells_model(classes=("background", "nucleus_soma")):
 
 def cell_docs(views_masks):
     """Instance label documents ("cells" task): one background instance, then one instance per cube."""
-    from hwseg import labels as L
+    from allineate import labels as L
     docs = []
     for v, _, inst in views_masks:
         doc = L.LabelDocument(L.VolumeRef(shape=v.volume.shape, voxel_size_um=v.voxel_um, snapshot_id=v.id))
@@ -411,8 +411,8 @@ def cell_docs(views_masks):
 
 
 def test_min_positives_counts_instances_for_cells_and_views_for_regions():
-    from hwseg import labels as L
-    from hwseg.evaluate import accuracy as A
+    from allineate import labels as L
+    from allineate.evaluate import accuracy as A
     # regions: at most 12 positive views < 30 -> no single-number summary, per-class numbers only, in the split and strata
     vs = acc_views(6)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
@@ -437,7 +437,7 @@ def test_min_positives_counts_instances_for_cells_and_views_for_regions():
 
 
 def test_empty_views_report_false_positives():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     vm = [blob_view("c0", "d0", 20), blob_view("c1", "d1", 15)]
     ev, _, _ = blob_view("e0", "d2", 3, tissue="empty")               # bright spots the truth calls background
     by = {v.id: v for v, _, _ in vm} | {ev.id: ev}
@@ -454,7 +454,7 @@ def test_empty_views_report_false_positives():
 
 
 def test_all_background_classes_count_as_background():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     vm = [blob_view("c0", "d0", 20), blob_view("c1", "d1", 15)]
     cells = A.truth_from_documents(cell_docs(vm), {v.id: v for v, _, _ in vm}, "cells")
     m = cells_model(("background", "empty", "nucleus_soma"))           # predicts "empty", never "background"
@@ -466,7 +466,7 @@ def test_all_background_classes_count_as_background():
 
 
 def test_undefined_mcc_is_null_in_both_multiclass_and_binary_metrics():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     assert A.cm_metrics([[90, 10], [0, 0]])["mcc"] is None               # truth has one class: MCC undefined, not 0
     assert A.cm_metrics([[100, 0], [0, 0]])["mcc"] is None               # perfect on one class: still undefined
     assert A.cm_metrics([[50, 0], [0, 50]])["mcc"] == pytest.approx(1.0)
@@ -475,9 +475,9 @@ def test_undefined_mcc_is_null_in_both_multiclass_and_binary_metrics():
 
 
 def test_tuning_set_must_not_share_donors_or_views_with_the_evaluated_items(tmp_path):
-    from hwseg import labels as L
-    from hwseg.evaluate import accuracy as A
-    from hwseg.evaluate.__main__ import main
+    from allineate import labels as L
+    from allineate.evaluate import accuracy as A
+    from allineate.evaluate.__main__ import main
     vs = acc_views(4)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
     gold, tune = items[:4], items[4:]                                  # donors 0-1 vs 2-3: disjoint
@@ -498,7 +498,7 @@ def test_tuning_set_must_not_share_donors_or_views_with_the_evaluated_items(tmp_
 
 
 def test_macro_pr_auc_estimate_in_the_ci_is_the_one_of_the_report():
-    from hwseg.evaluate import accuracy as A
+    from allineate.evaluate import accuracy as A
     vs = acc_views(6)
     items = A.truth_from_documents(truth_docs(vs), {v.id: v for v in vs}, "regions")
     s = A.accuracy(soft_tissue(), items, n_boot=20, outer_k=3, inner_k=2, min_positives=5)["splits"]["gold"]
@@ -507,8 +507,8 @@ def test_macro_pr_auc_estimate_in_the_ci_is_the_one_of_the_report():
 
 
 def test_bootstrap_shortcuts_match_the_metrics_definitions():
-    from hwseg.evaluate import accuracy as A
-    from hwseg.evaluate import metrics as TM
+    from allineate.evaluate import accuracy as A
+    from allineate.evaluate import metrics as TM
     rng = np.random.default_rng(3)
     y = rng.integers(0, 4, 5000)
     y[y == 3] = 2                                                     # class 3 absent from the truth
@@ -532,7 +532,7 @@ def _train_run(tmp_path):
     import torch
     import yaml
 
-    from hwseg.evaluate import unet as TM
+    from allineate.evaluate import unet as TM
     cfg = {"data": {"task": "tissue", "patch": [16, 64, 64]}, "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
            "run": {"name": "evaltest"}}
     rdir = tmp_path / "evaltest-run"
@@ -624,12 +624,12 @@ def test_reference_model_on_the_public_sample():
 def test_cli_writes_a_self_contained_report_and_card(tmp_path):
     import json
 
-    from hwseg.evaluate.__main__ import main
+    from allineate.evaluate.__main__ import main
     out = tmp_path / "rep"
     assert main(["run", "--model", "builtin:otsu-tissue", "--public-sample", "--levels", "0-3", "--n-boot", "50",
                  "--max-views", "12", "--reference", "builtin:constant", "--out", str(out)]) == 0
     rep = json.loads((out / "report.json").read_text())
-    assert rep["schema"] == "hwseg.evaluate.report" and rep["data"]["n_views"] == 84 and rep["data"]["n_stacks"] == 21
+    assert rep["schema"] == "allineate.evaluate.report" and rep["data"]["n_views"] == 84 and rep["data"]["n_stacks"] == 21
     assert {k for k, f in rep["families"].items() if f["status"] == "ok"} >= {"scale", "contrast", "empty", "reference",
                                                                             "overview"}
     assert rep["families"]["accuracy"]["status"] == "not run" and rep["families"]["scale"]["kind"] == "consistency"
@@ -637,7 +637,7 @@ def test_cli_writes_a_self_contained_report_and_card(tmp_path):
     assert html.startswith("<!DOCTYPE html>") and "<svg" in html and "<script" not in html
     assert "http://" not in html.replace("http://www.w3.org", "") and "https://" not in html   # no CDN, nothing fetched
     card = (out / "card-section.md").read_text()
-    assert card.startswith("## Evaluation (hwseg.evaluate)") and "### Consistency, not accuracy" in card
+    assert card.startswith("## Evaluation (allineate.evaluate)") and "### Consistency, not accuracy" in card
     assert "Not run: no annotations" in card
     assert main(["render", str(out / "report.json"), "--out", str(tmp_path / "again")]) == 0
     assert (tmp_path / "again" / "report.html").read_text() == html
@@ -647,8 +647,8 @@ def test_report_has_no_host_name_and_no_absolute_paths(tmp_path):
     import json
     import socket
 
-    from hwseg.evaluate import report as R
-    from hwseg.evaluate.__main__ import main
+    from allineate.evaluate import report as R
+    from allineate.evaluate.__main__ import main
     out = tmp_path / "deep" / "rep"
     assert main(["run", "--model", "builtin:otsu-tissue", "--public-sample", str(V.PUBLIC_SAMPLE), "--levels", "0-1",
                  "--n-boot", "10", "--families", "scale", "--out", str(out)]) == 0
@@ -666,7 +666,7 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     import importlib.util
     import json
 
-    from hwseg.evaluate.__main__ import main
+    from allineate.evaluate.__main__ import main
     out, content = tmp_path / "rep", tmp_path / "content.json"
     content.write_text(json.dumps({"other_model": {"pass": True}}))
     assert main(["run", "--model", "builtin:otsu-tissue", "--synthetic", "3", "--levels", "0-1", "--n-boot", "20",
@@ -675,7 +675,7 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
     data = json.loads(content.read_text())
     assert set(data) == {"other_model", "otsu_test"}
     e = data["otsu_test"]
-    assert set(e["gates"]) == {"detects_something", "empty", "intensity", "levels"} and e["source"] == "hwseg.evaluate"
+    assert set(e["gates"]) == {"detects_something", "empty", "intensity", "levels"} and e["source"] == "allineate.evaluate"
     assert e["gates"]["levels"]["pass"] is True and e["gates"]["intensity"]["min_iou"] > 0.5
     root = V.ROOT
     spec = importlib.util.spec_from_file_location("gate_report", f"{root}/scripts/model_gates/report.py")
@@ -689,8 +689,8 @@ def test_gate_content_feeds_scripts_model_gates_report(tmp_path):
 def test_cli_accuracy_from_label_document_directories(tmp_path):
     import json
 
-    from hwseg import labels as L
-    from hwseg.evaluate.__main__ import main
+    from allineate import labels as L
+    from allineate.evaluate.__main__ import main
     vs = []
     for s in range(3):
         vs += V.synthetic_stack(levels=(0, 1), seed=s, subject=f"syn{s}", center_um=(1000.0, 5000.0 + 3000 * s, 5000.0),

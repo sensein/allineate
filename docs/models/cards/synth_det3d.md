@@ -1,17 +1,17 @@
 # Nuclei: synthetic-data 3-D detector (ONNX; experimental) (`synth_det3d`)
 
-**Status: experimental** - synthetic-data detector: finds nuclei on public labeled data but its masks are small; no gate run, no human labels of 000108
+**Status: retired** - nobody has looked at its results on a slab; the 2-D detector is the one model for nuclei that is offered, until a better one is ready
 
 | field | value |
 |---|---|
 | task | cells |
 | backend | onnx |
 | role | menu |
-| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
+| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; allineate.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
 | outputs | instance: nucleus |
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0) |
-| training data | synthetic volumes only (hwseg.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on |
+| training data | synthetic volumes only (allineate.synth.generator, issue #157): AnyStar-style star-convex nuclei on DANDI:000108 voxel grids with a light-sheet forward model; size, density and contrast priors measured per voxel grid on the snapshot bank v1 train split (CC-BY-4.0) through the interim nuclei rule; nuclei under a contrast-to-noise floor are don't-care; no real image or label trained on |
 | author / source | allineate synthetic-data detector (issue #157, run synth-detect-v2 det3d: 3-D U-Net nuclei head, 1.37 M parameters, 6000 steps, trained from commit 2e9fd9f and exported with python -m hwseg.synth.export (training code: last in commit 3b18b5e459f1 of the repository); weights on Hugging Face, sensein/allineate) |
 | file | `https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.onnx` (fp32) sha256 `4474835c551ecd92...` (5492583 bytes, fetched at run time) |
 | file | `https://huggingface.co/sensein/allineate/resolve/af4b45b9c32757cbfa90dbdc06e4b56a7542bcdb/synth-detect-v2/synth-det3d.fp16.onnx` (fp16) sha256 `5fcedfe420f8baaf...` (2768731 bytes, fetched at run time) |

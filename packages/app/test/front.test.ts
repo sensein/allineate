@@ -110,7 +110,7 @@ describe('the list of featured datasets', async () => {
       }
       const [page, word] = d.href.split('#s=');
       expect(page).toBe('index.html');
-      expect(word!.length).toBeLessThan(3000); // packed, as Share copies it (#466)
+      expect(word!.length).toBeLessThan(3500); // packed, as Share copies it (#466); a color image has the longest shader
       const { hash } = await unpackedHash(`#s=${word}`);
       const view = JSON.parse(decodeURIComponent(hash.slice(3))) as { ui: { app: string; explore: { filter: unknown } } };
       expect(view.ui.app).toBe('explore');

@@ -2,8 +2,7 @@
 // the shell through its controls, by id. Since #176 the page is the modes UI, which shows a control only in its mode, and stands for
 // several of them with its own (Annotate's tool rail and class palette set #trace-on, #trace-tool, #trace-cls). So these
 // tests set a control the way the modes UI does, whatever the mode shows: its value, then `input` and `change`; a button is
-// clicked in the page (once it exists and is enabled). The tracing tests open the page in Workbench, which keeps the
-// Neuroglancer layout they draw on. The modes UI's own controls (the rail,
+// clicked in the page (once it exists and is enabled). The tracing tests open the page in Annotate. The modes UI's own controls (the rail,
 // the palette, the panels) are tested in ui_modes_test.
 export async function ctl(page, sel, value) {
   await ready(page, sel);
@@ -48,18 +47,27 @@ export async function label(page, n) {
   if (await page.isHidden('#hw-label-pop')) await page.click('#hw-label');
   await page.click(`#hw-label-pop .hw-cls >> nth=${n}`);
 }
-/** the button "Open data": in Annotate it is under "More" */
-export async function openData(page) {
-  if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
+/** "Open" in the top bar, and there one of the ways in: `data` (the pictures), `link` or `here` (this computer) */
+export async function openData(page, way = 'link') {
   await page.click('#open-data');
+  await page.click(`#od-way-${way}`);
 }
-/** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench&sub=MITU01` (a URL with a query or hash is kept) */
-export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench&sub=MITU01');
-/** an open page goes to Workbench, which has no button any more (#450) */
-export const toWorkbench = (page) => page.evaluate(() => window.__modes.setMode('workbench'));
+/** the page in Annotate: `http://host:port/` -> `http://host:port/?app=annotate&sub=MITU01` (a URL with a query or hash is kept) */
+export const inAnnotate = (url) => (/[?#]/.test(url) ? url : url + '?app=annotate&sub=MITU01');
+/** an open page goes to Annotate */
+export const toAnnotate = (page) => page.evaluate(() => window.__modes.setMode('annotate'));
+/** Annotate is ready: its last step in a new viewer is the tool Select, after its layout of one plane. What a test sets before that is undone */
+const settled = (page) => page.waitForFunction(() => { const h = window.__shell?.hook(), o = document.body.dataset.hwMode === 'annotate' && h?.ready && h.trace?.options(); return !!o && o.on && o.tool === 'edit'; }, null, { timeout: 60000 });
+/** Freehand draws, in Annotate */
+export async function drawing(page) {
+  await settled(page); await ctl(page, '#trace-on', true); await ctl(page, '#trace-tool', 'freehand');
+}
+/** the four panels of Neuroglancer in Annotate */
+export async function fourPanels(page) {
+  await settled(page); await page.evaluate(() => document.getElementById('ng').contentWindow.viewer.layout.restoreState('4panel'));
+}
 /**
- * a window in which Workbench's viewer is as large as the old page's was at 1500 x 900: the viewer gets 60% of the width
- * less 280 px (the control panel) and 66 px of borders and gaps; the top bar takes 44 px
+ * a large window: the viewer has room beside the panels, and the whole slab is seen in it
  */
 export const VIEW = { width: 2544, height: 944 };
 /**

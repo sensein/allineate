@@ -1,5 +1,5 @@
 {
- "schema": "hwseg.project",
+ "schema": "allineate.project",
  "schema_version": "0.1.0",
  "created": "2026-12-16T12:00:00Z",
  "created_by": "annotator-a",
@@ -46,7 +46,7 @@
    },
    {
     "type": "segmentation",
-    "name": "hwseg regions (hierarchical): depth bands / white matter",
+    "name": "allineate regions (hierarchical): depth bands / white matter",
     "source": "precomputed://https://sensein.group/allineate/virtual/seg/eyJraW5kIjoiaHJlZ2lvbnMiLCJsZXZlbCI6NCwiemwiOjMsImJveCI6WzEwLDYwLDIwLDkwXSwic3JjIjp7ImlkcyI6WyIyMDk1OTdiOC1hNDMzLTQ0MTEtODY5Ny1lYzk5MTM4ZmM3ZjYiLCI1MmNjMDVjYS1kNGFmLTRjYTUtYTI1YS0xYWU3YWJkYWU0NDIiXSwidmlydHVhbCI6dHJ1ZSwic2VhbXMiOmZhbHNlfX0.m1",
     "selectedAlpha": 0.55,
     "segmentColors": {
@@ -173,7 +173,7 @@
    },
    {
     "type": "annotation",
-    "name": "hwseg detections",
+    "name": "allineate detections",
     "visible": false,
     "source": {
      "url": "local://annotations",
@@ -227,7 +227,7 @@
   }
  ],
  "labels": {
-  "schema": "hwseg.labels",
+  "schema": "allineate.labels",
   "schema_version": "1.5.0",
   "doc_id": "fixture1",
   "volume": {
@@ -698,7 +698,7 @@
   ],
   "version": {
    "number": 1,
-   "content_hash": "0d2aebcd904e35109064b3cd6666635a74cf367fb82023941ab044c2dc162c31",
+   "content_hash": "40fb36cfd645a98c4790fef7a3a917acbb2d6d3edea49a192d82e41debe7c254",
    "parent": null,
    "author": "annotator-a",
    "date": "2026-12-16T12:00:00Z",

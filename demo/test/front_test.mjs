@@ -124,13 +124,13 @@ await p.context().close();
   const gone = async (on) => { if (on) await q.route('**/shell.js', (r) => r.abort()); else await q.unroute('**/shell.js'); }, note = () => q.waitForSelector('#hw-css-note', { state: 'visible', timeout: 30000 }).then(() => q.textContent('#hw-css-note p'), () => ''), again = () => q.click('#hw-css-note button'), had = errs.length;
   await gone(true); await paste(long); t = await note(); await q.screenshot({ path: path.join(OUT, 'front-no-app.png') }); await gone(false); await again(); check('the app does not load after a pasted link: the page says so, and "Try again" opens the link', /did not load/.test(t) && await slab() === '90 NN slab' && unsent(), `${t} ${q.url()}`); await back();
   await gone(true); await front(q); await q.click('#f-folder'); t = await note(); await gone(false); await again(); await front(q); check('the same after "Folder…": "Try again" leads to the front page, where it is chosen again', /did not load/.test(t) && await sees(q, '#f-folder') && !(await sees(q, '#app')) && q.url() === BASE, `${t} ${q.url()}`);
-  await q.click('#f-folder'); check('... and that works', await q.waitForSelector('#od-input', { state: 'visible', timeout: 60000 }).then(() => true, () => false));
+  await q.click('#f-folder'); check('... and that works', await q.waitForSelector('#od-pick', { state: 'visible', timeout: 60000 }).then(() => true, () => false));
   await gone(true); await q.goto(`${BASE}?sub=MITU01&stain=NN&sample=90`); t = await note(); await gone(false); await again(); check('the same for a link to a sample', /did not load/.test(t) && await slab() === '90 NN slab', `${t} ${q.url()}`);
   const more = errs.splice(had); check('nothing else goes wrong there', more.every((e) => /imported module.*shell\.js/.test(e)), more.join(' ; '));
   await q.context().close(); }
 
 // 4. links skip the page
-for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=workbench', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
+for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=annotate', 'index.html#s=' + encodeURIComponent(JSON.stringify({ v: 1, ui: { sub: 'MITU01h3', stain: 'NN', sample: '4' } }))]) {
   const q = await open(BASE + u); check(`skips the page: ${u.slice(0, 34)}`, await shell(q) && !(await q.$('#front')) && await sees(q, '#hw-top')); await q.context().close(); }
 
 // 5. the first dataset opens in Explore; the name in the top bar leads back

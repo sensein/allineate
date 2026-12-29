@@ -1,4 +1,4 @@
-// @hwseg/readers, page side (built into demo/readers.js): opens images from files in a worker and gives their description, their values
+// @allineate/readers, page side (built into demo/readers.js): opens images from files in a worker and gives their description, their values
 // and the virtual volume that shows them. The page that serves a volume opens the files itself: arrays of another window are not
 // ArrayBuffers here. Nothing is uploaded.
 import {
@@ -11,7 +11,7 @@ import {
   type VolumeInfo,
   type VolumeLevel,
   type VolumeProvider,
-} from '@hwseg/core';
+} from '@allineate/core';
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { OpenReply, ReaderCall, ReaderReply, ReaderResults } from './protocol.js';
 import { ReadError, type Input, type Samples } from './types.js';
@@ -19,7 +19,7 @@ export { wholeFile } from './remote.js';
 export { READ_LIMITS, ReadError, type Input, type SizeHint } from './types.js';
 export type { OpenedInfo, OpenOptions } from './image.js';
 export { SlabPictures } from './slab-picture.js';
-export { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
+export { archiveJson, openOmeZarrs, readOmeZarr, ZARR_LIMITS, type GetJson, type OpenedZarr, type ScenePlace } from './omezarr.js';
 
 export interface WorkerLike {
   postMessage(m: unknown, transfer?: Transferable[]): void;

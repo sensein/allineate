@@ -4,10 +4,10 @@ This survey asks how image statistics in DANDI 000108 change with zoom level and
 implies for a scale-adaptive model (#13). It uses snapshot bank v1 (#8): 3234 views (16 x 128 x 128 voxels of
 log(I+1)), with zoom stacks at levels 0-6, 15 stains and 7 heuristic tissue types.
 
-- Code: `src/hwseg/zoomstats.py` (per-view statistics, estimator validation, cluster bootstrap) and
+- Code: `src/allineate/zoomstats.py` (per-view statistics, estimator validation, cluster bootstrap) and
   `scripts/zoom_survey.py` (the `stats` and `summarize` steps). Tests are in `tests/test_zoomstats.py`.
 - `docs/models/ARCHITECTURE_SURVEY.md`, the path named in the issue, points here.
-- Outputs: `per_view.csv.gz` and `summary.json` (every table below, with CIs) are under `$HWSEG_WORK/issue9/out/` on
+- Outputs: `per_view.csv.gz` and `summary.json` (every table below, with CIs) are under `$ALLINEATE_WORK/issue9/out/` on
   ORCD. The figures are no longer in the repository (#646, December 2026).
 - Revision 2 follows the review of PR #35. The noise, autocorrelation and blob-scale estimators were fixed and validated,
   and every number below was recomputed. Several first-round claims did not survive; they are listed at the end.
@@ -316,8 +316,8 @@ The first round had estimator bugs. These claims were withdrawn or rewritten:
 ## Reproduce
 
 ```bash
-python scripts/zoom_survey.py stats --bank $HWSEG_WORK/snapshot-bank/v1 --out $HWSEG_WORK/issue9/out --workers 16
-python scripts/zoom_survey.py summarize --out $HWSEG_WORK/issue9/out --figs $HWSEG_WORK/issue9/figs
+python scripts/zoom_survey.py stats --bank $ALLINEATE_WORK/snapshot-bank/v1 --out $ALLINEATE_WORK/issue9/out --workers 16
+python scripts/zoom_survey.py summarize --out $ALLINEATE_WORK/issue9/out --figs $ALLINEATE_WORK/issue9/figs
 ```
 
 The `stats` step takes about 2 minutes on 16 cores and the `summarize` step about 2 minutes; we ran both as Slurm jobs.

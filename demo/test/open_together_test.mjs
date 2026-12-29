@@ -81,7 +81,7 @@ const near = (a, b, tol) => !!a && a.every((v, i) => Math.abs(v - b[i]) <= tol),
 
 // ---- a fine block in a coarse volume: both files name one space
 const A = await fresh(`${URL0}?app=annotate&sub=MITU01`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
-check('the button says what it does', (await pick(A, 'block_XPCT', 'coarse_XPCT')) === 'Open 2 together'); let U = await up(A, 'coarse'); await shot(A, 'volumes');
+check('the button says what it does', (await pick(A, 'block_XPCT', 'coarse_XPCT')) === 'Together, as their files say'); let U = await up(A, 'coarse'); await shot(A, 'volumes');
 check('the block lies in the volume by the space that both name', !U.fail && U.shape === 'volume' && U.voxel.join() === '20,10,10' && U.how.join() === 'space' && /placed by the space "template"/.test(U.note) && !/not aligned/.test(U.rows.join()), JSON.stringify(U));
 check('the list names both, by what differs', U.rows.length === 2 && /^coarse/.test(U.rows[0]) && /^block/.test(U.rows[1]), U.rows.join(' / '));
 /** voxels of the coarse volume (x, y, z; whole numbers are corners) to the common space, and back */
@@ -127,7 +127,10 @@ check('a layer that was deleted is "removed from the view"', await A.waitForFunc
 await pick(A, 'bright_BF', 'dark_DF'); U = await up(A, 'dark_DF'); check('two slides that name one space lie on each other', !U.fail && U.shape === 'plane' && U.how.join() === 'space' && U.voxel.slice(1).join() === '0.5,0.5', JSON.stringify(U)); await shot(A, 'slides');
 { const of = () => A.textContent('#ci .ci-name'), controls = async () => (await A.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image').map((l) => l.shaderControls || {}))), adjust = (n) => A.click(`#layerlist li:nth-child(${n}) button:has-text("Adjust")`); await sleep(600);
   check('the panel names the image it acts on: the first', (await of()) === 'dark_DF', await of()); await adjust(2); check('"Adjust" at the other one: the panel is about that', (await of()) === 'bright_BF', await of());
-  await A.evaluate(() => document.getElementById('ci-auto').click()); await A.waitForFunction(() => { const l = window.__shell.hook().core.layers().filter((q) => q.type === 'image')[1]; return l.shaderControls && l.shaderControls.white < 1; }, null, { timeout: 20000 }).catch(() => {}); const c = await controls(); check('   Auto reads and changes that image alone', c[1].white < 1 && c[0].white === undefined, JSON.stringify([c, await A.textContent('#ci-status')]));
+  // a made-up image without glass: Auto shows it as stored, so it takes back what was changed before
+  await A.evaluate(() => { const e = document.getElementById('ci-gamma'); e.value = '1.4'; e.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(600); const was = await controls();
+  await A.evaluate(() => document.getElementById('ci-auto').click()); await A.waitForFunction(() => /^Shown as stored/.test(document.getElementById('ci-status').textContent), null, { timeout: 20000 }).catch(() => {}); await sleep(300); const c = await controls();
+  check('   Auto reads and changes that image alone', was[1].gamma === 1.4 && !Object.keys(c[1]).length && !Object.keys(was[0]).length && !Object.keys(c[0]).length && /^Shown as stored/.test(await A.textContent('#ci-status')), JSON.stringify([was, c, await A.textContent('#ci-status')]));
   await A.evaluate(() => document.getElementById('ci-reset').click()); await adjust(1); check('   and back to the first', (await of()) === 'dark_DF', await of()); await D.open(A, false); }
 await A.evaluate(() => { const r = document.querySelector('#layerlist li:nth-child(2) input[type=range]'); r.value = '1'; r.dispatchEvent(new Event('input')); });
 for (const [x, y] of [[90, 60], [330, 100], [200, 280]]) { const want = photo([y / 2 - 0.25, x / 2 - 0.25]), c = await seen(A, [x, y, 0.5], 0.3); check(`the turned one on screen at pixel ${x}, ${y} of the other`, near(c, want, 5), JSON.stringify([c, want])); }

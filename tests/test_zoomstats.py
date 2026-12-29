@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy import ndimage as ndi
 
-from hwseg import zoomstats as Z
+from allineate import zoomstats as Z
 
 
 def blobs(shape=(8, 128, 128), sigma=3.0, n=60, amp=2.0, noise=0.05, seed=0):

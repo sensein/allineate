@@ -23,7 +23,7 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
    waits for it any more. The `onnx` block is checked again in the worker (`checkSpec`): whole tile sizes with
    core + 2 halo <= 1024, bounded multiples and z context, and decode channels that index `outputs`.
 3. **Normalization**: `(log(I + 1) - center) / scale` with the source's acquisition reference, a port of
-   `hwseg.evaluate.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
+   `allineate.evaluate.targets.acquisition_stats` (Otsu threshold on the 100 um-smoothed coarse level, median and half the 16-84%
    range of the tissue above it, scale at least 0.1), computed once per source on level 5 (or the coarsest level, or a
    finer one when level 5 has more than 16 M voxels). A run can carry its own `norm` instead (the parity test does).
 4. **Tiles**: each tile reads its 128 x 128 box on the whole slab, pads it at the high end by repeating edges to the
@@ -36,15 +36,15 @@ Hugging Face (`sensein/allineate`, CC-BY-4.0), pinned by commit.
 6. **Show** (`demo/ng-hook.js`): a class mask layer (`allineate tissue segmentation (unet3d_tissue)`) or an instance layer plus
    the hidden detections layer; the status line names the execution provider, the precision and the time.
 
-### The instance decoder matches hwseg exactly
+### The instance decoder matches allineate exactly
 
-`hwseg.evaluate.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
+`allineate.evaluate.targets.decode_instances` floods with `scipy.ndimage.watershed_ift`, which is not a plain watershed on the
 cost image: its arcs weigh the absolute difference of the costs of two neighbors (not the cost itself), its queue takes
 object markers before background markers and is last-in-first-out for objects, and its neighbors are flat offsets
 (+-1, +-width, +-plane) that wrap across rows and planes. The background is a marker of its own, so foreground voxels it
 reaches first end up unlabelled. `onnx.ts` `watershedIft` reproduces all of this (a first port as a plain priority-flood
 watershed gave the same id on 97.0-99.98% of voxels and found 462 instead of 434 objects on the YO level 0 patch). On the PyTorch outputs
-of the four parity patches, the browser decoder now gives hwseg's instances voxel for voxel and id for id; the unit test
+of the four parity patches, the browser decoder now gives allineate's instances voxel for voxel and id for id; the unit test
 compares it with scipy on 60 random cases (`scripts/make_watershed_cases.py`). These properties of the reference decoder
 look unintended (worth a look in issue #12); the port follows the reference.
 
@@ -155,7 +155,7 @@ would have to keep the dynamic input shape (`batch x 1 x 4k x 16k x 16k`) that t
 graphs have fixed shapes). Slurm jobs 33373742 (L40S) and 33373743 (SwiftShader), 2026-12-17, on the first export.
 
 The files the registry now lists (`unet3d-inlog`, regenerated 2026-12-20) were exported in the rewritten form by #12's
-exporter itself (`hwseg.train.export.webgpu_graph`: 1 x 1 x 1 convolution plus 3-D pixel shuffle, no `ConvTranspose`),
+exporter itself (`allineate.train.export.webgpu_graph`: 1 x 1 x 1 convolution plus 3-D pixel shuffle, no `ConvTranspose`),
 with the dynamic input shape. On the L40S (Slurm job 33849806) ONNX Runtime Web 1.31.1 puts every convolution,
 normalization, activation and transpose of the fp32 file on WebGPU (137 nodes) and 37 small shape computations (the
 pixel shuffle's target shapes: Add, Div, Mul, Squeeze, Concat, Reshape on index tensors) on the CPU, as it does by design;
@@ -201,7 +201,7 @@ ONNX Runtime Web 1.31.1, Chromium 131.0.6778.33, the registry's Hugging Face fil
 | WebGPU (L40S) | fp32 (also when fp16 is asked for: no `shader-f16`) | 5.8e-6 | 1 | 1 | 1508; all matched (IoU >= 0.5); same ids on all voxels | identical |
 | WASM (Xeon 8562Y+ and Xeon 8462Y+ nodes) | fp32 | 1.3e-3 | >= 0.99993 | >= 0.99998 | 1508; >= 99.8% matched; >= 99.99% of voxels same id | identical |
 | WASM | fp16 | 3.0e-3 | >= 0.99990 | >= 0.99994 | 1508; >= 99.6% matched; >= 99.57% of voxels same id | identical |
-| decoder alone (PyTorch outputs) | | | | | identical to hwseg (493, 659, 287, 69) | |
+| decoder alone (PyTorch outputs) | | | | | identical to allineate (493, 659, 287, 69) | |
 
 The test's pass limits are fp32: max |difference| <= 2e-3, agreement >= 0.9999, at least 99% of objects matched and counts
 within 2%; fp16: 1e-2, 0.9995, 98%, 3%. All checks pass, but fp32 on WASM has little margin: 1.3e-3 of 2e-3, and

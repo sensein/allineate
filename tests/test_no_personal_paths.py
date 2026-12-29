@@ -68,17 +68,17 @@ def test_flags_personal_paths_and_node_names(line):
 
 
 @pytest.mark.parametrize("line", [
-    "export HWSEG_WORK=" + ORCD + "scratch/<pi>/<nnn>/<you>/hwseg-work",
+    "export ALLINEATE_WORK=" + ORCD + "scratch/<pi>/<nnn>/<you>/allineate-work",
     ORCD + "scratch/orcd/<nnn>/<you>/x",
     ORCD + "home/<you>/x " + ORCD + "scratch/$USER/x " + ORCD + "scratch/${USER}/x " + ORCD + "scratch/.../x",
     "storage under " + ORCD + " and " + ORCD + "data",
-    "<scratch>/hwseg-tmp/fable/bank and $HWSEG_WORK/fable/out",
+    "<scratch>/allineate-tmp/fable/bank and $ALLINEATE_WORK/fable/out",
     HOME + "<name>/x " + HOME + "runner/work/x " + USERS + "<you>/x",
     "https://example.org" + HOME + "docs/page/",           # a URL path, not a home directory
     "node_modules/x, node 22, " + NODE + "22, " + NODE + "123456, " + NODE + "s 4, login 2",
     "NVIDIA H100 80GB on a Slurm GPU node",
     "/" + "scratch/<you>/x " + "/" + "om2/user/$USER/x " + "/" + "nobackup/${USER}/x",
-    "$HWSEG_WORK/scratch/x and https://example.org/" + "scratch/someone/ and <scratch>/someone",   # not at a path start
+    "$ALLINEATE_WORK/scratch/x and https://example.org/" + "scratch/someone/ and <scratch>/someone",   # not at a path start
     "#SBATCH -p pi_<name> and SLURM_JOB_PARTITION=pi_* and -p mit_normal_gpu",   # a placeholder, the class, a shared one
     '"partition": "mit_preemptable", "SLURM_JOB_PARTITION": "mit_quicktest"',
     "half = math.pi / 2; pi_half = half; key = " + PI,   # pi_ outside a partition: the private name list is for that
@@ -106,7 +106,7 @@ def test_cli_fails_on_a_commit_that_adds_a_personal_path_or_node_name(tmp_path):
     """The acceptance test of #78, on a scratch repository: clean commit passes; adding a path or a node name fails."""
     repo = tmp_path / "repo"
     (repo / "docs" / "security").mkdir(parents=True)
-    (repo / "README.md").write_text("Work in $HWSEG_WORK/runs or <scratch>/runs.\n")
+    (repo / "README.md").write_text("Work in $ALLINEATE_WORK/runs or <scratch>/runs.\n")
     (repo / "docs" / "security" / "REVIEW.md").write_text("Searches for " + ORCD + "scratch/abc/001/someone.\n")  # excluded
     (repo / "blob.bin").write_bytes(b"\0" + (HOME + "someone/x").encode())                                   # binary
     _git(repo, "init", "-q")

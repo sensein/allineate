@@ -6,13 +6,13 @@ review. The decisions in section 11 are open. No product code is in this PR.
 It builds on:
 
 - label schema and QA protocol (#10): `docs/labels/SCHEMA.md`, `docs/labels/QA.md`,
-  `docs/labels/DECISION-pseudo-labels.md`, `src/hwseg/labels.py`
+  `docs/labels/DECISION-pseudo-labels.md`, `src/allineate/labels.py`
 - freehand tracing (#42): `packages/annotate/src/trace.ts`, `demo/trace-ui.js`, `trace` in `demo/py/ng_prelude.py`
 - project file (#22): PR #59. It is a ZIP with `project.json` and one or more label documents under `labels/<name>/`.
 - peer-to-peer data model (#24): `docs/design/P2P-COLLAB.md`, PR #56; its first phase (signed author logs and sync in
   `packages/collab`) is PR #62
 - UI modes (#19, merged in PR #54): `docs/design/UI-MODES.md`, whose Review mode writes the review records of 7.3
-- evaluation harness (#16, merged in PR #46): `src/hwseg/evaluate`, `docs/models/EVALUATION.md`
+- evaluation harness (#16, merged in PR #46): `src/allineate/evaluate`, `docs/models/EVALUATION.md`
 - security review (#26, merged in PR #44): `docs/security/REVIEW.md` ("Annotation merge (#25)") and
   `docs/security/findings.md`
 
@@ -192,7 +192,7 @@ inflate agreement.
   tissue), prevalence shown, cluster bootstrap over views and donors, and a flag below 30 positives. Every number is
   labeled `"kind": "consistency"`, like `semantic_agreement`.
 
-Interface: a new module `hwseg.evaluate.agreement` reads merged project files (or label documents with `__<author>`
+Interface: a new module `allineate.evaluate.agreement` reads merged project files (or label documents with `__<author>`
 sets) and returns a JSON section that `report.py` renders next to the accuracy section. Inputs are named by gold-set
 version and document hashes, like the accuracy truth (`truth_from_documents` records `doc_id` and `content_hash`).
 
@@ -338,7 +338,7 @@ project.json
     logs:     [ { log, entry: "collab/logs/<log>.jsonl", head: [seq, hash] } ],
     merge:    { rule: "majority", params, inputs: [heads], code_version }
   }
-labels/merged-<view>/document.json    one hwseg.labels document per view (chunks moved out, as #22 does)
+labels/merged-<view>/document.json    one allineate.labels document per view (chunks moved out, as #22 does)
 collab/logs/<log>.jsonl               the signed ops of each log (authors and reviewers), one per line
 ```
 
@@ -356,7 +356,7 @@ builds anything (#130):
 
 Annotations (outlines, points, boxes) keep their author's provenance id. Consensus objects get the consensus records.
 A merge takes only the shapes of the sets it takes; a merged file is merged again as one input per person
-(`hwseg.merge.inputs_of`), and each shape stays once, with its id (#562).
+(`allineate.merge.inputs_of`), and each shape stays once, with its id (#562).
 The `uint16` provenance arrays have room for every author and method (up to 65,535 records). The document is committed
 with `labels.commit(doc, author=<reviewer userId>, message=...)`.
 
@@ -371,7 +371,7 @@ The merged document is derived data and is not signed itself. Its correctness re
    in `review.accept`;
 5. the accepting key is in the reviewers list of the cited manifest version, and is not one of the authors (gold).
 
-`hwseg.merge.verify(project)` runs all five and reports the first failure of each. The security review's #25 text asks to
+`allineate.merge.verify(project)` runs all five and reports the first failure of each. The security review's #25 text asks to
 keep signatures in the merged export so that the gold set records who made what. Checks 1, 4 and 5 do that.
 
 Privacy (security review, #22 text): on export, list what the file contains (names, keys, times, positions) and offer
@@ -385,7 +385,7 @@ secret and passphrase are never exported.
 1. **Gold tasks fix the grid.** A gold room is opened from a gold-set manifest entry that names a snapshot-bank view
    (`snapshot_id`). Its `grid.set` is the bank view's level and box, not whatever the zoom picked. Otherwise
    `truth_from_documents` (#16) refuses the document, because it checks that the document's shape equals the view's.
-   Ad hoc rooms on other regions are cropped at export: `hwseg.merge.crop_to_view(doc, view)` builds a document with the
+   Ad hoc rooms on other regions are cropped at export: `allineate.merge.crop_to_view(doc, view)` builds a document with the
    view's `VolumeRef` and copies the labels inside it.
 2. **Only accepted sets.** The truth for a view and task is the `<task>` set of a merged document whose acceptance
    passes `verify` and the gate of 9.7 (reviewer listed in the manifest, independent, signed). Candidate sets and
@@ -407,7 +407,7 @@ secret and passphrase are never exported.
 
 ### 9.7 The gold gate: checks and fixtures
 
-Local review stops at an accepted set. The gold loader adds a gate, `hwseg.merge.gold_problems(doc, task, manifest=...,
+Local review stops at an accepted set. The gold loader adds a gate, `allineate.merge.gold_problems(doc, task, manifest=...,
 accept_op=..., verify_signature=...)`, which returns every reason a document may not enter the gold set (empty: it
 may), and `gold_labels(...)`, which raises with those reasons or returns the strict evaluation labels. The gate checks,
 in this order:
@@ -442,11 +442,11 @@ stand-in verifier.
 
 | Step | Deliverable | Depends on |
 |---|---|---|
-| M1 | `src/hwseg/merge.py`: common grid, semantic vote (3.2) with hierarchy (3.3), coverage (4.1), matching and clusters (4.2), merged document builder (8.2), `crop_to_view`. pytest. | `labels.py` |
-| M2 | `hwseg.evaluate.agreement`: pairwise and N-annotator agreement (5), report section, model-vs-each-annotator table. pytest; the harness's synthetic fixtures. | M1, #16 |
+| M1 | `src/allineate/merge.py`: common grid, semantic vote (3.2) with hierarchy (3.3), coverage (4.1), matching and clusters (4.2), merged document builder (8.2), `crop_to_view`. pytest. | `labels.py` |
+| M2 | `allineate.evaluate.agreement`: pairwise and N-annotator agreement (5), report section, model-vs-each-annotator table. pytest; the harness's synthetic fixtures. | M1, #16 |
 | M3 | `packages/collab` (TypeScript): the same semantic vote over rendered chunks for the Review preview; shared-layer ops with `deps`, LWW with history, ordered stroke set, conflict detection (6). Vitest. Parity tests against Python on golden fixtures. | #24 P1 and P4 |
 | M4 | Review mode UI (#19): conflict queue, side-by-side author versions, decide, accept, send back; `submit` in gold mode; review records (7.3), signed in a room and unsigned otherwise. | M3, #19 |
-| M5 | Merged export into the project file (8.1) and `hwseg.merge.verify` (8.3); ECDSA verification through `cryptography` (a new optional extra `collab`). | M1, #22 |
+| M5 | Merged export into the project file (8.1) and `allineate.merge.verify` (8.3); ECDSA verification through `cryptography` (a new optional extra `collab`). | M1, #22 |
 | M6 | Gold-set manifest support: reviewers list, entries (9.4), the gate of 9.7 in the harness's truth loader. The gate and its fixtures exist (#63, `gold_problems`); it refuses everything until M5 supplies signature verification, and the harness does not call it yet. | M5, #16 |
 | M7 | `SCHEMA.md` 1.1.0: the `properties.complete` coverage convention; label-set naming `<task>__<author>`, `__candidate`. Documentation only. | M1 |
 
@@ -482,7 +482,7 @@ Tests (each step lands with its tests):
 - **Re-save** (M5, with #59): opening and saving a merged project file with #59's writer keeps every `collab/` entry
   byte for byte, and `verify` still passes.
 - **End to end** (with #24's harness): two Playwright contexts annotate one bank view blind and submit. A third, listed
-  as reviewer, sees the same number of conflict items as `hwseg.merge` computes, decides them, and accepts. The exported
+  as reviewer, sees the same number of conflict items as `allineate.merge` computes, decides them, and accepts. The exported
   file passes `verify` in Python.
 
 ## 11. Open questions and decisions that need a person

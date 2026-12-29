@@ -45,7 +45,8 @@ async function there(p, name, { first, only } = {}) {   // `only`: this change a
   }
   check(`${name}: Original brings the picture back after other colors, and no color shows or hides a stain`, !off.length, off.join('; ') || `${n} changes`); return start;
 }
-const open = async (at, how = DESK) => { const p = await (await browser.newContext(how)).newPage(); p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
+const open = async (at, how = DESK) => { const ctx = await browser.newContext(how); await ctx.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();   // the gray of the opening is checked here
+  p.touch = how.hasTouch; p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at.startsWith('http') ? at : BASE + at); return p; };
 /** from the home page: the button of the slabs */
 async function home(how) { const p = await open('', how), b = '.f-card[data-dataset="000108"] .f-button'; await p.waitForSelector(b, { timeout: 60000 }); await press(p, b); await shown(p); return p; }
 const layers = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => `${l.name.split(' ')[0]} ${l.shaderControls?.color ?? 'gray'}`).join()), end = (p) => p.context().close();

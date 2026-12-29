@@ -1,12 +1,12 @@
-"""hwseg.merge: common grid (design 3.1), the merged label document (8.2), review acceptance (7.2) and crop_to_view
-(9.1). The merged document must validate with hwseg.labels and survive every round trip the label store offers."""
+"""allineate.merge: common grid (design 3.1), the merged label document (8.2), review acceptance (7.2) and crop_to_view
+(9.1). The merged document must validate with allineate.labels and survive every round trip the label store offers."""
 import json
 
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-17"
 ASSET = "sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr"
@@ -580,7 +580,7 @@ def test_training_does_not_weight_unaccepted_consensus_as_truth(merged):
 
 
 def test_truth_from_documents_takes_only_the_accepted_set(merged):
-    A = pytest.importorskip("hwseg.evaluate.accuracy", reason="hwseg.evaluate (main, #46) is not under this branch yet")
+    A = pytest.importorskip("allineate.evaluate.accuracy", reason="allineate.evaluate (main, #46) is not under this branch yet")
     from types import SimpleNamespace
 
     doc = merged.doc

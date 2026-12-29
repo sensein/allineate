@@ -10,22 +10,22 @@ There are no human labels yet. Every number below is agreement with rule-made we
 
 **Where the numbers come from.** Every run has a folder of records, kept outside the repository since December 2026 ([list](../runs/README.md)):
 config, `run.json`, the end-of-training `eval.json`, and `eval_reeval.json`, which holds the same run evaluated again by
-`python -m hwseg.train.reeval` with the current evaluation code (commit `2e16f2b`: MCC, PR-AUC with floor and lift,
+`python -m allineate.train.reeval` with the current evaluation code (commit `2e16f2b`: MCC, PR-AUC with floor and lift,
 view-level bootstrap intervals, tile consistency). The numbers here are from `eval_reeval.json` unless a row says
-otherwise. Where both files have a metric they agree within 0.001. `python -m hwseg.train.runrecord` made the copies,
-with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
+otherwise. Where both files have a metric they agree within 0.001. `python -m allineate.train.runrecord` made the copies,
+with paths relative to `${REPO}` / `${ALLINEATE_WORK}` and no host names.
 
-**How the model was made.** The training code (`hwseg.train` and the folder `train/`) is no longer in the repository (#646, December
+**How the model was made.** The training code (`allineate.train` and the folder `train/`) is no longer in the repository (#646, December
 2026). The last commit of `main` that has it is
 [`3b18b5e459f12ca9f1ed83040ce38a4848b44e91`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91).
 
 | field | value |
 |---|---|
 | task | tissue (semantic) and nuclei (semantic foreground + distance-to-boundary for instances); a view-level stratum head (`cls`) is trained along with them |
-| architecture | nnU-Net-style 3-D U-Net (`hwseg.evaluate.unet.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
+| architecture | nnU-Net-style 3-D U-Net (`allineate.evaluate.unet.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
 | input | 1 channel (z, y, x), normalized per acquisition; see [Input](#input) |
 | outputs | `tissue_prob` (z, y, x); `nuclei_prob` (z, y, x); `nuclei_dist` (z, y, x); `cls_prob` (7) |
-| instances | `hwseg.evaluate.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
+| instances | `allineate.evaluate.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
 | trained zoom | snapshot-bank levels 0-6: in-plane voxels from 0.34 um (15x acquisitions) and about 2.3 um (3.6x) up to about 146 um |
 | nuclei range | YO and NN stains with in-plane voxels of 5.25 um or less (the rule's valid range). Elsewhere the nuclei output is untrained: ignore it |
 | training data | DANDI:000108 (CC-BY-4.0), snapshot bank v1, train split only (2940 views, 4 subjects, 15 stains); see [Training data](#training-data-and-labels) |
@@ -55,7 +55,7 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 - Shape: any multiple of (4, 16, 16) (the product of the strides per axis) that is twice that along at least one axis,
   because instance norm needs more than one bottleneck voxel. 8 x 16 x 16 is the smallest such input.
 - Intensity: `(log(I+1) - m) / s`, where `m` and `s` are the acquisition's tissue median and robust scale, computed
-  from its levels 5-6 (`hwseg.evaluate.targets.acquisition_stats`). A browser runtime needs these two numbers per
+  from its levels 5-6 (`allineate.evaluate.targets.acquisition_stats`). A browser runtime needs these two numbers per
   acquisition, computed from its coarse levels.
 - Instance norm normalizes each input tile by its own statistics, so a prediction depends on what else is in the
   tile. [Tile consistency](#tile-consistency) measures how much.
@@ -73,9 +73,9 @@ with paths relative to `${REPO}` / `${HWSEG_WORK}` and no host names.
 
 | head | source | tool | weight | valid on |
 |---|---|---|---|---|
-| tissue | program | `hwseg.evaluate.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
-| nuclei | program | `hwseg.evaluate.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
-| cls | program | the bank's tissue strata (`hwseg.snapshot.tissue_masks`) | unweighted | every view |
+| tissue | program | `allineate.evaluate.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
+| nuclei | program | `allineate.evaluate.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
+| cls | program | the bank's tissue strata (`allineate.snapshot.tissue_masks`) | unweighted | every view |
 
 The policy weights are relative. Each loss term is normalized by its summed weight, so with a single source the weight
 does not change the gradient; it matters once human labels (weight 1.0) are in the same batch. The nuclei threshold
@@ -293,7 +293,7 @@ All use seed 12.
 
 ## Export (ONNX)
 
-`python -m hwseg.train.export RUN_DIR` writes three files:
+`python -m allineate.train.export RUN_DIR` writes three files:
 
 - `onnx/unet3d.onnx`: fp32.
 - `onnx/unet3d.fp16.onnx`: fp16 weights and compute, with fp32 inputs and outputs and instance norm kept in fp32.
@@ -301,7 +301,7 @@ All use seed 12.
 
 The export uses opset 18 and the dynamo exporter, with symbolic batch and z/y/x dimensions constrained to multiples of
 (4, 16, 16). The four upsampling layers are exported as a 1x1x1 convolution followed by a 3-D pixel shuffle
-(`hwseg.train.export.webgpu_graph`). That is the same function, but onnxruntime-web 1.29's WebGPU provider rejects 3-D
+(`allineate.train.export.webgpu_graph`). That is the same function, but onnxruntime-web 1.29's WebGPU provider rejects 3-D
 `ConvTranspose`, so this form is the one the browser can run (found by the #13 design probe). The graph's ops are Conv,
 InstanceNormalization, LeakyRelu, Reshape, Transpose, Concat and Gemm, plus shape, reduction and elementwise ops. WebGPU runs the fp16 file only
 with the `shader-f16` feature. The ONNX metadata carries the normalization, the nuclei range, the training data and the
@@ -351,7 +351,7 @@ over the four outputs: fp32 6.6e-6 (16x64x64), 2.5e-5 (16x128x128) and 8.3e-3 (3
 is within the 1e-2 tolerance, but with less margin than the original export's 4.7e-3 (table above). The browser
 parity of these files is in `docs/dev/ONNX-BROWSER.md`.
 
-The original exports (superseded; on ORCD only, under `${HWSEG_WORK}/runs/`):
+The original exports (superseded; on ORCD only, under `${ALLINEATE_WORK}/runs/`):
 
 | file | sha256 |
 |---|---|
@@ -372,7 +372,7 @@ The training data are DANDI:000108, "Light sheet imaging of the human brain", by
 Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>, licensed
 CC-BY-4.0 (bank-manifests/v1/README.md). The maintainers confirmed CC-BY-4.0, with this attribution, for the weights,
 which are hosted on Hugging Face (`sensein/allineate`; #15 fetches them at run time with a size and hash check). The ONNX
-metadata (`hwseg.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
+metadata (`allineate.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
 Apache 2.0 (`LICENSE`).
 
 ## Limits

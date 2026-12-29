@@ -1,7 +1,7 @@
 // Scene files (issue #242): what is taken from a made-up one, what is refused, and that the images lie where the viewer would put them.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applied, fileNgState, inverse, presetShader, type FileRef, type VolumeInfo } from '@hwseg/core';
-import { openOmeZarrs, type GetJson } from '@hwseg/readers';
+import { applied, fileNgState, inverse, presetShader, type FileRef, type VolumeInfo } from '@allineate/core';
+import { openOmeZarrs, type GetJson } from '@allineate/readers';
 import { DandiCollection, DandiError, dandisetInfo, filesOfScene, getJson, type DandiItem, type Get } from '../src/dandi.js';
 import { besideLayers, pixelsAt, seenIn } from '../src/layer-list.js';
 import { readSpec, specOf } from '../src/image-spec.js';

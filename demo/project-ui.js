@@ -18,12 +18,9 @@ let starting = null;
 /** a file that comes before `until` settles waits for it; saving does not */
 export function waitForStart(until) { starting = until; until.then(() => { if (starting === until) starting = null; }); }
 
-/** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on). In Workbench the
- * page stays there: a person came by its address to use a model or Python on the file, and no button leads back (#450).
- * Python layers waiting for review switch to Workbench (the modes UI), as does editor code put in the editor from the review
- * panel (shell.js). */
-export function modeAfterLoad(savedUi, now = '') {
-  if (now === 'workbench') return now;
+/** The mode a loaded project opens in: Review if it was saved there, else Annotate (a loaded view is for working on).
+ * Python layers that wait for a yes do so in the bar at the top, in every mode. Code put in the editor from the review panel opens the drawer of Run (shell.js). */
+export function modeAfterLoad(savedUi) {
   const app = savedUi && typeof savedUi.app === 'string' ? savedUi.app : '';
   return app === 'review' ? app : 'annotate';
 }
@@ -40,7 +37,7 @@ export function modeAfterLoad(savedUi, now = '') {
  * `uiState()` is the `ui` a project file stores, and `applyAnnotate(ui.annotate)` puts back Annotate's settings from one (issue #253): a
  * project file's only, never a link's.
  */
-export function installProject({ $, codes = null, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
+export function installProject({ $, images = null, codes = null, sources = () => [], hook, uiState, applyAnnotate = () => {}, restore, onScreen = () => null, unsaved = () => [], savePoint = () => () => {}, shapesDone = async () => {}, shapesHere = async () => {}, askName = async () => true, askAway = async () => true, sayNames = async () => true, failed = () => {}, banner, assets, offerEditorCode, modes = () => null, marking = () => false, tell = () => {}, imageName = () => null }) {
   const site = () => new URL('.', location.href).href;
   // project: the label documents of the last project loaded ({ file, hook, doc, rev, active, docs: [{ name, text }] }); hook,
   // doc and rev identify the tracing store the shown document `active` went into, so a save can tell whether it changed. After a save the
@@ -256,7 +253,7 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
     if (!window.confirm(ask)) { say(`did not load ${file.name}`); return; }
     // the modes UI: the mode the project was saved in, before its view comes (a new viewer gets that mode's layout: Annotate
     // shows one plane). Without a view, once its labels are there
-    const m = modes(), toMode = () => { if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui, m.mode)) m.setMode(modeAfterLoad(p.manifest.view.ui, m.mode)); };
+    const m = modes(), toMode = () => { if (m && typeof m.setMode === 'function' && m.mode !== modeAfterLoad(p.manifest.view.ui)) m.setMode(modeAfterLoad(p.manifest.view.ui)); };
     if (hasView) { toMode(); state.project = state.unopened = null; }              // the documents of an earlier project go with its view
     wrong.clear();
     let h = hook(), notes = [];
@@ -325,7 +322,10 @@ export function installProject({ $, codes = null, sources = () => [], hook, uiSt
   document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) over(false); });
   document.addEventListener('drop', (e) => {
     over(false); if (!ours(e)) return; e.preventDefault();
-    const f = e.dataTransfer.files[0]; if (f) guarded(load, NOT_OPENED)(f);
+    // images, or a folder: to the panel that opens them (#654). What a drop holds can be read only now, before anything waits
+    const items = [...(e.dataTransfer.items || [])].filter((i) => i.kind === 'file'), files = [...e.dataTransfer.files], dir = items.some((i) => i.webkitGetAsEntry && (i.webkitGetAsEntry() || {}).isDirectory);
+    if (images && (dir || files.some((x) => !/\.(json|zip)$/i.test(x.name)))) { images(files, dir ? (items.length === 1 && items[0].getAsFileSystemHandle ? items[0].getAsFileSystemHandle() : null) : undefined); return; }
+    const f = files[0]; if (f) guarded(load, NOT_OPENED)(f);
   });
   // the image is a page of its own, in a new frame for each view: a file that comes in over it is handed to this page as if it were
   // over the page, so it goes the same way, with the same checks. Neuroglancer keeps its own drags (layers)

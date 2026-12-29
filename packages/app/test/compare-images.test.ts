@@ -1,6 +1,6 @@
 // Comparing images of a stack (issue #280): which belong together, alignments, and where each view looks.
 import { describe as group, expect, it } from 'vitest';
-import type { PlaneAlign, VolumeInfo } from '@hwseg/core';
+import type { PlaneAlign, VolumeInfo } from '@allineate/core';
 import {
   apply,
   compose,

@@ -38,7 +38,7 @@ const annotation = (s: Shape, set = 'regions') => ({
 });
 const document_ = (asset: string, id: string, annotations: unknown[], label_sets: Sets = {}) =>
   JSON.stringify({
-    schema: 'hwseg.labels',
+    schema: 'allineate.labels',
     schema_version: '1.4.0',
     doc_id: id,
     volume: volume(asset),

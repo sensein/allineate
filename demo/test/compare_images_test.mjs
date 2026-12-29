@@ -29,7 +29,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 });
 const up = (p) => p.waitForFunction(() => { const s = window.__shell, c = s.current, h = c && s.hook(); return c && c.image && c.drawn && h && h.ready && h.views.on; }, null, { timeout: 120000 });
 async function fresh() {
-  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true }); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
+  const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 }, acceptDownloads: true }); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); localStorage.setItem('allineate.display.auto', '0'); /* the stored colors are checked here */ } catch { /* a frame without storage */ } }); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept());
   await p.addInitScript(() => { if (window.top === window) window.showDirectoryPicker = undefined; }); await p.goto(URL0); await ready(p); return p;
 }
 const info = (p) => p.evaluate(() => window.__shell.hook().views.info());
@@ -60,7 +60,7 @@ const click = async (p, xy) => { await p.mouse.move(...xy); await p.mouse.down()
 async function byPoints(p, marks) { await p.click('#cmp-way-points'); const i = (await info(p)).align; const zs = (await info(p)).views.map((v) => v.plane); for (const m of marks) for (const v of [i.on, i.view]) await click(p, await at(p, v, toPixel(im(zs[v]), ...m))); }
 
 // ---- open
-const A = await fresh(); await openData(A); { const [c] = await Promise.all([A.waitForEvent('filechooser'), A.click('#od-pick')]); await c.setFiles(DISK); }
+const A = await fresh(); await openData(A, 'here'); { const [c] = await Promise.all([A.waitForEvent('filechooser'), A.click('#od-pick')]); await c.setFiles(DISK); }
 await A.waitForFunction(() => document.querySelectorAll('#od-rows li').length === 4); await A.click('#od-all'); await A.click('#od-open'); await A.waitForSelector('#od-ok', { timeout: 60000 }); await shot(A, 'panel');
 check('images with different pixel sizes open together, and the page says so', /their own pixel sizes \(1\.6 to 2 µm\)/.test(await A.textContent('#od-about')) && (await A.textContent('#od-ok')) === 'Open', await A.textContent('.od-first')); await A.click('#od-ok'); await up(A); await settled(A); await shot(A, 'one');
 check('an image smaller than the largest one opens in its own middle', ...(await A.evaluate(([w, h]) => { const p = window.__shell.hook().core.position(); return [Math.abs(p[0] - w / 2) < 0.1 && Math.abs(p[1] - h / 2) < 0.1, p.join()]; }, [im(BF).w, im(BF).h])));

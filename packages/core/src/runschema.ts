@@ -3,7 +3,7 @@
 // (`virtual/seg/<id>`): whoever opens a link or a project file regenerates the layer from them, so writer and reader must
 // agree on every field. This module holds what both sides need: the schema version, the fields of each kind, the tiling a
 // run may store (#4) and the registry fields an exported-network run (#15, `kind: 'onnx'`) is checked against. Pure: no DOM,
-// no network. The runtime imports it from @hwseg/core.
+// no network. The runtime imports it from @allineate/core.
 //
 // Versions (`RUN_SCHEMA_VERSION`; a writer may record it as `v`, a reader refuses a newer one):
 //   1: py and trace, and the kinds of the pilot's own models (cells, vessels, regions, hregions), which this page no longer has (#646).
@@ -43,7 +43,7 @@ export interface TileRule {
   halo: number;
 }
 
-/** The fields of a registry entry (demo/models/registry.json, @hwseg/models ModelEntry) that run parameters are checked against. */
+/** The fields of a registry entry (demo/models/registry.json, @allineate/models ModelEntry) that run parameters are checked against. */
 export interface RunModelEntry {
   id: string;
   backend: string;

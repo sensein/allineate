@@ -1,4 +1,4 @@
-"""Streaming reads of OME-Zarr over HTTP (hwseg.data.StreamedZarr), from a small strip on a local server."""
+"""Streaming reads of OME-Zarr over HTTP (allineate.data.StreamedZarr), from a small strip on a local server."""
 import functools
 import http.server
 import threading
@@ -7,7 +7,7 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from hwseg.data import StreamedZarr
+from allineate.data import StreamedZarr
 
 CROP = (0, (0, 32), (0, 64), (0, 64))
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applied, type BesideImage, type FileRef, type VolumeInfo } from '@hwseg/core';
+import { applied, type BesideImage, type FileRef, type VolumeInfo } from '@allineate/core';
 import { alignFile } from '../src/align-file.js';
 
 const file = (name: string) => ({ name }) as FileRef;

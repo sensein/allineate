@@ -1,6 +1,6 @@
 // A first guess of how two images lie on each other, from the outline of the tissue alone (issue #280): same center, and the turn (and
 // mirror) at which the outlines cover each other best. It makes the images look alike before a person matches points. Pure.
-import type { PlaneAlign } from '@hwseg/core';
+import type { PlaneAlign } from '@allineate/core';
 
 /** The tissue of an image, small: 1 where there is some. `um` is the size of one of its pixels. */
 export interface Outline {

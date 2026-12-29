@@ -1,7 +1,7 @@
 # Snapshot bank v1
 
 A fixed, versioned set of multi-zoom views from DANDI 000108 (light-sheet imaging of the human brain), built by
-`scripts/snapshot_bank.py` and the library in `src/hwseg/snapshot.py` (issue #8). It exists so that candidate models can be
+`scripts/snapshot_bank.py` and the library in `src/allineate/snapshot.py` (issue #8). It exists so that candidate models can be
 compared on the same real variation in stain, subject, scale and tissue type.
 
 ## What is in it
@@ -19,7 +19,7 @@ compared on the same real variation in stain, subject, scale and tissue type.
 - **Tissue types:** cortex, white_matter, edge, sulci, vessels, empty and seam (strip seams). These are **heuristic labels
   on a ~100 um grid, not annotations**: an Otsu tissue mask, morphological closing for sulci, distance to the exterior for
   edge and empty, an Otsu split of interior intensity for cortex versus white matter, top-hat energy for vessels, and strip
-  ends inside strip overlaps for seams. See `tissue_masks` in `src/hwseg/snapshot.py`. Review them in the contact sheet
+  ends inside strip overlaps for seams. See `tissue_masks` in `src/allineate/snapshot.py`. Review them in the contact sheet
   before relying on them.
 - **Do not rely on `cortex` and `white_matter`** (issue #80). The bank calls the brighter tissue cortex. Against the MRI of
   the same brain that is partly right in some images, swapped in others, and close to chance in more than half
@@ -53,7 +53,7 @@ compared on the same real variation in stain, subject, scale and tissue type.
 - **heldout_slab:** MITU01 slab 156 (pinned in `config.json`), every stain and session, matched by donor and slab number.
 - **excluded_adjacent:** MITU01 slabs 155 and 157 are physically adjacent to the held-out slab. They are kept out of both
   train and evaluation.
-- **For training code:** use `hwseg.snapshot.load_split()` and `assert_train_only(rows)`. Rows that are missing from
+- **For training code:** use `allineate.snapshot.load_split()` and `assert_train_only(rows)`. Rows that are missing from
   the split file are classified by donor and slab number and are never defaulted to train.
 
 ## Files
@@ -69,19 +69,19 @@ compared on the same real variation in stain, subject, scale and tissue type.
 | `SHA256SUMS` | checksums of these files and of every shard |
 
 The shards, thumbnails, full contact sheet and per-shard provenance (command, host, Slurm ids, con-duct logs) stay on
-ORCD scratch under `$HWSEG_WORK/snapshot-bank/v1/`.
+ORCD scratch under `$ALLINEATE_WORK/snapshot-bank/v1/`.
 
 ## Use-case manifests (`cases/`, issue #155)
 
 `cases/<case>.csv.gz` holds one row per view and variant for the four data geometries of
 [docs/models/USE-CASES.md](../../docs/models/USE-CASES.md): which planes are kept, which box is missing, the plane
 spacing, the gap fraction and the field of view. They are recipes on the shards, not images. `cases/summary.json`
-has the counts and parameter ranges. Rebuild with `python -m hwseg.cases build` (deterministic; a test compares the
+has the counts and parameter ranges. Rebuild with `python -m allineate.cases build` (deterministic; a test compares the
 committed files with a rebuild). Splits are those of `splits.json`.
 
 ## Regenerate
 
-`HWSEG_WORK=/your/scratch/hwseg-work bash scripts/snapshot_bank.sh` runs three steps:
+`ALLINEATE_WORK=/your/scratch/allineate-work bash scripts/snapshot_bank.sh` runs three steps:
 
 1. Plan the bank. This needs no network.
 2. Run a Slurm array with one restart-safe shard per acquisition. Chunks stream from DANDI S3; whole zarrs are never

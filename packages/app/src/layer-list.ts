@@ -10,7 +10,7 @@ import {
   type BesideImage,
   type LayerSpec,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { h } from './modes/dom.js';
 import { SETTINGS } from './scene.js';
 

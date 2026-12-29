@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg.data import Level
+from allineate.data import Level
 
 ROOT = Path(__file__).resolve().parents[1]
 

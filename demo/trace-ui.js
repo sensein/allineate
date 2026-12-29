@@ -29,7 +29,7 @@ import { contentChange, levelFactor, xPerPixel } from './core.js';
 import { edited as historyEdit, isHistory, joinCopies, joinGone, madeOf, sameShapes, shapeKey, withTalk } from './comments.js';   // the history of a shape (#451), and its copies (#469)
 import { PROJECT_LIMITS, checkLabelFile, checkLabelFileSize, shownText } from './project.js';   // the caps every label and project file reader shares
 
-// semantic tasks of the label schema and the classes each one allows (hwseg.labels TASKS); instance tasks are not traced here
+// semantic tasks of the label schema and the classes each one allows (allineate.labels TASKS); instance tasks are not traced here
 export const TRACE_TASKS = { tissue: [4, 1, 254, 255], regions: [5, 6, 1, 254, 255], layers: [7, 8, 9, 10, 11, 12, 6, 1, 254, 255] };
 export const CLASS_NAMES = { 1: 'background', 4: 'tissue', 5: 'cortex', 6: 'white_matter', 7: 'layer_1', 8: 'layer_2', 9: 'layer_3', 10: 'layer_4', 11: 'layer_5', 12: 'layer_6', 254: 'unknown', 255: 'ignore' };
 const COLORS = { 1: '#7f7f7f', 4: '#5ac878', 5: '#ffa028', 6: '#3c8cff', 7: '#fde725', 8: '#aadc32', 9: '#5ec962', 10: '#21918c', 11: '#3b528b', 12: '#6e2896', 254: '#c8c8c8', 255: '#ff3c3c' };
@@ -269,7 +269,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const mask = b.data.slice(); b.release(); m.destroy(); return { ...meta, mask }; }
     finally { t.destroy(); fn.destroy(); }
   });
-  /** the voxels of a filled outline on a tilted plane, by the rule of the label documents (hwseg.labels) */
+  /** the voxels of a filled outline on a tilted plane, by the rule of the label documents (allineate.labels) */
   const pyFillCut = (vertices, plane, volume, simplifyUm, smooth) => pyCall(async (py) => {
     await withLabels(py); const fn = py.pyimport('ng').trace.fill_tilted_js, t = fn(JSON.stringify({ vertices, plane, volume, simplify_um: simplifyUm, smooth }));
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const mask = b.data.slice(); b.release(); m.destroy(); return { ...meta, mask }; }
@@ -278,10 +278,10 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** the size of a voxel in the units of the vertices: how far Simplify may go is counted in voxels */
   const grain = (g) => (g.cut ? Math.min(...g.volume.voxel_size_um) : 1);
   let labelsLoaded = false;
-  async function withLabels(py) {                                                // hwseg.labels (the #10 schema library) into Pyodide's file system
-    if (labelsLoaded) return; const txt = await (await fetch(new URL('py/hwseg/labels.py', here).href)).text();
+  async function withLabels(py) {                                                // allineate.labels (the #10 schema library) into Pyodide's file system
+    if (labelsLoaded) return; const txt = await (await fetch(new URL('py/allineate/labels.py', here).href)).text();
     const D = '/opt/allineate';                                                  // a directory of Pyodide's in-memory file system
-    py.FS.mkdirTree(D + '/hwseg'); py.FS.writeFile(D + '/hwseg/__init__.py', ''); py.FS.writeFile(D + '/hwseg/labels.py', txt);
+    py.FS.mkdirTree(D + '/allineate'); py.FS.writeFile(D + '/allineate/__init__.py', ''); py.FS.writeFile(D + '/allineate/labels.py', txt);
     py.runPython(`import sys, importlib\nif '${D}' not in sys.path: sys.path.insert(0, '${D}')\nimportlib.invalidate_caches()`); labelsLoaded = true;
   }
 
@@ -366,7 +366,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
   let idText = null, idSeen = '';
   const fileOf = (e) => {
-    const t = bases.get(e.loaded); if (t !== idText) { idText = t; try { const d = JSON.parse(t), lab = d && d.schema === 'hwseg.project' ? d.labels : d; idSeen = (lab && typeof lab.doc_id === 'string' && lab.doc_id) || ''; } catch (x) { idSeen = ''; } }
+    const t = bases.get(e.loaded); if (t !== idText) { idText = t; try { const d = JSON.parse(t), lab = d && d.schema === 'allineate.project' ? d.labels : d; idSeen = (lab && typeof lab.doc_id === 'string' && lab.doc_id) || ''; } catch (x) { idSeen = ''; } }
     return idSeen || String(e.loaded);
   };
   // What the last export or project file holds: the edits as they were then (stale: they were changed since in another way). Labels a link redrew and a file just
@@ -1349,7 +1349,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** what a merged file shows, in plain words (#453) */
   function ofPeople(edits) {
     const n = merged.people.filter((p) => p !== NEW).map((p) => plain(p, 40)), rest = n.splice(6).length, on = new Set(edits.filter((e) => e.data.length && !merged.quiet.has(e.task)).map((e) => (merged.accepted.has(e.task) ? '' : merged.whose.get(e.task))));
-    const ids = new Map(); for (const { shape, task } of edits) if (shape && merged.whose.has(task)) { const id = shape.id.replace(`${merged.whose.get(task)}/`, ''); ids.set(id, (ids.get(id) || 0) + 1); }   // hwseg.merge puts the person before the id
+    const ids = new Map(); for (const { shape, task } of edits) if (shape && merged.whose.has(task)) { const id = shape.id.replace(`${merged.whose.get(task)}/`, ''); ids.set(id, (ids.get(id) || 0) + 1); }   // allineate.merge puts the person before the id
     const twice = [...ids.values()].filter((k) => k > 1).length, last = rest ? `${rest} more` : n.pop(), fill = [on.has('') ? 'the accepted labels' : '', on.has(MERGED) ? 'the merged labels, which nobody has reviewed yet' : ''].filter(Boolean).join(', and ');
     return `${last ? `Merged from the labels of ${n.length ? `${n.join(', ')} and ` : ''}${last}. ` : ''}${merged.people.includes(NEW) ? 'Some shapes were drawn after the merge. ' : ''}${fill ? `Filled: ${fill}. ` : ''}${edits.some((e) => e.shape && merged.whose.has(e.task)) ? 'Outlines: what each person drew. ' : ''}${twice ? `${twice} shape${twice === 1 ? ' is' : 's are'} in the labels of more than one person. ` : ''}Saving keeps everything`;
   }
@@ -1383,7 +1383,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     .catch((e) => { throw new Error(pyWhy(e)); });
   /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
   async function loadJson(text, replace = false) {
-    const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'hwseg.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
+    const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'allineate.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
     checkLabelFile(d);
     // the labels of another image on screen do not mix with the shapes here, nor with those that a reload still brings back
     const apart = () => {

@@ -1,11 +1,12 @@
-"""Write label documents of older schema versions, as the older hwseg.labels wrote them (issue #261), into
+"""Write label documents of older schema versions, as the older library wrote them (issue #261), into
 tests/fixtures/labels/.
 
     python scripts/make_legacy_label_fixtures.py           # write them
     python scripts/make_legacy_label_fixtures.py --check   # exit 1 when a file differs from what the old code writes
 
 Each ``legacy-<version>.json`` is written by ``src/hwseg/labels.py`` as it was at an older commit, read from the git
-history (``git show <commit>:src/hwseg/labels.py``) and run as its own module; the working tree's library is not used:
+history (``git show <commit>:src/hwseg/labels.py``) and run as its own module; the working tree's library is not used. The package and the format had the name ``hwseg`` at those
+commits; the old code runs with the name of today (#646), so the documents carry it, and their hashes hold with it:
 
     legacy-1.0.json   schema 1.0.0   c9dcdfbd  freehand tracing (#42), the last commit before 1.1.0
     legacy-1.1.json   schema 1.1.0   2a1eded2  vector shapes (#145), the last commit before 1.2.0
@@ -16,9 +17,9 @@ content: a traced shape whose ``kind`` 1.1.0 refuses and a polyline off its plan
 not a CURIE (1.1), and in every one consensus records without an accepted status, a label set named with ``__`` and a
 complete background box (1.3.0). Each has two commits, so it has a version chain.
 
-``legacy-1.3.json`` is ``legacy-1.0.json`` read by hwseg.labels 1.3.0 and written back: it carries the version that
-reader records (author ``hwseg.labels``). It was written while the library wrote 1.3.0; this script neither writes nor
-checks it, and it stays as it is, an older document like the others.
+``legacy-1.3.json`` is ``legacy-1.0.json`` read by the library at 1.3.0 and written back: it carries the version that
+reader records (author ``allineate.labels``). It was written while the library wrote 1.3.0, and got the name of today, with the
+hashes that hold with it, in #646; this script neither writes nor checks it.
 
 The tests (tests/test_label_versions.py, packages/annotate/test/project.test.ts) check that the current library verifies
 these files as they are. Never regenerate them for a schema bump: that they keep verifying is the point.
@@ -40,10 +41,10 @@ OLD = {"1.0": "c9dcdfbd", "1.1": "2a1eded2", "1.2": "c85327d0"}
 
 def old_library(commit: str) -> types.ModuleType:
     """``src/hwseg/labels.py`` at ``commit``, imported as a module of its own (stdlib and numpy only, at each of these
-    commits)."""
+    commits), with the name of today in place of ``hwseg``."""
     src = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:src/hwseg/labels.py"], check=True,
-                         capture_output=True, text=True).stdout
-    name = f"_hwseg_labels_{commit}"
+                         capture_output=True, text=True).stdout.replace("hwseg", "allineate")
+    name = f"_allineate_labels_{commit}"
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp) / f"{name}.py"
         path.write_text(src)

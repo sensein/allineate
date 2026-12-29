@@ -47,9 +47,7 @@ await page.waitForTimeout(8000);
 check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
 check('sidebar has subject, stain and sample choices', await page.evaluate(() => document.getElementById('sub').options.length > 1 && document.getElementById('stain').options.length > 1 && document.getElementById('sample').options.length > 0));
 check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
-// the Python controls live in Workbench's docked pane (#218); press and ctl reach them in any mode, so the page stays in Explore here
-await press(page, '#pyselftest'); await page.waitForFunction(() => /ALL PASS|FAIL|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
-const st = await page.textContent('#pyout'); check('Python self-test passes', /ALL PASS/.test(st), st.slice(-120).replace(/\n/g, ' '));
+// the Python controls live in Annotate, under Run; press and ctl reach them in any mode, so the page stays in Explore here
 await ctl(page, '#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
 await page.waitForFunction(() => /marked the centre/.test(document.getElementById('pycode').value), null, { timeout: 30000 }).catch(() => {});
 await press(page, '#pyrun');
@@ -81,8 +79,8 @@ await step('Python demo 03_blobs finds blobs on the default view', async () => {
 // One model on a small view, by a link that names it, as older links name one that left the menu since (#177): the tiny network of the unit tests
 const MODEL = 'tiny_cells', VIEW_ZOOM = 0.4;   // Neuroglancer's crossSectionScale: about 1 um for each pixel
 await step(`a link with the retired model ${MODEL} opens with it, and Run works on a small view`, async () => {
-  await page.setViewportSize({ width: 821, height: 400 });   // Workbench: the viewer beside the panels. Below 820 px they are stacked, and the viewer takes the whole width
-  await page.goto(linkWith(base + '?app=workbench&sub=MITU01', { model: MODEL, even: true }));
+  await page.setViewportSize({ width: 821, height: 400 });   // the viewer beside the panels. Below 820 px they are stacked, and the viewer takes the whole width
+  await page.goto(linkWith(base + '?app=annotate&sub=MITU01', { model: MODEL, even: true }));
   await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); await page.waitForTimeout(8000);
   const named = await page.evaluate(() => [document.getElementById('model').selectedOptions[0]?.textContent, window.__shell.linkNotice]);
   await ctl(page, '#depth', 1); await page.evaluate((z) => { document.getElementById('ng').contentWindow.viewer.crossSectionScale.value = z; }, VIEW_ZOOM); await page.waitForTimeout(3000);

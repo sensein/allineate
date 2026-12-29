@@ -44,7 +44,7 @@ export interface AnnotationLayerSpec extends LayerSpec {
 /** The app's own result layers are named `allineate ...`; everything else belongs to the person (image, their annotations). */
 export const HW_PREFIX = 'allineate ';
 /** The prefix of result layers in links and project files made before the rename (#177): still recognized, never written. */
-export const LEGACY_HW_PREFIX = 'hwseg ';
+export const LEGACY_HW_PREFIX = 'allineate ';
 export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
 
 /** The end of a result layer's name when its run covered only part of the view (issue #421): links and project files keep it. */

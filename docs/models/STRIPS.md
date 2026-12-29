@@ -2,7 +2,7 @@
 
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
-A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/hwseg/places.py` for Python. Table: `demo/joins.json`.
+A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/allineate/places.py` for Python. Table: `demo/joins.json`.
 
 ## What is wrong with the stated places
 
@@ -99,7 +99,7 @@ The same in Python, from the strips' stated translation, scale and shape:
 
 ```python
 import json
-from hwseg.places import StripPlaces
+from allineate.places import StripPlaces
 places = StripPlaces(json.load(open("demo/joins.json")), "MITU01/20210717h14m15s57/152", "NN", {1: (translation, scale, shape), 2: ...})
 chunk, voxel = places.voxel_at((z, y, x))   # page -> strip and stored voxel
 places.page_of(chunk, voxel)                # and back

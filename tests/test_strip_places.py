@@ -1,13 +1,13 @@
-"""hwseg.places against packages/core/src/join.ts (same fixture), the table of the page, and volume.places of label files (issue #295)."""
+"""allineate.places against packages/core/src/join.ts (same fixture), the table of the page, and volume.places of label files (issue #295)."""
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from hwseg.labels import VolumeRef, validate
-from hwseg.merge import MergeError, common_grid
-from hwseg.places import StripPlaces, slab_scale
+from allineate.labels import VolumeRef, validate
+from allineate.merge import MergeError, common_grid
+from allineate.places import StripPlaces, slab_scale
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((ROOT / "packages/core/test/fixtures/strip-places.json").read_text())["slabs"]

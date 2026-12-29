@@ -568,11 +568,10 @@ describe('project file in the modes UI', () => {
 
   it('a loaded project opens in Review if it was saved there, else in Annotate', async () => {
     expect(modeAfterLoad({ app: 'review' })).toBe('review');
-    expect(modeAfterLoad({ app: 'workbench' })).toBe('annotate'); // nobody lands there without having asked (#450)
+    expect(modeAfterLoad({ app: 'workbench' })).toBe('annotate'); // saved before it went (#450)
     expect(modeAfterLoad({ app: 'explore' })).toBe('annotate');
     expect(modeAfterLoad({})).toBe('annotate');
     expect(modeAfterLoad({ app: 'nonsense' })).toBe('annotate');
-    for (const app of ['annotate', 'review', 'workbench']) expect(modeAfterLoad({ app }, 'workbench')).toBe('workbench'); // no way back there
     const order: string[] = [];
     const t = trace();
     const loadJson = t.loadJson.bind(t);

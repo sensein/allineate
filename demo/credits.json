@@ -350,7 +350,7 @@
    "version": "3.11+ (CI 3.12)",
    "licence": "PSF-2.0",
    "url": "https://www.python.org",
-   "used_for": "The hwseg package, training, evaluation, snapshot bank, tests"
+   "used_for": "The allineate package, training, evaluation, snapshot bank, tests"
   },
   {
    "id": "uv",
@@ -716,7 +716,7 @@
    },
    {
     "area": "Code",
-    "text": "The TypeScript packages, the page modules in demo/, the Python package (src/hwseg), and the build, CI and Slurm scripts were written mostly by agents."
+    "text": "The TypeScript packages, the page modules in demo/, the Python package (src/allineate), and the build, CI and Slurm scripts were written mostly by agents."
    },
    {
     "area": "Tests",

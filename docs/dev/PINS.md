@@ -49,7 +49,7 @@ keeps it that way.
 `uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
 torch comes from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for
 Linux. The `onnx` dependency group (onnx, onnxruntime, onnxscript, exact versions in `pyproject.toml`) is for the ONNX
-export parity test (#12), which CI runs with `HWSEG_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
+export parity test (#12), which CI runs with `ALLINEATE_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
 The package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it
 from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
@@ -176,7 +176,7 @@ In the CI runs of December 21, 2026, `runs-on: ubuntu-latest` gave the `ubuntu-2
     pinned job then fails with a clear message. The image's own packages still change weekly either way.
 - **Python.** Option: keep `"3.12"` (the newest patch).
   - For: 3.12 receives security fixes only, so a new patch changes little and brings those fixes. Every package comes
-    from `uv.lock`, and the log names the patch. (3.12.1 is known to fail the `hwseg.train` CLI test, see the comment in
+    from `uv.lock`, and the log names the patch. (3.12.1 is known to fail the `allineate.train` CLI test, see the comment in
     `ci.yml`.)
   - Against: pinning an exact patch (`"3.12.16"`) would make the interpreter reproducible, but it needs a hand bump for
     each security release, because Dependabot does not update `python-version`.

@@ -111,7 +111,7 @@ const addTestVolume = (t, name, value) => t.frame.evaluate(([name, value]) => {
       for (let i = 0; i < n; i++) out[i] = (i >> 3) & 1 ? value : 0; return out; },
   };
   const url = window.__hwNg.volumes.register('seg', name, provider);
-  core.addLayer({ type: 'segmentation', name: 'hwseg test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
+  core.addLayer({ type: 'segmentation', name: 'allineate test ' + name, source: 'precomputed://' + url, selectedAlpha: 0.4, notSelectedAlpha: 0 });
   return { url, chunk: `${url}/0/${vo[0]}-${vo[0] + 64}_${vo[1]}-${vo[1] + 64}_${vo[2]}-${vo[2] + 16}` };
 }, [name, value]);
 /**

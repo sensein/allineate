@@ -2,7 +2,7 @@
 // project files name it.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { VolumeInfo } from '@hwseg/core';
+import type { VolumeInfo } from '@allineate/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { inKnownSpace, knownPixel, readKnown } from '../src/known.js';

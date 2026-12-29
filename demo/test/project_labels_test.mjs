@@ -50,11 +50,11 @@ await draw(900, false); await talk(1, 'Not saved yet.'); const was = await state
 check('the person has two shapes with comments, one not saved, and an Undo', was.shapes === 2 && was.unsaved > 0 && was.undo, JSON.stringify(was));
 
 // ---- files whose labels cannot be opened
-const text = P.labels[0].text, lab = JSON.parse(text), labels = lab.schema === 'hwseg.project' ? lab.labels : lab, vol = labels.volume;
+const text = P.labels[0].text, lab = JSON.parse(text), labels = lab.schema === 'allineate.project' ? lab.labels : lab, vol = labels.volume;
 const chunked = text.match(/"data":\s*"([A-Za-z0-9+/=]{16,})"/);
 // a part whose bytes are not those its hash names: the same size, one bit changed
 const broken = chunked ? text.replace(chunked[1], (() => { const raw = zlib.inflateSync(Buffer.from(chunked[1], 'base64')); raw[0] ^= 1; return zlib.deflateSync(raw).toString('base64'); })()) : null;
-const otherLevel = vol ? JSON.stringify((() => { const o = JSON.parse(text), v = (o.schema === 'hwseg.project' ? o.labels : o).volume; v.level = v.level === 0 ? 1 : v.level - 1; return o; })()) : text;
+const otherLevel = vol ? JSON.stringify((() => { const o = JSON.parse(text), v = (o.schema === 'allineate.project' ? o.labels : o).volume; v.level = v.level === 0 ? 1 : v.level - 1; return o; })()) : text;
 check('the test files are made: a broken label part, and labels of another zoom level', !!broken && otherLevel !== text, `level ${vol && vol.level}; chunk ${!!chunked}`);
 const ng = resolveView(P, `http://127.0.0.1:${PORT}/`, 'c').ng, write = async (t, view) => (await writeProject({ ng: view ? ng : { ...ng, layers: [] }, ui: P.manifest.view.ui, created: P.manifest.created, labels: [{ name: 'trace', text: t }] })).bytes;
 for (const [tag, t] of [['a broken label part', broken], ['labels of another zoom level', otherLevel]]) {

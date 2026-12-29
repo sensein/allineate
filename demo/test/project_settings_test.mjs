@@ -134,11 +134,6 @@ check('A: the file (format 1.1.0) keeps every Annotate setting and the hidden sh
 check('A: no page errors', !A.errs.length, A.errs.slice(0, 3).join(' | '));
 await A.ctx.close(); // done with it: fewer viewers open at once, which a CI runner needs
 
-// ---------------------------------------------------------------- W: in Workbench the page stays there, where models and Python are (#450)
-{ const W = await fresh('W', '', 'workbench'); await hookReady(W.page); const l = await loadFile(W, saveA.file), s = await W.page.evaluate(() => ({ mode: window.__modes.mode, model: document.getElementById('run').checkVisibility(), python: document.getElementById('pycode').checkVisibility(), shapes: window.__shell.hook().trace.regions().length }));
-  check('W: a project file opened in Workbench stays there, with the models, Python and its shapes', l.ok && s.mode === 'workbench' && s.model && s.python && s.shapes === 2 && !W.errs.length, `${JSON.stringify(s)} ${l.msg} ${W.errs.join()}`);
-  await W.ctx.close(); }
-
 // ---------------------------------------------------------------- B: a fresh profile loads it: the settings and the hidden shape come back
 const B = await fresh('B');
 if (!(await hookReady(B.page))) { check('B: the viewer starts', false); await finish(); }

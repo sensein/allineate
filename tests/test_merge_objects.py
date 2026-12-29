@@ -1,4 +1,4 @@
-"""hwseg.merge: coverage (design 4.1), object similarity, matching and clusters (4.2); design section 10, "Matching"."""
+"""allineate.merge: coverage (design 4.1), object similarity, matching and clusters (4.2); design section 10, "Matching"."""
 import itertools
 import json
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 NUC = L.class_id("nucleus_soma")
 VES = L.class_id("vessel_segment")

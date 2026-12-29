@@ -81,7 +81,6 @@ await Promise.all([
   slow('Explore', '?app=explore', 'Loading Explore'),
   slow('Annotate', '?app=annotate', 'Loading Annotate'),
   slow('Review', '?app=review', 'Loading Review'),
-  slow('Workbench', '?app=workbench', 'Loading Workbench'),
 ]);
 await Promise.all([
   slow('Explore without its list', '?app=explore', 'Loading Explore', { over: true, o: { kept: { 'hw-explore-panel': 'closed' } } }),

@@ -1,6 +1,6 @@
 // The photo of a section in the space of its slab (issue #306): demo/photo-places.json says where it lies (scripts/photo_places.py), this
 // makes the layer and the words that go with it. The photo shows the cut face: one plane, drawn through the whole depth of the slab. Pure.
-import { colorShader, grayShader, windowControl, type LayerSpec } from '@hwseg/core';
+import { colorShader, grayShader, windowControl, type LayerSpec } from '@allineate/core';
 import { isMisplaced, names, offText, sourceTransform, strayText, type Beside, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 type Row = readonly [number, number, number];

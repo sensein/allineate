@@ -3,7 +3,7 @@
 // so the layers, the view and everything else stay as they are. Layout names are validated first: the pinned build
 // silently replaces an unknown name by `xy`.
 //
-// Not exported from `@hwseg/core`'s index: the app (demo/modes.js) imports this module directly, so demo/core.js does not
+// Not exported from `@allineate/core`'s index: the app (demo/modes.js) imports this module directly, so demo/core.js does not
 // carry it.
 
 /** Layout names the pinned Neuroglancer build accepts (checked in UI-MODES.md section 8). */

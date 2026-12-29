@@ -265,7 +265,7 @@ viewers are visible, the one under the pointer leads.
 
 ## 9. Annotations: mapping, rasterizing, import, export, project file
 
-- **One source of truth: the label document** (`hwseg.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
+- **One source of truth: the label document** (`allineate.labels`, `docs/labels/SCHEMA.md`) in the shell. MicroDraw shows the
   regions of its planes; it does not store anything itself.
 - **Region to annotation.** Each MicroDraw region becomes one or more `polygon` annotations with `id = "md-" + uid`,
   `class` from the region's label name (the host's label set is built from the schema's classes for the chosen task, with

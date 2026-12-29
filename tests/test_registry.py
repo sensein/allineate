@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hwseg.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
+from allineate.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
 
 SCHEMA = json.loads((MODELS_DIR / "registry.schema.json").read_text())
 
@@ -98,7 +98,7 @@ def test_menu_selection(reg):
     assert all(e["status"] != "retired" for e in both)
     assert [e["key"] for e in both if e["status"] == "stable"] == [e["key"] for e in stable]
     assert stable == []                                                     # no model is stable yet: the default menu is empty
-    assert {"unet3d_tissue", "unet3d_nuclei", "synth_det3d", "synth_det2d"} <= {e["key"] for e in both}
+    assert [e["key"] for e in both] == ["unet3d_tissue", "synth_det2d"]     # the two other models for nuclei are no longer offered (#668)
 
 
 def test_no_hand_written_weights_are_offered(reg):

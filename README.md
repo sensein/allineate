@@ -34,8 +34,8 @@ model and no automatic label has been checked against labels made by experts. Wo
 
 | You want to | How |
 |---|---|
-| Look at a public dataset | choose a card on the front page, or search in **Explore** |
-| Look at your own images | open them from your computer; they are not uploaded ([guide](docs/user/GUIDE.md#open-images-on-your-computer)) |
+| Look at a public dataset | choose a card on the front page, or press **Open** in any mode |
+| Look at your own images | **Open**, then choose a folder or files on your computer; they are not uploaded ([guide](docs/user/GUIDE.md#open-images-on-your-computer)) |
 | Compare a slab with its photo, its MRI or other stains | choose what is shown with **Views** |
 | Outline a structure and name it | **Annotate**: draw, then choose a name from a list, an ontology or your own words |
 | Run a model or Python on what you see | the **Run** tab in Annotate |
@@ -56,8 +56,8 @@ another is approximate; the page says how far off it is where that was measured.
 
 The [user guide](docs/user/GUIDE.md) has every step with pictures. A problem or a wish? [Open an issue](https://github.com/sensein/allineate/issues/new).
 
-**Models.** The **Run** tab in Annotate offers one model today: a draft that outlines tissue. It proposes shapes, and you keep or remove each one. You can
-also run your own Python there. Better models are being trained in [anyzoom](https://github.com/sensein/anyzoom); none of them is in the page yet.
+**Models.** The **Run** tab in Annotate offers two models today: one outlines tissue, and one finds cell nuclei on a single plane. Both are
+experimental, so check every result. You can also run your own Python there. Better models are being trained in [anyzoom](https://github.com/sensein/anyzoom); none of them is in the page yet.
 
 ## For developers
 
@@ -89,7 +89,7 @@ More in the [developer guide](docs/dev/GUIDE.md) and [E2E.md](docs/dev/E2E.md).
 | `packages/` | the source of the page, in TypeScript, in seven parts |
 | `demo/` | the rest of the page: HTML, styles, older JavaScript, the list of models, small data files, and the browser tests. It will be moved ([#646](https://github.com/sensein/allineate/issues/646)) |
 | `datasets/` | one file for each dataset on the front page |
-| `src/hwseg/` | the Python package, still under an old name: labels, merging, project files, placing slabs, light correction, level sets, evaluation of models |
+| `src/allineate/` | the Python package: labels, merging, project files, placing slabs, light correction, level sets, evaluation of models |
 | `scripts/`, `settings/`, `pipelines/` | build, checks, deploy, and the steps that prepare data, with their settings |
 | `bank-manifests/` | lists of the image samples that the evaluation reads |
 | `tests/` | the Python tests |
@@ -107,16 +107,13 @@ Built files are not in the repository. After a change on `main`, CI builds the s
 
 ### Models in the code
 
-The list of models is [registry.json](demo/models/registry.json); a test compares this table with it. Only `unet3d_tissue` is offered in Annotate. The other
-three find nuclei, and can be opened only in the old Workbench, which is going away. All are experimental: none passed every automatic check
-([STATUS.md](docs/models/STATUS.md)).
+The list of models is [registry.json](demo/models/registry.json); a test compares this table with it. Annotate offers both, under **Run**. Both are
+experimental: neither passed every automatic check ([STATUS.md](docs/models/STATUS.md)).
 
 | Model | Status | Task | Notes |
 |---|---|---|---|
 | `unet3d_tissue` | experimental | tissue (all 15 stains) | 3-D U-Net trained on rule-made labels, run with ONNX Runtime Web. A draft: it agrees with rule-made labels, not with human truth. Gates not run. Weights from Hugging Face, hash-checked. |
-| `unet3d_nuclei` | experimental | nuclei (YO, NN) | Same network, nuclei head. A draft that agrees with rule-made labels; valid only for YO / NN at in-plane voxels of 5.25 um or less. Gates not run. |
-| `synth_det3d` | experimental | nuclei (YO, NN) | 3-D detector trained on synthetic data only (#157), run with ONNX Runtime Web. On public labeled light-sheet data it finds cells (centroid F1 0.81) but its masks are too small; read it as detections. Gates not run. |
-| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Same, with in-plane kernels: for one plane or widely spaced planes. Gates not run. |
+| `synth_det2d` | experimental | nuclei (YO, NN), single planes | Detector trained on synthetic data only (#157), run with ONNX Runtime Web, each plane on its own. On public labeled light-sheet data it finds cells, but its masks are too small; read it as detections. By eye it marks most of the bright cells in the cortex, with marks that are smaller than the cells, and some noise. Gates not run. |
 
 ### Contribute
 

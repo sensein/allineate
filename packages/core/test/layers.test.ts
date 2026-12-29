@@ -54,11 +54,11 @@ describe('layer list edits', () => {
     expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate cells']);
     expect(JSON.stringify(cur)).toBe(frozen);
   });
-  it('an old link: `hwseg ...` result layers are still the app layers, and a new run replaces them with `allineate ...`', () => {
-    const old: LayerSpec = { type: 'segmentation', name: 'hwseg tissue / white-matter segmentation' };
+  it('a link: `allineate ...` result layers are the app layers, and a new run replaces them', () => {
+    const old: LayerSpec = { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' };
     expect(isHwLayer(old.name)).toBe(true);
-    expect(isHwLayer('hwseg detections')).toBe(true);
-    expect(isHwLayer('hwsegment notes')).toBe(false);
+    expect(isHwLayer('allineate detections')).toBe(true);
+    expect(isHwLayer('allineated notes')).toBe(false);
     expect(isHwLayer('my allineate notes')).toBe(false);
     const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, old, mine] };
     expect(viewKey(s, isHwLayer)).toBe(viewKey({ ...s, layers: [image, mine] }, isHwLayer));
@@ -125,7 +125,7 @@ describe('layer list edits', () => {
     const m = restampSegSources([multi, a], 'k4');
     expect([m.n, m.layers[0]]).toEqual([1, multi]); // left alone, and not counted as restamped
     const T = 'f'.repeat(32); // URLs with a page token (issue #73)
-    const t = segLayer('hwseg t', `precomputed://http://h/virtual/${T}/seg/TTT.s1`, 0.5);
+    const t = segLayer('allineate t', `precomputed://http://h/virtual/${T}/seg/TTT.s1`, 0.5);
     expect(layerSourceUrl(restampSegSources([t], 'k5', 'TTT').layers[0]!)).toBe(`precomputed://http://h/virtual/${T}/seg/TTT.k5`);
   });
 });

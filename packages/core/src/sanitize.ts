@@ -79,7 +79,7 @@ const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
 /** Kinds the page computes itself. */
 export const BUILTIN_KINDS = ['onnx', 'py', 'trace'] as const;
 /**
- * A label set's name (hwseg.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
+ * A label set's name (allineate.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
  * draws of its own labels.
  */
 const LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
@@ -189,7 +189,7 @@ const TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace('dot(uSubspaceM
  * table, with the single-stain shader's window. Its controls hold a color (`#rrggbb`) and a checkbox besides numbers. A copy:
  * packages/core/test/sanitize.test.ts checks that it is the one channels.ts writes.
  */
-export const CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+export const CHANNEL_SHADER = `// allineate channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
 #uicontrol float lo slider(min=0, max=12, step=0.05, default=4)

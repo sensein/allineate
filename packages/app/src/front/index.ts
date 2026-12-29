@@ -14,7 +14,9 @@ const SOURCE = 'https://github.com/sensein/allineate';
 const ISSUES = `${SOURCE}/issues`;
 
 interface App {
-  __shell?: { dataPanel(): Promise<{ open(what?: string): unknown }> };
+  __shell?: {
+    dataPanel(): Promise<{ open(what?: string, way?: 'here'): unknown; drop(files: File[], folder?: Promise<unknown> | null): unknown }>;
+  };
   __project?: { load(file: File): Promise<unknown> };
   __about?: { open(): unknown };
   __hwStart?: Start;
@@ -71,6 +73,17 @@ const loadProject = async (f: File | undefined) => {
   if (f) await (await enter()).__project?.load(f);
 };
 
+/** as demo/project-ui.js does in the app: what a drop holds is read at once, before anything waits */
+async function dropped(d: DataTransfer): Promise<void> {
+  type Item = DataTransferItem & { getAsFileSystemHandle?(): Promise<unknown> };
+  const items = ([...d.items] as Item[]).filter((i) => i.kind === 'file');
+  const files = [...d.files];
+  const dir = items.some((i) => i.webkitGetAsEntry?.()?.isDirectory);
+  const one = items.length === 1 ? items[0]!.getAsFileSystemHandle?.() : null;
+  if (!dir && files.every((f) => /\.(json|zip)$/i.test(f.name))) return loadProject(files[0]);
+  (await (await enter()).__shell?.dataPanel())?.drop(files, dir ? (one ?? null) : undefined);
+}
+
 /** what is typed in the dandiset field: an address of its own, or, when a server would refuse or not see all of it, the app on this page */
 const openData = (v: string) => (v.includes('#') || v.length > 1000 ? void enter(v) : location.assign(`?data=${encodeURIComponent(v)}`));
 
@@ -125,7 +138,7 @@ function page(f: Featured | null): HTMLElement {
           title: 'Open something else',
           id: 'f',
           data: openData,
-          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open(),
+          folder: async () => void (await (await enter()).__shell?.dataPanel())?.open('', 'here'),
           project: loadProject,
         }),
       ),
@@ -159,7 +172,7 @@ async function show(): Promise<void> {
   };
   addEventListener('hashchange', follow);
   addEventListener('popstate', follow);
-  // a project file dropped on the front page; once the app is here, it takes them itself
+  // a project file, images, or a folder dropped on the front page; once the app is here, it takes them itself
   const files = (e: DragEvent) => !entered && !!e.dataTransfer?.types.includes('Files');
   addEventListener('dragover', (e) => {
     if (files(e)) e.preventDefault();
@@ -167,7 +180,7 @@ async function show(): Promise<void> {
   addEventListener('drop', (e) => {
     if (!files(e)) return;
     e.preventDefault();
-    void loadProject(e.dataTransfer!.files[0]);
+    void dropped(e.dataTransfer!);
   });
 }
 void show();
