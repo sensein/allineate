@@ -5,7 +5,9 @@
 // - the map: a line for each section with a place, another color where the order is in question, none for those without a place or left out, with why;
 // - one click opens the section at that point of the template, the arrows open its neighbor; a section without a place says so, and the map stays;
 // - two images of a section as the stains of a slab: buttons, F, side by side, the same tissue at the same place, also when the other one is opened;
-//   Display is about the one in view; a section with one image has no buttons;
+//   Display is about the one in view; a section with one image has no buttons; beside the template each image, the neighbor in another stain, and the template
+//   have a button of their own, on or off by itself; the map is one press away before the template is shown;
+// - from a card with a saved view, what it does not show has Auto when a person puts it there;
 // - a template that was replaced in the archive is not shown; on a narrow page the map does not cover the image.
 // Env: SITE, SHOT_DIR, PORT
 import { chromium } from 'playwright';
@@ -13,6 +15,7 @@ import path from 'path'; import { spawn } from 'child_process'; import { fileURL
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr } from './zarr_stores.mjs';
+import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8479), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -49,6 +52,7 @@ async function archive(ctx) {
     if (/^\/dandisets\/00199[89]\/$/.test(p)) return json(r, { embargo_status: 'OPEN', most_recent_published_version: null });
     if (/^\/dandisets\/00199[89]\/versions\/draft\/$/.test(p)) return json(r, { name: 'Made up', license: ['spdx:CC-BY-4.0'] });
     if (a) { const f = L.find(({ row: q }) => q.asset_id === a[2] || q.zarr === a[2]); return f ? json(r, a[1] === 'zarr' ? { name: f.row.path, dandiset: '001999' } : { ...f.row, metadata: { digest: { 'dandi:dandi-zarr-checksum': `${'1'.repeat(32)}-11--1000` } } }) : json(r, {}, 404); }
+    if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'); return json(r, { count: L.length, next: null, results: p.includes('/001999/') ? L.filter(({ row: q }) => q.path.startsWith(at)).map(({ row: q }) => ({ path: q.path, aggregate_size: q.size, asset: { asset_id: q.asset_id, url: `https://dandiarchive.s3.amazonaws.com/zarr/${q.zarr}/` } })) : [] }); }
     const hit = want ? L.filter(({ row: q }) => q.path === want) : []; return json(r, { count: hit.length, next: null, results: hit.map((f) => f.row) });
   });
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', async (r) => {
@@ -106,6 +110,14 @@ try {
   const heads = async () => { await T.waitForTimeout(2500); return (await over(T)).heads.join(); }; await T.keyboard.press('f'); const f1 = await heads(); await T.keyboard.press('f'); const f2 = await heads(); check('F goes on to the template, and back to the first image', /^Template/.test(f1) && /^DF/.test(f2), JSON.stringify([f1, f2]));
   await T.click('#set-stains'); await inBF([200, 180]); await T.waitForTimeout(500); const two = await over(T); check('side by side, each with a scale bar', two.heads.length === 2 && /^DF/.test(two.heads[0]) && /^BF/.test(two.heads[1]) && two.scale.length === 2, JSON.stringify(two)); await T.screenshot({ path: path.join(SHOTS, 'reference_3.png') });
   const its = L[1].row; await T.evaluate((a) => window.__shell.openEntry({ assets: [a], facts: [], same: true, choice: true }), { dandiset: '001999', version: 'draft', path: its.path, asset: its.asset_id }); check('the other one opens from the list', await on(T, 's1', 'BF')); await T.waitForTimeout(3000); const opened = await look(); check('at the same tissue', Math.abs(opened.at[0] - 260) < 0.1 && Math.abs(opened.at[1] - 220) < 0.1, JSON.stringify(opened)); await T.context().close();
+  // ---- each image beside the template on or off by itself, from the button of the map
+  { const V = await fresh('s1', 'DF'); await V.waitForSelector('#set-map', { timeout: 60000 }).catch(() => 0); check('the map is offered before the template is shown', await V.textContent('#set-map') === 'Map of sections' && await V.getAttribute('#set-map', 'aria-pressed') === 'false' && !(await map(V)));
+    await V.click('#set-map'); check('one press opens it, beside the template', await mapHas(V, 's1') && await V.getAttribute('#set-mri', 'aria-pressed') === 'true');
+    const row = () => V.evaluate(() => [...document.querySelectorAll('#hw-stainbtns button')].map((b) => `${b.textContent} ${b.getAttribute('aria-pressed')}`).join()), shown = async (n) => { await V.waitForFunction((k) => document.getElementById('ng').contentDocument.querySelectorAll('.hwv-scale i').length === k, n, { timeout: 30000 }).catch(() => 0); return (await over(V)).heads.map((t) => /^(Template|DF|BF|two)/.exec(t)?.[1]).join(); }, press = (t) => V.locator('#hw-stainbtns button', { hasText: t }).click();
+    check('a button for the template, each image, and the neighbor in another stain', await shown(3) === 'Template,DF,BF' && await row() === 'Template (MRI) true,DF true,BF true,two false', await row());
+    await press(/^BF$/); check('BF goes, the others stay', await shown(2) === 'Template,DF' && await row() === 'Template (MRI) true,DF true,BF false,two false', await row()); await press(/^Template/); check('so does the template', await shown(1) === 'DF' && await row() === 'Template (MRI) false,DF true,BF false,two false', await row());
+    await press(/^DF$/); check('the last one stays, and the page says so', /One image stays/.test(await V.textContent('#set-note')) && /DF true/.test(await row())); await press(/^BF$/); await press(/^Template/); await press(/^two$/); check('and back, each at its place, with the neighbor', await shown(4) === 'Template,DF,BF,two' && await row() === 'Template (MRI) true,DF true,BF true,two true', `${await shown(4)} ${await row()}`);
+    check('the neighbor says what it is', /The section beside this one, n1\. Approximate/.test((await over(V)).what.join()), (await over(V)).what.join()); await V.waitForTimeout(1500); await V.screenshot({ path: path.join(SHOTS, 'reference_4.png') }); await V.context().close(); }
   const O = await fresh('s3', 'DF'); await O.waitForSelector('#set-mri', { timeout: 60000 }); await O.waitForTimeout(1000); check('one image alone: no buttons', !(await O.$('#hw-stainbtns button')) && !(await O.$('#set-stains'))); await O.context().close();
   // ---- a click on the line of the section on screen only moves; the gray values stay for the next section, and are not used for another reference
   const G = await fresh('s1', 'DF', '&views=mri'); await mapHas(G, 's1'); await got(G, POINTS); await G.locator('#piece-map .pm-series button', { hasText: 'one' }).click(); const gray = () => G.evaluate(() => { const l = window.__shell.hook().sets.picture()?.look; return l ? [l.black, l.white] : null; });
@@ -127,6 +139,12 @@ try {
     const second = await isIts(); check(`and ${other}, the other image of the section, has what it has alone`, second === auto[other], second); await Q.click('#set-stains'); await Q.waitForTimeout(3000); check('the same in the views of both', await set(Q) === auto[k] && await its(`image:${other}`) === auto[other], `${await set(Q)} ${await its(`image:${other}`)}`); await Q.click('#set-mri'); await mapHas(Q, 's1');
     if (k === 'DF') { await Q.evaluate(() => window.__shell.hook().core.patchLayer('image', { shaderControls: { black: 0.1, white: 0.7 } })); await Q.waitForTimeout(3000); check('what a person set stays', await set(Q) === '[0.1,0.7]' && await its('image:BF') === auto.BF, await set(Q)); await Q.selectOption('#pm-pick', 's2'); await on(Q, 's2', 'DF'); await mapHas(Q, 's2'); const next = await isSet(Q), too = await isIts(); check('and the next section, opened from the map, has it, with its other image', next === auto.DF && too === auto.BF, `${next} ${too}`); }
     await Q.context().close(); }
+  // ---- a card with a saved view of one image: it keeps what the view says, and the images that it does not show have Auto when they come
+  { const Q = await fresh('s1', 'DF', '', undefined, true); await isSet(Q); await Q.evaluate(() => window.__shell.hook().core.patchLayer('image', { shaderControls: { black: 0.1, white: 0.7 } })); await Q.waitForTimeout(1500); const view = viewIn(await Q.evaluate(() => window.__shell.shareUrl())); delete view.ui.views; delete view.ui.looks;
+    await Q.evaluate((v) => window.__shell.openEntry({ assets: v.ui.image.files, facts: [], view: v }), view); await Q.waitForTimeout(1000); await on(Q, 's1', 'DF'); await Q.waitForSelector('#hw-stainbtns button'); const its = () => Q.evaluate(() => { const l = window.__shell.hook().sets.set()?.looks?.['image:BF']; return l ? JSON.stringify([l.black || 0, l.white].map((v) => +v.toFixed(2))) : null; });
+    await Q.locator('#hw-stainbtns button', { hasText: /^BF$/ }).click(); for (let i = 0; i < 60 && !(await its()); i++) await Q.waitForTimeout(250); check('from a card, bright field has Auto too', await its() === auto.BF, await its()); await Q.click('#set-mri'); await mapHas(Q, 's1'); await Q.waitForTimeout(3000); check('and the saved colors of dark field stay', await set(Q) === '[0.1,0.7]' && await its() === auto.BF, `${await set(Q)} ${await its()}`);
+    const seen = viewIn(await Q.evaluate(() => { window.__shell.hook().sets.setLook('image:BF', null); return window.__shell.shareUrl(); })); await Q.context().close();
+    const Z = await fresh('s1', 'DF', '', undefined, true); await Z.goto(`${URL0}?app=explore#s=${encodeURIComponent(JSON.stringify(seen))}`); await on(Z, 's1', 'DF'); await Z.waitForTimeout(6000); check('an image that a link shows as stored stays so', await Z.evaluate(() => { const s = window.__shell.hook().sets.set(); return s.views.length === 3 && !s.looks?.['image:BF']; })); await Z.context().close(); }
   tissue = null;
   // ---- no place
   const C = await fresh('s4', 'DF', '&views=mri'); const said = await C.waitForFunction(() => /no place in the template/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false);

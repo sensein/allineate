@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fileNgState, SAME, type BesideImage, type FileRef, type VolumeInfo, type ZarrPart } from '@allineate/core';
 import { describe as described, readSpec, specOf } from '../src/image-spec.js';
-import { besideLayers, shortNames } from '../src/layer-list.js';
+import { besideLayers, shortNames, stackName } from '../src/layer-list.js';
 import { ownImage } from '../src/own-image.js';
 
 const id = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -107,4 +107,22 @@ describe('images open together', () => {
     const now = described({ ...v, beside: [v.beside![0]!, beside('c', { how: 'center', about })] }, { voxel: [2, 2, 2] });
     expect(now.beside!.map((b) => b.matrix[1]![1])).toEqual([1, 0.5]);
   });
+});
+
+describe('the images of a stack in words', () => {
+  const contrasts = [
+    { id: 'BF', meaning: 'bright field' },
+    { id: 'DF', meaning: 'dark field' },
+    { id: 'Nissl' },
+    { id: 'NN', meaning: 'neurons' },
+  ];
+  it.each([
+    ['template_res-250um_desc-MSME_T2w.ome.zarr', 'Template (MRI)'],
+    ['sub-MR243_stain-FS_space-LINC_desc-stacked_DF.ome.zarr', 'DF (dark field)'],
+    ['sub-MR243_stain-FS_space-LINC_desc-stacked_BF.ome.zarr', 'BF (bright field)'],
+    ['sub-MR243_stain-nissl_space-LINC_desc-stacked_BF.ome.zarr', 'Nissl'],
+    ['a/sub-MITU01_sample-hemisphere_stain-NN_space-individual_desc-stacked_SPIM.ome.zarr', 'NN (neurons)'],
+    ['sub-MITU01_ses-MRI_flip-2_VFA.ome.zarr', 'MRI'],
+    ['photo.png', ''],
+  ])('%s', (path, name) => expect(stackName(path, contrasts)).toBe(name));
 });

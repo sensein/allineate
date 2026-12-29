@@ -65,12 +65,16 @@ opens at the place that was on screen.
 ### Macaque sections beside their template, and a map for slabs and sections
 
 A section of DANDI:001762 has a new view, **Template**: the MRI template of a macaque brain, cut in the plane of the section, as the MRI stands
-beside a slab. **Map** shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
+beside a slab. **Map of sections**, or **Map of slabs**, shows all slabs of MITU01, or all sections, as lines on the MRI or the template, and one click opens another one. Nissl and
 tracer sections are on one map, each in its color, and the arrows go through both by sample number. The places are approximate, and nobody has
 checked them.
 
 Dark field and bright field of one section are now one section with two images: buttons at the bottom left, F, and side by side, at the same place
-and zoom.
+and zoom. Beside the template, a button switches each view on or off: the template, dark field, bright field, and the Nissl section next to it.
+
+The slabs on the MRI have such buttons for the MRI and each stain. In Explore, **All in one view** opens them once a dataset is chosen.
+
+An image that you put beside one from a card, a link, or a file now gets Auto too. What the card, link, or file shows stays as it was saved.
 
 ### Brain regions over all slabs on the MRI
 

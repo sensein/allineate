@@ -204,7 +204,7 @@ export interface ShellLike extends ExploreShell {
   /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
-  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string> } | null;
+  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string>; each?: true } | null;
   /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
   middle?(): Promise<number | null>;
   middleText?(): string;
@@ -263,6 +263,8 @@ export interface ModesApi {
   /** the control for the planes and the bar above the image, for what is open now */
   updatePlane(): void;
   scaleBar(): void;
+  /** the buttons on the image follow the views */
+  stainButtons(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
@@ -1928,8 +1930,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
           'button',
           {
             type: 'button',
-            title: `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
-            onclick: () => shell.showStain?.(n),
+            title: s?.each
+              ? `${s.tips?.[n] ? `${n}, ${s.tips[n]}` : n}: show or hide it`
+              : `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
+            onclick: () => {
+              shell.showStain?.(n);
+              renderStains();
+            },
           },
           n,
         );
@@ -2744,6 +2751,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return unsavedReview();
     },
     scaleBar: showScale,
+    stainButtons: renderStains,
     panel: () => {
       if (regions.dataset.live === '1') annots.render();
     },

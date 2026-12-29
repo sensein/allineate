@@ -646,13 +646,17 @@ export function installSetViews(o: SetViewsOptions) {
     if (!set || o.drawing()) return;
     const n = set.views.length;
     if (n > 1 && seen().length === 1) return setActive((set.active + by + n) % n);
-    await show(set.active, nextImage(has(), set.views[set.active]!.show, by));
+    const own = { ...has(), others: beside.filter((b) => !b.apart && !isNear(b.role)).map((b) => b.role) as Other[] };
+    await show(set.active, nextImage(own, set.views[set.active]!.show, by));
   }
-  function add(show_: readonly Role[]): void {
+  /** `at`: the views from there on move up; left out: after the last one */
+  function add(show_: readonly Role[], at = set?.views.length ?? 0): void {
     if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
     enlarged = null;
-    set.views.push({ show: [...show_], ...(colored() ? { color: true } : {}) });
-    set.active = set.views.length - 1;
+    keepPlaces();
+    going = null;
+    set.views.splice(at, 0, { show: [...show_], ...(colored() ? { color: true } : {}) });
+    set.active = at;
     set.changed = true;
     changed();
   }

@@ -42,6 +42,10 @@ const cards = () => p.evaluate((id) => [...document.querySelectorAll(`#hw-ex-lis
 check('the list is that of the card, with one entry', await cards() === 1, `${await cards()}`); check('its title has the number of the dandiset', new RegExp(`DANDI ${card.id.slice(0, 6)}: ${card.name}$`).test(await p.evaluate(() => document.querySelector('#hw-explore h3, #hw-explore h2').textContent)));
 
 check('the page names the slab at the cross', await said('^Slab \\w+ at the cross'), await chip()); const from = xyz(s), sample = /^Slab (\w+)/.exec(await chip())?.[1];
+{ // the MRI and each stain have a button, as the stains of a slab: on or off, the others stay
+  const row = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#hw-stainbtns button')].map((b) => [b.textContent, b.getAttribute('aria-pressed') === 'true']))), press = async (t) => { await p.locator('#hw-stainbtns button', { hasText: t }).click(); await p.waitForTimeout(700); return row(); }, r = await row();
+  check('a button for the MRI and each stain, in words', JSON.stringify(Object.keys(r)) === JSON.stringify(['MRI', 'NN (neurons)', 'YO (nuclei)', 'LEC (vessels)']) && r.MRI && Object.values(r).filter(Boolean).length === 2, JSON.stringify(r)); const off = Object.keys(r).find((k) => !r[k]);
+  const a = await press(off), b = await press('MRI'), c = await now(); check('each on or off by itself', a[off] && a.MRI && !b.MRI && b[off] && c.on.length === 2, JSON.stringify([a, b, c.on])); await press('MRI'); check('and back as it was', JSON.stringify(await press(off)) === JSON.stringify(r)); }
 await p.screenshot({ path: path.join(SHOTS, 'slab-stack.png') });
 { // the regions of the MRI over the stack
   await p.waitForSelector('#regions:not([hidden])', { state: 'attached', timeout: 20000 }).catch(() => {}); check('it offers the regions of the MRI, off at first', !(await regions()).on && !asked.length && await p.evaluate(() => !document.getElementById('regions').hidden), String(asked.length));

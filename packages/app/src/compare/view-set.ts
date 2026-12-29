@@ -44,6 +44,14 @@ export interface ViewSet {
   /** how a person set the pictures beside the stains; left out: as they open */
   looks?: Looks;
 }
+/** one image that has a view of its own, or not */
+export interface Choice {
+  role: Role;
+  /** on its button */
+  name: string;
+  /** what the name means */
+  tip?: string;
+}
 /** What a sample has. */
 export interface Has {
   /** in the order in which they are shown */
@@ -63,6 +71,8 @@ export interface Has {
   piece?: string;
   /** why another picture is not there */
   missing?: Partial<Record<Role, string>>;
+  /** what a person can switch on and off where images stand side by side: the images of the piece, one of its neighbor, and the reference */
+  choices?: readonly Choice[];
   /** other samples that a view can show */
   near?: readonly Role[];
   /** something was drawn by hand */
@@ -188,6 +198,22 @@ export function nextImage(has: Has, show: readonly Role[], by: 1 | -1): Role[] {
   const all: Role[] = [...imagesOf(has), ...(has.images ? pictures(has) : (has.others ?? []))];
   const i = show.length === 1 ? all.indexOf(show[0]!) : -1;
   return all.length ? [all[i < 0 ? 0 : (i + by + all.length) % all.length]!] : [...show];
+}
+
+/** the choices of a piece where views stand side by side; null: one view, or views that are made of something else */
+export const choicesOf = (has: Has | null, s: ViewSet | null): readonly Choice[] | null =>
+  has?.choices?.length && s && (s.set === 'mri' || s.set === 'stains') ? has.choices : null;
+/**
+ * What a press on a choice does: `off`, the views that go, the last one first; or `at`, where its view comes in, so that the views keep the
+ * order of the buttons; or `no`, why nothing happens.
+ */
+export function pressed(all: readonly Choice[], s: ViewSet, role: Role): { off: number[] } | { at: number } | { no: string } {
+  const off = s.views.flatMap((v, i) => (v.show.includes(role) ? [i] : [])).reverse();
+  if (off.length) return off.length < s.views.length ? { off } : { no: 'One image stays on the screen.' };
+  if (s.views.length >= MAX_VIEWS) return { no: 'Four views at most. Switch one of them off first.' };
+  const place = (r: Role) => all.findIndex((c) => c.role === r);
+  const after = s.views.findIndex((v) => place(v.show[0]!) > place(role));
+  return { at: after < 0 ? s.views.length : after };
 }
 
 /** why this slab has neither the MRI nor the photo; empty: it has one, or nothing is known */

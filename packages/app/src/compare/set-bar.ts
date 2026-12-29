@@ -6,6 +6,7 @@ import { openMenu, type MenuRow } from './popup.js';
 import type { SetViewsApi } from './set-views.js';
 import {
   ALL,
+  choicesOf,
   defaultSets,
   nextImage,
   imageRole,
@@ -13,6 +14,7 @@ import {
   SET_NAMES,
   stainRole,
   noPicture,
+  pressed,
   stainsIn,
   isImage,
   viewText,
@@ -25,7 +27,7 @@ import {
 
 export { mriFor, pieceOf } from './slab-mri.js';
 export { photoFor } from './slab-photo.js';
-export { imageBeside, imagesOf, sameTissue } from './section-images.js';
+export { imageBeside, imagesOf, neighborBeside, neighborOf, sameTissue } from './section-images.js';
 export { slabBeside } from './slab-near.js';
 export { installStackChip } from './stack-chip.js';
 export { isResultLayer, isTraceLayer } from '../modes/state.js';
@@ -45,8 +47,8 @@ export interface SetBarOptions {
   pick(set: ViewSet | null): void;
   /** one more view with another sample */
   near(role: Role): void;
-  /** the map of all pieces beside the views; null: there is none now */
-  map?: { on(): boolean | null; press(): void };
+  /** the map of all pieces beside the views; null: there is none now. `opens`: there is one, and it comes with the views beside the reference */
+  map?: { on(): boolean | null; press(on?: boolean): void; opens?(): boolean };
 }
 const CHANNELS = 'Channels';
 const TIPS: Record<SetId | '', string> = {
@@ -113,10 +115,29 @@ export function installSetBar(o: SetBarOptions) {
     ...(has.near ?? []).map((k) => ({ text: viewText([k]).replace(/^./, (c) => c.toUpperCase()), onclick: () => o.near(k) })),
   ];
   const headed = (head: string, rows: MenuRow[]): MenuRow[] => rows.map((r, i) => (i ? r : { ...r, head }));
-  /** the images one can step through where one view shows them, and those that are on screen; null: several views, or one stain only */
-  function stains(): { all: string[]; on: string[]; tips?: Record<string, string> } | null {
+  /** what the buttons on the image are about */
+  interface Buttons {
+    all: string[];
+    on: string[];
+    tips?: Record<string, string>;
+    /** each is on or off by itself; else a press shows that one in place of the other */
+    each?: true;
+  }
+  /**
+   * The images one can step through where one view shows them, and those that are on screen. Where images of a section stand side by side:
+   * all that can stand there. Null: other views, or one stain only.
+   */
+  function stains(): Buttons | null {
     const has = o.has();
     const set = api()?.info().set;
+    const each = choicesOf(has, set ?? null);
+    if (each)
+      return {
+        all: each.map((c) => c.name),
+        on: each.filter((c) => set!.views.some((v) => v.show.includes(c.role))).map((c) => c.name),
+        tips: Object.fromEntries(each.map((c) => [c.name, c.tip ?? ''])),
+        each: true,
+      };
     if (!has || (set && set.views.length > 1)) return null;
     if (has.images) {
       const show = set?.views[0]!.show ?? [stainRole(has.first)];
@@ -128,10 +149,19 @@ export function installSetBar(o: SetBarOptions) {
     }
     return { all: [...has.stains], on: set ? stainsIn(set.views[0]!.show, has) : o.shown().filter((s) => has.stains.includes(s)) };
   }
-  /** puts one stain on screen, in the one view */
+  /** puts one stain on screen, in the one view; side by side, the view of an image comes or goes */
   function showStain(stain: string): void {
     const v = api();
     const has = o.has();
+    const set = v?.info().set ?? null;
+    const each = choicesOf(has, set);
+    const one = each?.find((c) => c.name === stain);
+    if (v && set && one) {
+      const to = pressed(each!, set, one.role);
+      if ('off' in to) for (const i of to.off) v.remove(i);
+      else if ('at' in to) v.add([one.role], to.at);
+      return say('no' in to ? to.no : '');
+    }
     if (v && has) void v.show(v.info().set!.active, [imageRole(has, stain)]);
     else if (has) o.pick(defaultSets(has, stain).find((s) => s.set === 'flip') ?? null);
   }
@@ -157,6 +187,7 @@ export function installSetBar(o: SetBarOptions) {
       has?.others,
       no,
       o.map?.on(),
+      o.map?.opens?.(),
     ]);
     if (key === drawn) return;
     drawn = key;
@@ -205,9 +236,14 @@ export function installSetBar(o: SetBarOptions) {
     };
     const mapButton = () => {
       const on = o.map?.on() ?? null;
-      if (on === null) return [];
-      const b = button('Map', 'set-map', `A map of all ${has?.piece ?? 'slab'}s, to choose another one`, () => o.map!.press());
-      b.setAttribute('aria-pressed', String(on));
+      const piece = has?.piece ?? 'slab';
+      if (on === null && !(wide && offered.some((s) => s.set === 'mri') && o.map?.opens?.())) return [];
+      const beside = on === null ? `, beside the ${has?.reference?.toLowerCase() ?? 'MRI'}` : '';
+      const b = button(wide ? `Map of ${piece}s` : 'Map', 'set-map', `A map of all ${piece}s, to choose another one${beside}`, () => {
+        if (on === null) choose('mri');
+        o.map!.press(on === null ? true : undefined);
+      });
+      b.setAttribute('aria-pressed', String(on === true));
       return [b];
     };
     o.bar.replaceChildren(

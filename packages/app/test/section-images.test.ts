@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imagesOf, onImage, sameTissue } from '../src/compare/section-images.js';
+import { imagesOf, neighborOf, onImage, sameTissue } from '../src/compare/section-images.js';
 import type { Affine, SlabPlaces } from '../src/compare/slab-mri.js';
 
 const from: Affine = [
@@ -33,5 +33,31 @@ describe('the images of a section', () => {
     // the matrix for the viewer, z, y, x
     const m = onImage(d, b, D, B).map((r) => r[0] * 0.5 + r[1] * p[1]! + r[2] * p[0]! + r[3]);
     [0.5, 2000.5, 1000.5].forEach((v, i) => expect(m[i]).toBeCloseTo(v, 5));
+  });
+  it('have the neighbor in another stain beside them, by the way through the template', () => {
+    const at = (dx: number): Affine => [
+      [1, 0, 0, dx],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+    ];
+    const piece = (order: number, series: string, dx: number, more = {}) => ({
+      order,
+      series,
+      stains: { A: { image: `${series}${order}.zarr`, slab_from_mri_um: at(dx) } },
+      ...more,
+    });
+    const p = (slabs: object) => ({ mri: {}, slabs }) as unknown as SlabPlaces;
+    const n = neighborOf(p({ a: piece(1, 'Nissl', 50), b: piece(2, 'tracer', 20), c: piece(3, 'Nissl', 70) }), 'b')!;
+    expect([n.sample, n.image.name, n.image.image, n.doubt]).toEqual(['a', 'Nissl', 'Nissl1.zarr', false]);
+    expect(n.image.from).toEqual(at(30));
+    // the one after it, where the one before is missing or of the same stain
+    expect(neighborOf(p({ b: piece(2, 'tracer', 20), c: piece(3, 'Nissl', 70, { doubt: 'x' }) }), 'b')).toMatchObject({
+      sample: 'c',
+      doubt: true,
+    });
+    expect(neighborOf(p({ a: piece(1, 'tracer', 0), b: piece(2, 'tracer', 20) }), 'b')).toBeNull();
+    expect(
+      neighborOf(p({ a: { ...piece(1, 'Nissl', 0), stains: { A: { image: 'x', no: 'no place' } } }, b: piece(2, 'tracer', 20) }), 'b'),
+    ).toBeNull();
   });
 });
