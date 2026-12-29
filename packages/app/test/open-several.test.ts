@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { waysToSee } from '../src/open-several.js';
+import { namesOf, waysToSee } from '../src/open-several.js';
 
 const zarr = (section?: string) => ({ zarr: true, section });
 describe('several images chosen under "Open"', () => {
@@ -9,6 +9,12 @@ describe('several images chosen under "Open"', () => {
   it('when it is not known that they are different sections, the files decide', () => {
     expect(waysToSee([zarr('20'), zarr('20')]).asStack).toBe('Together, as their files say');
     expect(waysToSee([zarr('20'), zarr()]).asStack).toBe('Together, as their files say');
+  });
+  it('names a few of them', () => {
+    const l = ['a', 'b', 'c'].map((name) => ({ ...zarr(), name }));
+    expect(namesOf(l)).toBe('a · b · c');
+    expect(namesOf(l, 2)).toBe('a · b · and 1 more');
+    expect(namesOf([zarr()])).toBe('');
   });
   it('says why a way is not there', () => {
     expect(waysToSee([zarr('1'), { zarr: false, section: '2' }]).notOn).toMatch(/Only OME-Zarr/);

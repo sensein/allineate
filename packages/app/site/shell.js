@@ -1630,9 +1630,9 @@ async function openSample(o) {
   });
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it; `view`: that of the card of its dataset */
-async function openEntry({ assets: files, facts, opening, same = false, say = '', view }) {
+async function openEntry({ assets: files, facts, how = '', opening, same = false, say = '', view }) {
   const mine = listed = { files, opening, same, say }, spec = view && view.ui && view.ui.image;
-  try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
+  try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts, how); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
 /** what a card of "Open an image" stands for: as Explore opens it (`how`), and its list is then that of the dataset, with the filters of the person when it was that already. When the person stays with the image on screen, the list stays too */
 async function openCard(how, { dataset, opening, ...what }) {
