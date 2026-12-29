@@ -370,8 +370,16 @@ describe('a strip with room for missing camera images that sticks out of the sla
     expect(own.levels).toEqual(was);
     const a = await opened(MIXES.old.map(id));
     expect(a.s.levels.every((L) => L.start!.every((v) => Math.abs(v) === 0))).toBe(true);
-    // but what lies before its zero point is shown
-    expect((await slabProvider(async () => a.own).info()).scales[0]!.voxel_offset[0]).toBeLessThan(0);
+    // but what lies before its zero point is shown, and no level shows less than the finest: Neuroglancer uses the ends of that one for all
+    const { scales } = await slabProvider(async () => a.own).info();
+    const fine = scales[0]!;
+    expect(fine.voxel_offset[0]).toBeLessThan(0);
+    for (const [l, S] of scales.entries())
+      for (const i of [0, 1, 2]) {
+        const [from, to] = [S.voxel_offset[i]!, S.voxel_offset[i]! + S.size[i]!];
+        expect(from * 2 ** l).toBeLessThanOrEqual(fine.voxel_offset[i]!);
+        expect(to * 2 ** l).toBeGreaterThanOrEqual(fine.voxel_offset[i]! + fine.size[i]!);
+      }
   });
 
   it('labels hold for strips stored anew under other ids, and not for one that got room for missing images', async () => {

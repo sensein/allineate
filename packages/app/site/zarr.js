@@ -417,13 +417,13 @@ export class Slab {
   // The grid also has room for the strips at corrected places. The page calls this for the stated places too, so that labels, runs and links have one grid for both.
   // The grid starts at the slab's zero point, from which shapes, links and the MRI are placed. A strip with room for missing camera images can begin before it (#692): then the grid starts
   // earlier along x, at `start` (z, y, x; 0 or less, in voxels of the level), and the zero point stays. A box that is read counts from the start of the grid.
-  // `frame`: from where to where the viewer shows the slab, counted from the zero point: every strip whole. It is a little more than the grid where corrected places lie before the zero point.
+  // `frame`: from where to where the viewer shows the slab, counted from the zero point: every strip whole. At no level less than at the finest, whose ends Neuroglancer uses for all. It is a little more than the grid where corrected places lie before the zero point.
   widen(join) {
-    const end = join.end, f = 2 ** this.top, x0 = join.strips.some((s) => s.placed && s.placed.filled) ? Math.min(0, Math.floor(join.reach(0).from[2] / f) * f) : 0;
+    const end = join.end, f = 2 ** this.top, fine = join.reach(0), x0 = join.strips.some((s) => s.placed && s.placed.filled) ? Math.min(0, Math.floor(fine.from[2] / f) * f) : 0;
     this.levels = this.levels.map((L, l) => {
       if (!L) return L; const { from, to } = join.reach(l), had = L.start || [0, 0, 0], start = [0, 0, x0 / 2 ** l];
       const stop = L.shape.map((n, a) => Math.max(n + had[a], Math.ceil(end[a] / 2 ** l), a === 2 && x0 < 0 ? to[a] : 0));
-      return { ...L, start, shape: stop.map((n, a) => n - start[a]), offs: L.offs.map((o) => o.map((v, a) => v + had[a] - start[a])), frame: { from: start.map((v, a) => Math.min(v, from[a])), to: stop.map((v, a) => Math.max(v, to[a])) } };
+      return { ...L, start, shape: stop.map((n, a) => n - start[a]), offs: L.offs.map((o) => o.map((v, a) => v + had[a] - start[a])), frame: { from: start.map((v, a) => Math.min(v, from[a], Math.floor(fine.from[a] / 2 ** l))), to: stop.map((v, a) => Math.max(v, to[a], Math.ceil(fine.to[a] / 2 ** l))) } };
     });
     return this;
   }
