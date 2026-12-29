@@ -182,6 +182,29 @@ describe('automatic black point, white point and gamma', () => {
       expect(1 / (r.white - r.black)).toBeGreaterThan(1.8);
     }
   });
+  it('knows gray glass beside very faint tissue, with white parts that were not scanned', () => {
+    const faint = Array.from({ length: 24 }, (_, i): [number, readonly [number, number, number]] => [330, [203 - i, 198 - i, 200 - i]]);
+    const r = colorLook(pixels([4000, [255, 255, 255]], [3000, [207, 201, 204]], ...faint), 14920, 255)!;
+    expect(r).toMatchObject({ of: 'tissue', ground: 2 });
+    expect(r.white).toBeLessThan(0.87);
+  });
+  it('takes no light tissue, and no slab on a table, for glass', () => {
+    // a bell curve around a color
+    const bell = (n: number, rgb: readonly [number, number, number], sd: number) =>
+      Array.from({ length: 61 }, (_, i): [number, readonly [number, number, number]] => {
+        const d = (i - 30) / 10;
+        return [Math.max(1, Math.round(n * 0.04 * Math.exp(-(d * d) / 2))), rgb.map((v) => v + d * sd) as [number, number, number]];
+      });
+    const table = shades(6000, [60, 60, 62], 0.95);
+    for (const parts of [
+      ...[3, 5, 8, 12].map((sd) => bell(15000, [186, 184, 186], sd)),
+      ...[3, 5, 8].map((sd) => bell(15000, [190, 170, 205], sd)),
+      ...[3, 6, 14].map((sd) => [...table, ...bell(9000, [200, 198, 196], sd)]),
+    ]) {
+      const image = pixels(...parts);
+      expect(colorLook(image, image.length / 3, 255)!.of).toBe('stored');
+    }
+  });
   it('does not make a stain with dark and pale parts black', () => {
     const r = colorLook(pixels(...glass, ...shades(5000, [215, 200, 170], 0.9), ...shades(1000, [120, 80, 30], 0.8)), 15000, 255)!;
     const dark = drawnColor([110 / 255, 73 / 255, 27 / 255], { ...COLOR_DEFAULT, ...r });

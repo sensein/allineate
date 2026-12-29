@@ -191,6 +191,10 @@ const DIM = 0.172;
 const STEP = 0.24;
 /** the darkest tissue on glass, a twentieth of it, is drawn no darker than this */
 const DEEP = 0.4;
+/** glass under a lamp is lighter than this, and a table that is darker than the second is no tissue */
+const LAMP = [0.5, 0.45] as const;
+/** the tint of a lamp: yellow, as far as this from gray */
+const TINT = 0.08;
 /** the ground of dark field is darker than this */
 const NIGHT = 0.3;
 /** a color this close to another is the same: of gray for glass, or of the light end for glass with a tint */
@@ -209,7 +213,7 @@ const FEW = 100;
  * The lightness of glass: the most common one at the light end, where most has one color. Pale tissue is a little darker than that. Glass is
  * nearly gray; with another tint it has to stand out from what is darker. Null when the light end is something else, such as the tissue of a
  * slab that was photographed on a dark grid. `white`: there is clean glass, white as stored, so a light end with a tint, or one that does not
- * stand out, is tissue.
+ * stand out, is tissue. When in doubt it is null: an image that stays as stored is no harm.
  */
 function glassOf(all: readonly Lab[], white: boolean): number | null {
   const light = Float64Array.from(all, (p) => p[0]).sort()[Math.floor(0.97 * all.length)]! - 0.015;
@@ -223,17 +227,41 @@ function glassOf(all: readonly Lab[], white: boolean): number | null {
   const clean = white ? 1 : null;
   const k = [0, 1].find(enough);
   if (k === undefined || (k > 0 && white)) return clean;
+  const [a, b] = tints[k]!;
+  if (k > 0 && (b <= 0 || Math.abs(a) > b / 2 || Math.hypot(a, b) > TINT)) return null;
   const n = new Float64Array(200);
   for (const p of all) if (near(p, k)) n[Math.min(199, Math.floor(p[0] * 200))]!++;
   let peak = Math.floor(light * 200);
   for (let b = peak; b < 200; b++) if (n[b]! > n[peak]!) peak = b;
   // where there are more a little darker, this is not the peak, but one side of it: of the tissue beside clean glass, or of uneven glass
-  const darker = (b: number) => [b - 1, b - 2].filter((q) => q >= 0 && n[q]! > n[b]!).sort((p, q) => n[q]! - n[p]!)[0];
   const first = peak;
-  for (let b = darker(peak); b !== undefined; b = darker(peak)) peak = b;
-  const under = Math.min(...[2, 3, 4].map((d) => n[Math.max(0, peak - d)]!));
-  if ((white || k > 0) && (first - peak > 1 || under > n[peak]! / 2)) return clean;
-  return first - peak > 12 ? null : (peak + 0.5) / 200;
+  const climb = (h: Float64Array, from: number): number => {
+    const next = [from - 1, from - 2].filter((q) => q >= 0 && h[q]! > h[from]!).sort((p, q) => h[q]! - h[p]!)[0];
+    return next === undefined ? from : climb(h, next);
+  };
+  peak = climb(n, peak);
+  const sharp = Math.min(...[2, 3, 4].map((d) => n[Math.max(0, peak - d)]!)) <= n[peak]! / 2;
+  if ((white || k > 0) && (first - peak > 1 || !sharp)) return clean;
+  if (!sharp) {
+    // uneven or noisy glass. Stored values are whole numbers, so one bin has two of them and the next has one: these weights even that out
+    const about = climb(
+      n.map((_, b) => [1, 6, 15, 20, 15, 6, 1].reduce((t, w, i) => t + w * (n[b + i - 3] ?? 0), 0)),
+      peak,
+    );
+    peak = about;
+    for (let b = Math.max(0, about - 3); b <= Math.min(199, about + 3); b++) if (n[b]! > n[peak]!) peak = b;
+  }
+  const glass = (peak + 0.5) / 200;
+  if (first - peak > 12 || glass < LAMP[0]) return null;
+  // light tissue that fills the view reaches as far to both sides of its peak. Beside glass there is tissue, far on the dark side
+  const rest = all.filter((p) => p[0] < glass - 0.02);
+  const lighter = all.filter((p) => p[0] > glass + 0.02).length;
+  const sorted = Float64Array.from(all, (p) => p[0]).sort();
+  const [low, high] = [0.05, 0.95].map((q) => sorted[Math.floor(q * all.length)]!);
+  if (rest.length < 10 * lighter && glass - low! < 2 * (high! - glass)) return clean;
+  // a slab on a table: what is darker is mostly dark and gray
+  const [l, u, v] = [0, 1, 2].map((c) => (rest.length ? middle(rest.map((p) => p[c]!)) : 1));
+  return l! < LAMP[1] && Math.hypot(u!, v!) < 2 * PALE ? clean : glass;
 }
 /** the lightness that parts dim from light pixels best (Otsu) */
 function partedAt(values: readonly number[]): number {
