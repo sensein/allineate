@@ -13,8 +13,7 @@ Per view (``run_view``):
 as the tissue probability, then ``depth.view_pipeline`` (gray/white = a logistic around the in-tissue Otsu split of
 the 300 um-smoothed raw intensity, lightly evolved, nested).
 
-``stage_boundaries`` gives one in-tissue class boundary per stage (raw, normalized, features, evolved) so the
-contour shares that follow the tissue edge or a strip seam (``contour_shares``) can be compared stage by stage.
+``stage_boundaries`` gives one in-tissue class boundary per stage (raw, normalized, features, evolved), to compare the stages.
 
 Its results on known truth, the artifact phantoms of ``phantom.artifact_phantom``, are in docs/models/LEVELSET-PIPELINE.md.
 ``ab_check``: the annotator's
@@ -168,19 +167,6 @@ def block_parallel(phi, spacing, run_vox=8, angle_deg=5.0):
             size[0] = 0
             hits |= (size >= run_vox)[lab]
     return float(hits[e].mean())
-
-
-def contour_shares(phi, phi_tissue, seams, spacing):
-    """Edge-parallel, seam-parallel (with chance) and block-parallel shares of one level set's contour
-    (``contrast_figs.contour_classes`` and ``block_parallel``)."""
-    from .contrast_figs import contour_classes
-    if phi is None or not np.isfinite(phi).all() or not np.isfinite(phi_tissue).all():
-        return dict(voxels=0, seam_parallel=None, seam_chance=None, edge_parallel=None, block_parallel=None)
-    c = contour_classes([phi], phi_tissue, list(seams or []), spacing)[0]
-    if seams is None:                                          # stitch geometry unknown: no seam numbers
-        c.update(seam_parallel=None, seam_chance=None, both=None)
-    c["block_parallel"] = block_parallel(phi, spacing)
-    return c
 
 
 # ---------------------------------------------------------------------------------------------- validation

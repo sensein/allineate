@@ -6,5 +6,5 @@ from source, optional). ``depth``: from a tissue probability to depth maps. ``ti
 display transfer function, contrast-aware inputs, multi-structure level sets and display-setting ranges (issue #180,
 docs/models/CONTRAST.md). ``normalize`` / ``features`` / ``regions`` / ``pipeline``: the issue #188 pipeline (normalization,
 per-level features, region-based level sets; docs/models/LEVELSET-PIPELINE.md). ``density`` / ``zoomlabels``: labels that
-follow the zoom (docs/models/ZOOM-LABELS.md). The benchmarks needed the snapshot bank and are no longer here; see
+follow the zoom (docs/models/ZOOM-LABELS.md). The benchmarks are no longer here; see
 docs/models/LEVELSETS.md."""
