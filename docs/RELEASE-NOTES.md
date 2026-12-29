@@ -11,7 +11,8 @@ Black point, white point, gamma and **Auto** now change only how light a color i
 and bright field no longer turns orange. **Color mapping** in **Display** offers **CIELAB** (the default) and **OKLab, gentler**, which stays closer
 to the stored image. In a link or project file with a color image that was saved before, the image keeps
 its old look, but the page asks before it uses the old drawing code, and Display does not change it. Open the image again and share a new link.
-Labels and what a model reads do not change.
+The photo beside a slab
+can look a little different in such a link. Labels and what a model reads do not change.
 
 ### The line "Visible" is gone (issue #646)
 

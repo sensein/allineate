@@ -37,6 +37,18 @@ describe.each(COLOR_SPACES.map((name, space) => ({ name, space })))('$name', ({ 
     const d = { ...COLOR_DEFAULT, space, black: 0.4, white: 0.9, gamma: 1.5 };
     expect(lightnessOf(drawnColor(TISSUE.nissl!, d), space)).toBeCloseTo(((l - 0.4) / 0.5) ** 1.5, 2);
   });
+  it('draws no strong colors out of the noise of black pixels', () => {
+    for (const p of [
+      [1, 0, 0],
+      [0, 0, 2],
+      [0, 1, 0],
+      [2, 1, 2],
+    ] as Rgb[])
+      for (const brightness of [0.05, 0.2]) {
+        const out = drawnColor(p.map((v) => v / 255) as unknown as Rgb, { ...COLOR_DEFAULT, space, brightness });
+        expect((Math.max(...out) - Math.min(...out)) * 255, `${p} ${brightness} ${out.map((v) => Math.round(v * 255))}`).toBeLessThan(26);
+      }
+  });
   it('makes gray of one color, and its negative', () => {
     const out = drawnColor(TISSUE.red!, { ...COLOR_DEFAULT, space, gray: 1, invert: 1 });
     out.forEach((v) => expect(v).toBeCloseTo(0.3, 5));
@@ -60,6 +72,4 @@ describe('the two mappings', () => {
   it('the choice is saved only with settings that it acts on', () => {
     expect(withColorDisplay({}, { space: 1 })).toEqual({});
     expect(withColorDisplay({}, { space: 1, black: 0.2 })).toEqual({ space: 1, black: 0.2 });
-    expect(withColorDisplay({ space: 1, black: 0.2 }, { black: 0 })).toEqual({});
-  });
-});
+    expect(withColorDisplay({ space: 1, black: 0.2 }, { black
