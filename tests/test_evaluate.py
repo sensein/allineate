@@ -1,7 +1,6 @@
 """Evaluation harness (issue #16) on synthetic volumes with known answers and on the committed public sample
 (bank-manifests/v1/public-sample.npz). CPU only, no network, no bank shards."""
 import math
-import pathlib
 
 import numpy as np
 import pytest
@@ -507,9 +506,9 @@ def test_macro_pr_auc_estimate_in_the_ci_is_the_one_of_the_report():
     assert m["est"] is not None and m["est"] == s["report"]["macro_pr_auc"] and "binned_est" not in m and "note" not in m
 
 
-def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
+def test_bootstrap_shortcuts_match_the_metrics_definitions():
     from hwseg.evaluate import accuracy as A
-    from hwseg.train import metrics as TM
+    from hwseg.evaluate import metrics as TM
     rng = np.random.default_rng(3)
     y = rng.integers(0, 4, 5000)
     y[y == 3] = 2                                                     # class 3 absent from the truth
@@ -529,19 +528,19 @@ def test_bootstrap_shortcuts_match_the_train_metrics_definitions():
 
 
 def _train_run(tmp_path):
-    """A run directory as hwseg.train writes it: config.yaml + checkpoints/ckpt-*.pt (tiny3d, untrained)."""
+    """A run directory as the training code wrote it: config.yaml + checkpoints/ckpt-*.pt (tiny3d, untrained)."""
     import torch
     import yaml
 
-    from hwseg.train import config as C
-    from hwseg.train import model as TM
-    cfg = C.load_config(None, overrides=["run.name=evaltest"], expand=False)
+    from hwseg.evaluate import unet as TM
+    cfg = {"data": {"task": "tissue", "patch": [16, 64, 64]}, "model": {"name": "tiny3d", "width": 16, "depth": 3, "spacing_input": True},
+           "run": {"name": "evaltest"}}
     rdir = tmp_path / "evaltest-run"
     (rdir / "checkpoints").mkdir(parents=True)
     (rdir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     torch.manual_seed(0)
     net = TM.build(cfg, 7)
-    torch.save(dict(step=5, model=net.state_dict(), config_hash=C.config_hash(cfg)), rdir / "checkpoints" / "ckpt-0000005.pt")
+    torch.save(dict(step=5, model=net.state_dict(), config_hash="0123456789"), rdir / "checkpoints" / "ckpt-0000005.pt")
     return rdir
 
 
