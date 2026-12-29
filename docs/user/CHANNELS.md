@@ -229,8 +229,8 @@ the colors stay calm:
   glass already is stretched less, and a very faint stain up to 6 times. Its darkest
   parts are not drawn black. The glass may have a tint, or be gray from a dim lamp.
 - **On a dark ground** (dark field) the tissue is lifted until it is clear of the ground. Bright fibers keep their color.
-- **The photo** of a slab beside the stains stays as stored, and the panel says so. So does another light image without glass. A photo from **Open
-  data** whose white matter is nearly gray can be taken for a slide: press **Reset**.
+- **The photo** of a slab beside the stains stays as stored, and the panel says so. So does another light image without glass. A photo that
+  was opened with **Open**, whose white matter is nearly gray, can be taken for a slide: press **Reset**.
 - **Colors** get stronger with the root of the stretch, and with the lightness where a pixel gets brighter. A color that the screen cannot show gets
   weaker, and its hue does not change.
 
@@ -241,7 +241,7 @@ OME-Zarr has no place for that: colors count as sRGB, the usual one of screens.
 
 ## Opened images
 
-An image from **Open data** has the same controls whatever it is.
+An image from another dataset or from your computer has the same controls whatever it is.
 
 - **How an image opens**: a color image as stored, a gray one with nearly all of its values between black and white. Then [**Auto**](#auto) sets it from the tissue. **Reset** shows it as before Auto.
 - [**Auto**](#auto) works on them as on the stains. In a color image the controls act on the lightness, so the hue

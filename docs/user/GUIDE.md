@@ -97,10 +97,17 @@ alone.
 
 ### Open other images
 
-**A link of a dashboard or of Neuroglancer** goes into **Open data** too. A slab of this list opens as a slab, any other image as an
+**A link of a dashboard or of Neuroglancer** goes into **Open**, **From a link or number**, too. A slab of this list opens as a slab, any other image as an
 image. Only the images are used, not the colors or the position, and the page says how many images of the link it does not show.
 
-**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
+**Open** in the top bar has three ways to an image, in every mode:
+
+- **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
+  find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
+- **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
+- **From this computer** [reads a folder](#open-images-on-your-computer).
+
+For a link or a number:
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
    examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
@@ -150,7 +157,7 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 ##### Scenes of a dataset
 
 Some datasets hold scene files: views in which their makers put several images together, such as a whole hemisphere and finer scans in it.
-"Open data" lists them above the images, under **Scenes**.
+**From a link or number** lists them above the images, under **Scenes**.
 
 - The images open together, each where the scene puts it, with its brightness. Switch one on or off in the list, and zoom in.
 - The places that the scene names are buttons in the list. One moves the view there.
@@ -195,7 +202,7 @@ Their list has only these images; **Show the other images too** adds the rest, s
 
 ### Open images on your computer
 
-**Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.
+**Open**, then **From this computer**, reads a folder on your computer. The files stay there: nothing is uploaded.
 
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
    upload. That only lets the page read the files.
@@ -343,7 +350,7 @@ that you draw in a view of stains shows in all of them. One that you draw on the
 
 ### Compare stains and sections
 
-Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+Open the images that belong together as one stack: pick them in the list under **Open** and press **Open** there. Give their sections and
 contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Explore
 and in Annotate. You can draw in every view.
 
@@ -547,7 +554,7 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
   Python code out. The file of **Export** and a link do not hold it.
 - Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
 
-**•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
+**•••** in the top bar holds what you need less often: the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
 If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
@@ -810,7 +817,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Figures from Python | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
 | Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
-| OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
+| OME-Zarr, NIfTI, models and Python for images opened from elsewhere | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 
 ## 13. When something goes wrong

@@ -48,10 +48,10 @@ export async function label(page, n) {
   if (await page.isHidden('#hw-label-pop')) await page.click('#hw-label');
   await page.click(`#hw-label-pop .hw-cls >> nth=${n}`);
 }
-/** the button "Open data": in Annotate it is under "More" */
-export async function openData(page) {
-  if (!(await page.isVisible('#open-data'))) await page.click('#hw-more');
+/** "Open" in the top bar, and there one of the ways in: `data` (the pictures), `link` or `here` (this computer) */
+export async function openData(page, way = 'link') {
   await page.click('#open-data');
+  await page.click(`#od-way-${way}`);
 }
 /** the page in Workbench: `http://host:port/` -> `http://host:port/?app=workbench&sub=MITU01` (a URL with a query or hash is kept) */
 export const inWorkbench = (url) => (/[?#]/.test(url) ? url : url + '?app=workbench&sub=MITU01');

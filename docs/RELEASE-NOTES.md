@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Open an image, with pictures (issue #654)
+
+**Open** is in the top bar in every mode. It shows the datasets as pictures first, then a card for each slab or section. One press opens a slab
+with its stains. A link or a dandiset number, and a folder on your computer, are one press away. The button was called "Open data".
+
 ### Auto runs once when an image opens (issue #545)
 
 An image that opens gets **Auto** about a second after it shows, unless a person, a link, or a project file has set it. **Reset** shows it as it was
