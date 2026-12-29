@@ -20,6 +20,13 @@ describe('what the Run tab says', () => {
   });
   it('says what a run found, what it left out, and what it did not see', () => {
     expect(resultLines({ found: 2, plane: 9 })).toEqual(['2 shapes found on plane 9.']);
+    expect(resultLines({ layers: ['a'], objects: 1234, planes: 9, partial: { used: 2, tiles: 8 } })).toEqual([
+      '1,234 objects found on 9 planes.',
+      'It is a layer over the image. Nobody has checked it.',
+      'Only part of the view was run: 2 of 8 tiles. Zoom in, then run again.',
+    ]);
+    expect(resultLines({ layers: ['a', 'b'] })).toEqual(['2 results added.', 'They are layers over the image. Nobody has checked them.']);
+    expect(resultLines({ layers: [] })).toEqual(['The code added no layer.']);
     expect(resultLines({ found: 0, plane: 9, small: 1 })).toEqual(['Nothing found on plane 9.', '1 smaller piece left out.']);
     expect(resultLines({ found: 1, plane: 9, more: 3, holes: 2, partial: { used: 2, tiles: 8 } })).toEqual([
       '1 shape found on plane 9.',

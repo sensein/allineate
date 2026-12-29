@@ -60,7 +60,7 @@ ROC-AUC) it is the fewest donors holding any one class present in the split.
 | 2 | **contrast** (`consistency.contrast_consistency`) | each view against itself after a monotone intensity map (gain x0.25 / x4, gamma 0.5 / 2, log-contrast 0.5 / 2, as in the registry) or added noise (total noise x2 / x4) | IoU per foreground class with the untransformed prediction; share of labels changed; ratio of the gate quantity |
 | 3 | **empty views** (`consistency.empty_behavior`) | zeros, flat, dark (I x 0.002), saturated (min(I, q30)) made from each view; the bank's heuristic `empty` stratum | foreground fraction (worst and median); objects found; share over the registry's 0.001 |
 | 4a | **reference agreement** (`consistency.reference_agreement`) | the model and each reference model on the same views | foreground Dice / IoU / Cohen's kappa; Dice per same-name class (or `--class-map`); object F1 at IoU 0.5 and count ratio |
-| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the center |
+| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.evaluate.metrics`; lenient agreement with any stratum flagged at the center |
 | 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC / ROC-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; the false-positive rate on background voxels; positives per class; instance detection (cells, vessel segments) and boundary error (regions, layers) with CIs; the same per stratum (stain x level band x tissue); per-class cutoffs by nested subject-grouped CV |
 
 Definitions used throughout:
@@ -91,7 +91,7 @@ Definitions used throughout:
   metrics, never 0.
 - **PR-AUC and ROC-AUC, and their CIs**: one estimator gives the estimate and every bootstrap draw (see
   [ROC-AUC](#roc-auc) below).
-- View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
+- View classifiers (such as `tiny3d` of `hwseg.evaluate.unet`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
 
@@ -130,7 +130,7 @@ outside the annotated part of a view is neither a hit nor a false positive.
   optimum: instances within one label map are disjoint, so an instance overlaps at most one other with IoU > 0.5
   (and at IoU exactly 0.5 only as two halves inside it, which tie). Below 0.5, the Hungarian algorithm
   (`scipy.optimize.linear_sum_assignment`) runs on each connected group of candidate pairs.
-- **Reuse**: `hwseg.labels.instance_agreement` (used by `hwseg.train.dense_eval` for its instance F1 at IoU 0.5, and by
+- **Reuse**: `hwseg.labels.instance_agreement` (used by `hwseg.evaluate.voxels` for its instance F1 at IoU 0.5, and by
   the reference-agreement family) matches greedily too. The new matcher gives the same matched / unmatched counts and
   mean IoU at every threshold >= 0.5 (tested on random label maps), so one implementation could serve both without
   changing any training number. `labels.py` and the training code are left unchanged here; pointing
@@ -247,7 +247,7 @@ Wrap it with `hwseg.evaluate.models.EvalModel(fn, classes, background=..., objec
 
 | `--model` spec | adapter |
 |---|---|
-| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of `python -m hwseg.train` (config.yaml + newest readable checkpoint; `hwseg.train.model.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.train.augment.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
+| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of the former training code (config.yaml + newest readable checkpoint; `hwseg.evaluate.unet.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.evaluate.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
 | `onnx:PATH` | onnxruntime (optional dependency; the adapter raises a clear ImportError without it). Input `x` (1, 1, z, y, x), optional second input spacing (1, 3). Class names come from `--classes` or `PATH.json` (`{"classes": [...]}`). |
 | `builtin:otsu-tissue`, `builtin:log-blobs`, `builtin:voxel-blobs`, `builtin:constant` | baselines and controls. Otsu tissue is a contrast-robust region baseline. log-blobs detects cells at a fixed physical radius (5 um; it finds nothing once sigma is under 0.7 voxels). voxel-blobs uses a fixed voxel scale: it is a negative control that the scale family must flag. constant gives a floor for every metric. |
 | `python:package.module:factory` | any factory that returns an `EvalModel`, for models that need custom code. |
@@ -348,7 +348,7 @@ What the harness does:
 - false positives on empty views, merged background classes, null MCC where undefined, and the tuning / evaluation
   disjointness check (in the API and the CLI).
 - no host name and no absolute paths in report.json, report.html and the card section.
-- the bootstrap shortcuts against `hwseg.train.metrics`.
+- the bootstrap shortcuts against `hwseg.evaluate.metrics`.
 - the torch-run, dense torch and ONNX adapters (ONNX vs torch parity; skipped without onnxruntime).
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
@@ -432,5 +432,5 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 - Bootstrap CIs over the bank's few acquisitions (6 per main stain in train; 3 per held-out split) and 1-2 donors
   under-cover, and with fewer than 5 clusters they are withheld (estimates only). The report says so whenever there
   are fewer than 6 acquisitions or 3 donors.
-- `torch-run:` depends on `hwseg.train`'s config and model registry. When #12 adds the U-Net there, the adapter picks it
-  up if `hwseg.train.model.build(cfg, n_classes)` and the checkpoint layout (`model` state dict) stay as they are.
+- `torch-run:` reads the runs of the training code that was here until December 2026 (#646): `tiny3d` and `unet3d`, from the run's
+  `config.yaml` and its checkpoints (`src/hwseg/evaluate/unet.py`).

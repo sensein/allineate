@@ -34,6 +34,11 @@ export interface RunLabel {
   label: Label;
 }
 export interface RunResult {
+  /** the result is on the image as these layers, not as shapes */
+  layers?: string[];
+  /** how many objects are in it, and on how many planes: of a model */
+  objects?: number;
+  planes?: number;
   found?: number;
   /** more than are taken at once: the largest are */
   more?: number;
@@ -79,10 +84,14 @@ export interface RunHook {
   ): Promise<RunResult>;
   runShapesPython?(
     code: string,
-    choice: { layer: string; settings: Record<string, unknown> },
+    choice: { layer: string; settings: Record<string, unknown>; result: 'shapes' | 'layers' },
     o: { spec: RunLabel; leaveOut: number; onProgress(p: RunStep): void },
   ): Promise<RunResult>;
   stopShapes?(): unknown;
+  /** results that are layers; id: one that can be computed again */
+  resultLayers?(): { name: string; id: string | null }[];
+  removeResult?(name: string): void;
+  approveRuns?(ids: string[]): Promise<number>;
   trace?: {
     info?(): { drawing?: boolean };
     proposals?(): Proposal[];
@@ -109,6 +118,9 @@ export interface RunDeps {
     set(code: string): void;
     /** whose it was, if it came with a file or link */ from(): string;
     /** the person wrote or chose it */ own(): boolean;
+    /** the examples of this site, and to take one as the person's code */
+    examples(): Promise<{ file: string; title: string }[]>;
+    example(file: string): Promise<void>;
   };
   /** the code that drafted shapes, for the project file */
   keepCode(sha256: string, code: string): void;
@@ -161,6 +173,8 @@ export const pythonModel = (id: string, code: string): RunModel =>
       result: { kind: 'annotation' },
     },
   }) as unknown as RunModel;
+/** a model that finds single objects finds thousands: too many for a list of annotations, so they are a layer over the image */
+export const givesLayer = (m: Pick<RunModel, 'outputs'>): boolean => m.outputs.type === 'instance';
 /** the label that a class of a model has in our own lists; the model brings no label of its own */
 const OWN: Record<string, RunLabel> = {
   tissue: { task: 'tissue', cls: 4, label: { source: 'list', list: 'tissue', text: 'tissue', class: 4 } },
@@ -186,13 +200,21 @@ export function resultLines(r: RunResult): string[] {
   if (r.error) return [r.error];
   const points = r.points ? [`${s(r.points, 'point')} not shown: only ng.segmentation gives shapes here.`] : [];
   const took = r.seconds === undefined ? '' : ` ${doneText(r.seconds)}`;
+  const part = r.partial ? [`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`] : [];
+  if (r.layers) {
+    if (!r.layers.length) return [`The code added no layer.${took}`];
+    const where = r.layers.length === 1 ? 'It is a layer over the image.' : 'They are layers over the image.';
+    const n = r.objects?.toLocaleString('en-US');
+    if (n === undefined)
+      return [`${s(r.layers.length, 'result')} added.${took}`, `${where} Nobody has checked ${r.layers.length === 1 ? 'it' : 'them'}.`];
+    return [`${n} object${n === '1' ? '' : 's'} found on ${s(r.planes ?? 1, 'plane')}.${took}`, `${where} Nobody has checked it.`, ...part];
+  }
   if (r.unmarked) return [`Nothing found: the code did not call ng.segmentation.${took}`, ...points];
   const out = [(r.found ? `${s(r.found, 'shape')} found on plane ${r.plane}.` : `Nothing found on plane ${r.plane}.`) + took];
   if (r.more) out.push(`${r.more} more were left out. These are the largest.`);
   if (r.small) out.push(`${s(r.small, 'smaller piece')} left out.`);
   if (r.holes) out.push(`An outline cannot have holes: ${s(r.holes, 'hole')} not shown.`);
-  if (r.partial) out.push(`Only part of the view was run: ${r.partial.used} of ${r.partial.tiles} tiles. Zoom in, then run again.`);
-  return [...out, ...points];
+  return [...out, ...part, ...points];
 }
 const FORMS: [InputForm, string, string][] = [
   ['shown', 'As shown', 'the view as it is on the screen'],
@@ -262,12 +284,34 @@ export function runPanel(d: RunDeps): RunPanel {
   const settingsBox = h('div', { id: 'hw-run-settings' });
   const leaveOut = h('input', { type: 'number', id: 'hw-run-leave', min: '0', step: 'any', value: '1', oninput: () => render() });
   const labelSel = h('select', { id: 'hw-run-label' });
+  const labelBox = h('section', {}, h('label', { htmlFor: 'hw-run-label', className: 'hw-run-head' }, 'Label of the outlines'), labelSel);
+  /** what a person's own code gives */
+  const asSel = h(
+    'select',
+    { id: 'hw-run-as', onchange: () => render() },
+    h('option', { value: 'shapes' }, 'Shapes that you can keep'),
+    h('option', { value: 'layers' }, 'Layers over the image'),
+  );
+  const asBox = h('section', {}, h('label', { htmlFor: 'hw-run-as', className: 'hw-run-head' }, 'Result'), asSel);
+  const layerNote = h(
+    'p',
+    { className: 'note', id: 'hw-run-aslayer' },
+    'It finds many small objects. They come as a layer over the image, not as annotations.',
+  );
   const problem = h('p', { id: 'hw-run-problem', className: 'hw-warn', role: 'status' });
   const go = h('button', { type: 'button', id: 'hw-run-go', className: 'primary', onclick: () => void run() }, 'Run on this view');
   const status = runStatus(() => d.hook()?.stopShapes?.());
   const resultText = h('div', { role: 'status' });
   const seeBtn = h('button', { type: 'button', id: 'hw-run-see', onclick: () => show('list') }, 'See them in Annotations');
   const resultBox = h('div', { id: 'hw-run-result', hidden: true }, resultText, seeBtn);
+  const leaveRow = h(
+    'div',
+    { className: 'hw-run-row' },
+    h('label', { htmlFor: 'hw-run-leave' }, 'Leave out'),
+    leaveOut,
+    h('span', { className: 'note' }, 'mm² and smaller'),
+  );
+  const settingsAll = h('section', {}, h('h3', {}, 'Settings'), settingsBox, leaveRow);
   const controls = h(
     'div',
     {},
@@ -276,25 +320,32 @@ export function runPanel(d: RunDeps): RunPanel {
     about,
     codeRow,
     h('section', {}, inputHead, imageSel, formBox, planesRow),
-    h(
-      'section',
-      {},
-      h('h3', {}, 'Settings'),
-      settingsBox,
-      h(
-        'div',
-        { className: 'hw-run-row' },
-        h('label', { htmlFor: 'hw-run-leave' }, 'Leave out'),
-        leaveOut,
-        h('span', { className: 'note' }, 'mm² and smaller'),
-      ),
-    ),
-    h('section', {}, h('label', { htmlFor: 'hw-run-label', className: 'hw-run-head' }, 'Label of the outlines'), labelSel),
+    asBox,
+    settingsAll,
+    labelBox,
+    layerNote,
     problem,
     go,
   );
   const none = h('p', { className: 'note', id: 'hw-run-none' });
-  const panel = h('section', { id: 'hw-run-panel', role: 'tabpanel', 'aria-label': 'Run a model' }, none, controls, status.box, resultBox);
+  // the results that are layers, also those that came with a link or a file
+  const layerRows = h('ul', {});
+  const layerBox = h(
+    'section',
+    { id: 'hw-run-layers', hidden: true },
+    h('h3', {}, 'Results over the image'),
+    layerRows,
+    h('p', { className: 'note' }, 'Show, hide, and opacity are in Display. Nobody has checked these results.'),
+  );
+  const panel = h(
+    'section',
+    { id: 'hw-run-panel', role: 'tabpanel', 'aria-label': 'Run a model' },
+    none,
+    controls,
+    status.box,
+    resultBox,
+    layerBox,
+  );
 
   // ---- the drawer with the code
   const text = h('textarea', {
@@ -335,11 +386,41 @@ export function runPanel(d: RunDeps): RunPanel {
     { type: 'button', id: 'hw-code-copy', title: 'Puts it in "Python: your code"', onclick: copy },
     'Change this code',
   );
+  // the examples of this site, by title: one is taken as the person's code, and shows its result as layers
+  const examplesSel = h(
+    'select',
+    { id: 'hw-code-examples', 'aria-label': 'Examples', onchange: () => void takeExample() },
+    h('option', { value: '' }, 'Examples …'),
+  );
+  let askedExamples = false;
+  function askExamples() {
+    if (askedExamples) return;
+    askedExamples = true;
+    d.code.examples().then(
+      (list) => examplesSel.append(...list.map((e) => h('option', { value: e.file }, e.title))),
+      () => (askedExamples = false), // asked again when the drawer opens again
+    );
+  }
+  async function takeExample() {
+    const file = examplesSel.value;
+    examplesSel.value = '';
+    if (!file || running?.py) return;
+    if (d.code.own() && !confirm('This takes the place of the code you have in "Python: your code". Go on?')) return;
+    try {
+      await d.code.example(file);
+    } catch {
+      outBox.textContent = 'The example could not be loaded.';
+      return;
+    }
+    asSel.value = 'layers';
+    choose(OWN_CODE);
+  }
   const outBox = h('pre', { id: 'hw-code-out', tabIndex: 0, 'aria-label': 'Output' });
   const drawer = h(
     'section',
     { id: 'hw-code', 'aria-label': 'Python code' },
     h('div', { className: 'hw-code-bar' }, h('strong', {}, 'Python code'), codeGo, larger, closeBtn),
+    examplesSel,
     fromText,
     text,
     copyBtn,
@@ -386,6 +467,8 @@ export function runPanel(d: RunDeps): RunPanel {
     const on = python() && tab === 'run' && !d.blind();
     const now = on ? wide : '';
     if (now !== sentWide) d.drawer((sentWide = now) as typeof wide);
+    if (now) askExamples();
+    examplesSel.disabled = !!running?.py;
     if (!python()) return;
     const src = code();
     if (text.value !== src) text.value = src;
@@ -494,6 +577,35 @@ export function runPanel(d: RunDeps): RunPanel {
     rows.querySelector('li[aria-current]')?.scrollIntoView({ block: 'nearest' });
   }
 
+  let layerSig = '';
+  function renderLayers() {
+    const hook = d.hook();
+    const list = d.blind() ? [] : (hook?.resultLayers?.() ?? []);
+    layerBox.hidden = !list.length;
+    layerBox.inert = !!running;
+    const sig = JSON.stringify(list);
+    if (sig === layerSig) return;
+    layerSig = sig;
+    layerRows.replaceChildren(
+      ...list.map((l) => {
+        const name = shownText(l.name, 100).replace(/^(py: |allineate )/, '');
+        const act = (text: string, title: string, f: () => unknown) =>
+          h(
+            'button',
+            { type: 'button', title, 'aria-label': `${text}: ${name}`, onclick: () => void Promise.resolve(f()).then(render) },
+            text,
+          );
+        return h(
+          'li',
+          {},
+          h('span', { title: name }, name),
+          l.id ? act('Run again', 'Computes it again, with the settings that it was made with', () => hook?.approveRuns?.([l.id!])) : null,
+          act('Remove', 'Takes this result off the image', () => hook?.removeResult?.(l.name)),
+        );
+      }),
+    );
+  }
+
   // ---- a model's own controls
   const input = (): RunInput => model!.run!.inputs[0]!;
   function settingRow(q: RunSetting): HTMLElement {
@@ -525,8 +637,11 @@ export function runPanel(d: RunDeps): RunPanel {
       render();
     }
   }
+  /** the result is a layer, not shapes */
+  const asLayer = () => (python() ? model!.id === OWN_CODE && asSel.value === 'layers' : !!model && givesLayer(model));
   function drawSettings() {
-    const list = model!.run!.settings ?? [];
+    // a layer is computed again from what its link says, and a link has no place for other settings of a model
+    const list = givesLayer(model!) ? [] : (model!.run!.settings ?? []);
     settingsBox.replaceChildren(...list.map(settingRow));
     for (const q of list) {
       const e = settingsBox.querySelector<HTMLInputElement>(`#hw-run-set-${CSS.escape(q.name)}`);
@@ -602,7 +717,7 @@ export function runPanel(d: RunDeps): RunPanel {
             .map((q) => `${q.label}: a number from ${q.range![0]} to ${q.range![1]}.`),
         ]
       : runProblems(model!, choice(), { layers: images.map((i) => i.layer), dims: 0 });
-    if (!(typed(leaveOut) >= 0)) out.push('Leave out: a number from 0 up.');
+    if (!asLayer() && !(typed(leaveOut) >= 0)) out.push('Leave out: a number from 0 up.');
     return out.join(' ');
   }
   async function run() {
@@ -640,7 +755,7 @@ export function runPanel(d: RunDeps): RunPanel {
       const seconds = status.end();
       if (running === own) running = null; // another image was opened: the run went with it
       const r = result as RunResult | null;
-      if (r?.found !== undefined) r.seconds = seconds;
+      if (r?.found !== undefined || r?.layers) r!.seconds = seconds;
       render();
     }
   }
@@ -659,7 +774,11 @@ export function runPanel(d: RunDeps): RunPanel {
       if (running !== own) return;
     }
     const job = py
-      ? hook.runShapesPython!(src, { layer: imageSel.value, settings: { ...values } }, { spec, leaveOut: typed(leaveOut), onProgress })
+      ? hook.runShapesPython!(
+          src,
+          { layer: imageSel.value, settings: { ...values }, result: asLayer() ? 'layers' : 'shapes' },
+          { spec, leaveOut: typed(leaveOut), onProgress },
+        )
       : hook.runShapes!(choice(), { spec, leaveOut: typed(leaveOut), onProgress });
     const r = await job.catch((e: unknown): RunResult => ({ error: String((e as Error)?.message ?? e) }));
     if (py && r.code_sha256) d.keepCode(r.code_sha256, src);
@@ -737,6 +856,7 @@ export function runPanel(d: RunDeps): RunPanel {
     renderFound();
     renderCode();
     if (tab !== 'run') return;
+    renderLayers();
     if (hook?.ready) askImages(hook);
     const blind = d.blind();
     none.textContent = blind ? BLIND : model ? '' : closed() || 'The image is loading …';
@@ -746,6 +866,10 @@ export function runPanel(d: RunDeps): RunPanel {
     resultBox.hidden = !result || !!running || blind;
     if (!model) return;
     renderLabels();
+    asBox.hidden = model.id !== OWN_CODE;
+    layerNote.hidden = !givesLayer(model);
+    leaveRow.hidden = labelBox.hidden = asLayer();
+    settingsAll.hidden = asLayer() && !settingsBox.children.length;
     for (const b of formBox.children) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.form === form));
     planesRow.hidden = form === 'shown' || !input().planes;
     const at = d.plane();
@@ -766,7 +890,7 @@ export function runPanel(d: RunDeps): RunPanel {
         resultText.replaceChildren(...lines.map((t, i) => h('p', { className: i ? 'note' : '' }, t)));
       }
       resultText.classList.toggle('hw-warn', !!result.error);
-      seeBtn.hidden = !d.hook()?.trace?.proposals?.().length;
+      seeBtn.hidden = !!result.layers || !d.hook()?.trace?.proposals?.().length;
     }
   }
   return {

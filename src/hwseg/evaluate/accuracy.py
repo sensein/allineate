@@ -11,7 +11,7 @@ them on a background voxel is correct. Classes that do not map are excluded and 
 
 Reported per evaluation split (``gold``, ``heldout_subject``, ...; never pooled):
 
-- the imbalance-aware report of ``hwseg.train.metrics.classification_report`` on argmax labels (prevalence, floors and
+- the imbalance-aware report of ``hwseg.evaluate.metrics.classification_report`` on argmax labels (prevalence, floors and
   lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / PR-AUC, multiclass MCC, confusion
   matrix), plus per-class IoU and one-vs-rest MCC. MCC is undefined when the truth or the prediction is constant: it is
   then null in the JSON (NaN in ``binary_metrics``), never 0;
@@ -304,9 +304,9 @@ def _predict(model, items, lut, opts=None):
 
 
 def mcc_or_none(cm):
-    """Gorodkin's R_K (``hwseg.train.metrics.mcc_multiclass``), but None where it is undefined (constant truth or
+    """Gorodkin's R_K (``hwseg.evaluate.metrics.mcc_multiclass``), but None where it is undefined (constant truth or
     prediction) instead of 0, matching ``binary_metrics`` (NaN, null in the JSON)."""
-    from ..train.metrics import mcc_multiclass
+    from .metrics import mcc_multiclass
 
     cm = np.asarray(cm, float)
     t, p, s = cm.sum(1), cm.sum(0), cm.sum()
@@ -315,7 +315,7 @@ def mcc_or_none(cm):
 
 def cm_metrics(cm) -> dict:
     """Balanced accuracy, macro-F1 and MCC from a confusion matrix, with the definitions of
-    ``hwseg.train.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K, None
+    ``hwseg.evaluate.metrics.classification_report`` (means over classes present in the truth; Gorodkin's R_K, None
     where undefined)."""
     cm = np.asarray(cm, float)
     sup, pred, tp = cm.sum(1), cm.sum(0), np.diag(cm)
@@ -330,7 +330,7 @@ def cm_metrics(cm) -> dict:
 
 def per_class_overlap(cm, names) -> dict:
     """Per class, from the confusion matrix: IoU (Jaccard) = tp / (tp + fp + fn) and one-vs-rest MCC (both reported
-    alongside the train.metrics report, which has precision / recall / F1 = Dice)."""
+    alongside the report of evaluate.metrics, which has precision / recall / F1 = Dice)."""
     cm = np.asarray(cm, float)
     n = cm.sum()
     out = {}
@@ -369,7 +369,7 @@ def pooled_histograms(hists, ix) -> np.ndarray:
 
 def ap_from_histograms(hp, hn):
     """Average precision from the counts per score group (ties per group), as in
-    ``hwseg.train.metrics.average_precision``."""
+    ``hwseg.evaluate.metrics.average_precision``."""
     tp, fp = np.cumsum(hp[::-1]), np.cumsum(hn[::-1])
     keep = (hp[::-1] + hn[::-1]) > 0
     if tp[-1] <= 0:
@@ -474,7 +474,7 @@ def accuracy(model, items, tune_items=None, class_map=None, objective="mcc", uni
     """Family 5. ``items``: TruthItems to evaluate (split names kept apart); ``tune_items``: optional TruthItems from
     training subjects used only to choose cutoffs (they must share no donor and no view with ``items``); ``shape``:
     :class:`ShapeOptions` for the detection and boundary metrics (defaults when None). See the module docstring."""
-    from ..train.metrics import classification_report, confusion
+    from .metrics import classification_report, confusion
 
     if objective not in OBJECTIVES:
         raise ValueError(f"objective {objective!r}: one of {OBJECTIVES}")

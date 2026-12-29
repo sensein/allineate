@@ -5,15 +5,15 @@ stored in the snapshot bank (0 = no data), ``voxel_um`` the (dz, dy, dx) voxel s
 
 - ``(C, z, y, x)`` float class probabilities (a dense / segmentation model),
 - ``(z, y, x)`` integer class indices (dense labels),
-- ``(C,)`` float class probabilities, or an integer, for the whole view (a view classifier such as hwseg.train's
-  ``tiny3d``).
+- ``(C,)`` float class probabilities, or an integer, for the whole view (a view classifier such as ``tiny3d``,
+  ``hwseg.evaluate.unet``).
 
 :class:`EvalModel` wraps the callable with its class names and which classes count as background (everything else is
 foreground) or as countable objects. Adapters:
 
-- :func:`torch_model` for an ``nn.Module`` from ``hwseg.train`` (called as ``module(x, spacing)`` when its forward takes
+- :func:`torch_model` for an ``nn.Module`` (called as ``module(x, spacing)`` when its forward takes
   a spacing, with x normalized as in training and spacing = log2 voxel size), and :func:`load_train_run` for a run
-  directory written by ``python -m hwseg.train`` (config.yaml + newest checkpoint);
+  directory of the training code that was here until December 2026 (config.yaml + newest checkpoint; #646);
 - :func:`onnx_model` for an ONNX file (needs onnxruntime; raises ImportError with a clear message otherwise);
 - built-in baselines: :func:`otsu_tissue`, :func:`log_blobs` (physical cell scale), :func:`voxel_blobs` (fixed voxel
   scale: deliberately not scale-aware, a negative control), :func:`constant`.
@@ -119,9 +119,9 @@ def from_callable(fn, classes, **kw) -> EvalModel:
 
 
 def normalize_input(v, min_range=0.5):
-    """What hwseg.train feeds its models: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
-    data voxels, as in the bank manifest), with a floor on the range. Reuses ``hwseg.train.augment.normalize``."""
-    from ..train.augment import normalize
+    """What the networks were trained with: log intensity mapped so the view's p01 -> 0 and p99 -> 1 (percentiles of the
+    data voxels, as in the bank manifest), with a floor on the range (``hwseg.evaluate.normalize``)."""
+    from .normalize import normalize
     m = v > 0
     if not m.any():
         return np.zeros_like(v, np.float32)
@@ -182,37 +182,27 @@ def torch_model(module, classes, name="torch", device="cpu", normalize=True, pad
         return p
 
     info = dict(kind="torch", parameters=int(sum(t.numel() for t in module.parameters())), spacing_input=use_sp,
-                normalize="p01/p99 of data voxels (hwseg.train.augment.normalize)" if normalize else "none")
+                normalize="p01/p99 of data voxels (hwseg.evaluate.normalize)" if normalize else "none")
     info.update(kw.pop("info", {}) or {})
     return EvalModel(fn, classes, name=name, info=info, **kw)
 
 
 def load_train_run(path, device="cpu", classes=None, **kw) -> EvalModel:
-    """A run directory of ``python -m hwseg.train`` (config.yaml + checkpoints/ckpt-*.pt, newest readable one), or a
+    """A run directory of the former training code (config.yaml + checkpoints/ckpt-*.pt, newest readable one), or a
     checkpoint file inside one. Class names default to the bank's tissue strata for ``data.task: tissue``."""
     from pathlib import Path
 
     from .. import snapshot as S
-    from ..train import config as C
-    from ..train import model as TM
-    from ..train.loop import load_checkpoint
+    from . import unet as U
 
     p = Path(path)
     rdir = p.parent.parent if p.is_file() else p
-    cfg = C.load_config(rdir / "config.yaml", expand=False)
+    cfg = U.read_config(rdir)
     task = cfg["data"].get("task", "tissue")
     classes = list(classes or (S.TISSUES if task == "tissue" else []))
     if not classes:
         raise ValueError(f"{rdir}: data.task={task!r}; pass the class names")
-    if p.is_file():
-        import torch
-        ck, st = p, torch.load(p, map_location=device, weights_only=True)
-    else:
-        ck, st = load_checkpoint(rdir, device, log=lambda *_: None)
-    if st is None:
-        raise FileNotFoundError(f"{rdir}: no readable checkpoint")
-    net = TM.build(cfg, len(classes))
-    net.load_state_dict(st["model"])
+    net, cfg, ck, st = U.load_run(rdir, len(classes), device, p if p.is_file() else None)
     info = dict(run_dir=str(rdir), checkpoint=str(ck), step=st.get("step"), config_hash=st.get("config_hash"),
                 model=cfg["model"])
     return torch_model(net, classes, name=kw.pop("name", f"{cfg['run'].get('name', 'run')}@{st.get('step')}"),

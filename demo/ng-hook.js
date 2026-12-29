@@ -11,7 +11,7 @@ import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
 import { fractionalTransform } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
-import { PYTHON_MAX, pythonValues } from './python-run.js';
+import { PYTHON_MAX, pythonValues, withValues } from './python-run.js';
 import {
   colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
@@ -429,7 +429,7 @@ async function pyRead(level, depth, margin) {
   let view;
   if (pyCtx && pyCtx.forced) view = pyCtx.forced;                                // regeneration: the saved view, not the live one
   else {
-    const own = pyCtx && pyCtx.shapes, j = own ? own.state : core.state(), fov = own ? own.fov : await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = own ? own.src : imageSource(j), src = (notForFiles(srcSpec, 'Python'), await openSource(srcSpec)), zarr = src.z, off = src.off, L0 = zarr.levels[0];
+    const own = pyCtx && (pyCtx.shapes || pyCtx.layers), j = own ? own.state : core.state(), fov = own ? own.fov : await probeFov(), d = j.dimensions || {}, A = axisIdx(d), srcSpec = own ? own.src : imageSource(j), src = (notForFiles(srcSpec, 'Python'), await openSource(srcSpec)), zarr = src.z, off = src.off, L0 = zarr.levels[0];
     const gx = padRange([fov.tl[A.x], fov.br[A.x]].sort((a, b) => a - b).map((v) => v)), gy = padRange([fov.tl[A.y], fov.br[A.y]].sort((a, b) => a - b)), umPerPx = ((fov.br[A.x] - fov.tl[A.x]) * L0.sp[2]) / fov.w;
     let lv = level == null ? 0 : Math.max(0, Math.min(zarr.top, Math.round(level)));
     if (level == null) for (let l = 0; l <= zarr.top; l++) if (zarr.levels[l].sp[2] <= Math.abs(umPerPx) * 1.0) lv = l;
@@ -444,7 +444,7 @@ async function pyRead(level, depth, margin) {
   say(`python: reading ${view.zB - view.zA} x ${y1 - y0} x ${x1 - x0} voxels at level ${view.level}...`);
   // no data (outside every strip of a stitched slab, chunks missing from the store, the strips' raw 0 padding) reads as NaN, so
   // Python statistics and thresholds see only the image (ng.read docstring, demo/py/ng_prelude.py)
-  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), own = pyCtx && pyCtx.shapes, { signal } = new AbortController(); let done = 0, total = 0;
+  const valid = new Uint8Array((view.zB - view.zA) * (y1 - y0) * (x1 - x0)), own = pyCtx && (pyCtx.shapes || pyCtx.layers), { signal } = new AbortController(); let done = 0, total = 0;
   if (own) { await stepOf(own.o, { step: 'read' }); PARTS.set(signal, (came, asked) => { done += came; total += asked; if (own.o.onProgress) own.o.onProgress({ step: 'read', done, total }); }); }
   const data = await src.z.crop(view.level, view.zA, view.zB, y0, y1, x0, x1, valid, own ? signal : undefined);
   for (let i = 0; i < data.length; i++) if (!valid[i]) data[i] = NaN;
@@ -456,7 +456,7 @@ async function pyRead(level, depth, margin) {
 function pyBlock(flat, shape, view) {
   const [nz, h, w] = shape; return { x0: view.box[2], x1: view.box[2] + w, y0: view.box[0], y1: view.box[0] + h, z0: view.zA, z1: view.zA + nz, lab: new Uint32Array(flat) };   // copy: `flat` can be a view into Pyodide's memory, which is reused after the run
 }
-const addLayer = (spec) => core.addLayer(spec);
+const addLayer = (spec) => { if (pyCtx && pyCtx.layers) pyCtx.layers.names.add(spec.name); return core.addLayer(spec); };
 // a run says what it does (the Run tab, #450), and the page has time to draw it: Python holds the page while it computes. A page that is not on screen draws nothing
 const drawn = () => new Promise((ok) => { requestAnimationFrame(() => setTimeout(ok, 0)); setTimeout(ok, 200); });
 const stepOf = async (o, p) => { if (o && o.onProgress) { o.onProgress(p); await drawn(); } };
@@ -479,7 +479,7 @@ window.__hwPy = {
   },
   /** ng.progress: shown for a run of the Run tab; everywhere it gives the page a moment, at most ten times a second */
   progress(part, text) {
-    if (!(part >= 0 && part <= 1)) throw new Error('ng.progress: a number from 0 to 1'); const own = pyCtx && pyCtx.shapes;
+    if (!(part >= 0 && part <= 1)) throw new Error('ng.progress: a number from 0 to 1'); const own = pyCtx && (pyCtx.shapes || pyCtx.layers);
     if (own && own.o.onProgress) own.o.onProgress({ step: 'code', done: part, total: 1, text: String(text).slice(0, 200) });
     if (performance.now() - breathed < 100) return Promise.resolve(); return drawn().then(() => { breathed = performance.now(); });
   },
@@ -513,8 +513,8 @@ async function withPyModules(py, code) {
 }
 async function runPyCode(code, ctx) {                                            // one Python job at a time
   const job = pyQ.then(async () => {
-    const own = ctx && ctx.shapes && ctx.shapes.o; if (own) await stepOf(own, { step: 'python' }); const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
-    if (own) await stepOf(own, { step: 'compute' }); const prev = pyCtx; pyCtx = ctx || null; if (!ctx) pyCode = code; if (!ctx || ctx.shapes) window.__hwNg.pyOut = '';
+    const run = ctx && (ctx.shapes || ctx.layers), own = run && run.o; if (own) await stepOf(own, { step: 'python' }); const py = await getPy(); await withPyModules(py, code); await py.loadPackagesFromImports(code);
+    if (own) await stepOf(own, { step: 'compute' }); const prev = pyCtx; pyCtx = ctx || null; if (!ctx || ctx.layers) pyCode = code; if (!ctx || run) window.__hwNg.pyOut = '';
     try { const g = py.toPy({}); for (const [k, v] of Object.entries(ctx && ctx.values ? ctx.values : pythonValues(code))) g.set(k, v); g.set('ng', py.pyimport('ng')); await py.runPythonAsync(code, { globals: g, filename: '<code>' }); }
     finally { pyCtx = prev; }
   });
@@ -689,14 +689,19 @@ async function detect(ctx) {
     say(`zoom in first: ${entry.label} ${entry.zoom_um_per_px ? `is declared for ${entry.zoom_um_per_px[0]}-${entry.zoom_um_per_px[1]} um/px` : 'needs a field of view of a few mm'} (this view is ${(plan.viewUmPerPx ?? plan.umPerPx).toFixed(0)} um/px)`);
     return;
   }
-  const P = { ...params }, label = P.model, [y0, y1, x0, x1] = P.box;
+  const P = { ...params }, label = P.model;
   const R = await runtime.run(P, { signal, fresh: true, say, onProgress: (p) => {
     ctx.progress(p);
     if (p.ep) window.__hwNg.ep = p.ep;                                           // 'prepared' and each tile: the provider as soon as it is known
     if (p.phase === 'tile' && p.total > 1) say(`${label}: ${p.done}/${p.total} tiles${p.cached ? ` (${p.cached} from cache)` : ''}, level ${P.level}...`);
   } });
-  const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
   throwIfCancelled(signal);                                                      // the view moved while the last tile finished: show nothing stale
+  showRun({ P, R, j, d, off, zarr, plan, key, entry, gx0, gy0 });
+}
+/** what a run found, as a layer over the image: from the view, or from the Run tab */
+function showRun({ P, R, j, d, off, zarr, plan, key, entry, gx0, gy0 }) {
+  const label = P.model, [y0, y1, x0, x1] = P.box;
+  const tile = tileOf(R.prep); if (tile) P.tile = tile;                         // a link regenerates on exactly these tiles
   // what was run, and whether it covers the field of view the person sees (unpadded, level voxels, 64-voxel blocks)
   const f = 2 ** P.level, cov = coverage(R.blocks.map((b) => [b.y0, b.y1, b.x0, b.x1]), boxAt(zarr.levels, P.level, gx0, gy0, off), 64);
   const boxG = [[x0 * f + off[2], x1 * f + off[2]], [y0 * f + off[1], y1 * f + off[1]]];
@@ -756,8 +761,10 @@ $('hw-run').onclick = run;
 // ---- Run in Annotate (#450): a model on one image layer of the view. What it finds comes back as proposed shapes (proposals.js, trace-ui.js), and
 // no layer is added. The run has a lane of its own: it goes on when the view moves, so that the person can draw meanwhile. What is chosen is
 // checked against the model's `run` block (registry.js runProblems); the network, its files and its address come from the registry only.
-const findsShapes = (m) => m.role === 'menu' && m.status !== 'retired' && m.backend === 'onnx' && !!m.run && m.run.result.kind === 'annotation' && m.run.inputs.length === 1 && m.outputs.type === 'semantic';
-window.__hwNg.shapeModels = () => REG.models.filter(findsShapes);
+// A model that finds single objects (nuclei) finds thousands of them: too many for a list of annotations. They become a layer, which replaces the one before.
+const inRun = (m) => m.role === 'menu' && m.status !== 'retired' && m.backend === 'onnx' && !!m.run && m.run.result.kind === 'annotation' && m.run.inputs.length === 1;
+const givesLayer = (m) => m.outputs.type === 'instance';
+window.__hwNg.shapeModels = () => REG.models.filter(inRun);
 /** the image layers of the view that a model can read, as the scene names them: { layer, stain, shown } */
 window.__hwNg.shapeInputs = async () => {
   const out = [];
@@ -769,7 +776,7 @@ window.__hwNg.shapeInputs = async () => {
 };
 const thousands = (n) => n.toLocaleString('en-US');
 async function findShapes(ctx, choice, o) {
-  needRegistry(); const { signal } = ctx, entry = REG.models.find((m) => m.id === choice.model && findsShapes(m)); if (!entry) throw new Error('This model is not in the list.');
+  needRegistry(); const { signal } = ctx, entry = REG.models.find((m) => m.id === choice.model && inRun(m)); if (!entry) throw new Error('This model is not in the list.');
   const j = core.state(), wrong = runProblems(entry, choice, { layers: (j.layers || []).filter((x) => x.type === 'image').map((x) => x.name), dims: Object.keys(j.dimensions || {}).length }); if (wrong.length) throw new Error(wrong.join(' '));
   const pick = choice.inputs[0]; if (pick.position) throw new Error('This model runs at the place on screen only.');
   const l = (j.layers || []).find((x) => x.type === 'image' && x.name === pick.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
@@ -779,9 +786,13 @@ async function findShapes(ctx, choice, o) {
   throwIfCancelled(signal);
   const on = traceApi.drawnOnto(), context = 2 * (entry.onnx.z_context ?? 4), { plan, params } = planJob(entry, { levels: zarr.levels, view: { gx, gy }, lz: z - off[0], fovW: fov.w, off, nz: pick.planes - context, src: srcSpec, ...(onnxOpt.precision ? { precision: onnxOpt.precision } : {}) });
   if (!params) throw new Error('The view is too wide for this model. Zoom in, then run again.');
-  const settings = runSettings(entry, choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
+  const settings = runSettings(entry, givesLayer(entry) ? {} : choice.settings), R = await runtime.run(params, { signal, fresh: true, say, settings, pause: ctx.pause, pauseDuring: ctx.pauseDuring, onProgress: (p) => { if (p.phase === 'prepare') o.onProgress({ step: 'model' }); else if (p.phase === 'tile' || p.phase === 'prepared') o.onProgress({ step: 'tile', done: p.done, total: p.total }); } });
   throwIfCancelled(signal);
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === srcSpec.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
+  if (givesLayer(entry)) {                                                       // the link keeps the job, and it has no place for other settings: the model's own are used
+    showRun({ P: { ...params }, R, j, d, off, zarr, plan, key: entry.id, entry, gx0: gx, gy0: gy });
+    return { objects: R.comps.length, planes: params.zB2 - params.zA2, layers: core.layers().filter((x) => isHwLayer(x.name) && x.type === 'segmentation').map((x) => x.name), partial: R.complete ? null : { used: R.nUsed, tiles: R.nTiles } };
+  }
   const v = R.variant || {}, { level, box, zA, zB } = params, r = await proposeMarks([{ level, box, zA, zB, labels: (zl) => assembleLabels(R.blocks, [box[2], box[3], box[0], box[1], zl, zl + 1], [0, 0, 0]) }], { zarr, off, z, srcSpec, o, on, whole: R.complete,
     run: { model: entry.id, ...(v.weights ? { weights_sha256: v.weights } : {}), ...(v.ep ? { ran_on: v.ep } : {}), ...(v.precision ? { precision: v.precision } : {}), settings }, input: { form: pick.form, planes: pick.planes } });
   say(`run: ${entry.id} found ${r.found} shapes on plane z ${r.plane} (level ${level}, ${thousands(box[3] - box[2])} x ${thousands(box[1] - box[0])} voxels, ${R.nUsed} of ${R.nTiles} tiles, ${v.ep || ''} ${v.precision || ''}, ${R.seconds.toFixed(0)} s); ${r.small} smaller than ${o.leaveOut} mm2 left out`);
@@ -817,6 +828,9 @@ async function pythonShapes(code, choice, o) {
   const values = pythonValues(code, choice.settings), state = core.state(), l = (state.layers || []).find((x) => x.type === 'image' && x.name === choice.layer); if (!l) throw new Error('This image is no longer in the view. Choose another one.');
   const src = imageSource({ layers: [l] }); notForFiles(src, 'Python'); const fov = await probeFov(), d = state.dimensions || {}; if (!(d.x && d.y && d.z)) throw new Error('This image has no x, y and z.');
   const A = axisIdx(d), z = fov.c[A.z]; if (!(Math.abs(fov.br[A.x] - fov.tl[A.x]) > 1 && Math.abs(fov.br[A.y] - fov.tl[A.y]) > 1)) throw new Error('Python reads the xy plane. Show that plane, then run again.');
+  if (choice.result === 'layers') {                                              // the layer keeps its code, with the settings of this run in it: it is computed from that again
+    const layers = { state, fov, src, o, names: new Set() }; await runPyCode(withValues(code, values), { layers, values }); return { layers: [...layers.names] };
+  }
   const on = traceApi.drawnOnto(), shapes = { state, fov, src, o, marks: [], points: 0 }; await runPyCode(code, { shapes, values });
   if (!core.layers().some((x) => { try { return x.type === 'image' && imageSource({ layers: [x] }).ids.join() === src.ids.join(); } catch (e) { return false; } })) throw new Error('Another image was opened meanwhile.');
   if (!shapes.marks.length) return { found: 0, plane: Math.floor(z), unmarked: true, points: shapes.points };
@@ -832,6 +846,10 @@ window.__hwNg.runShapesPython = async (code, choice, o) => {
   catch (e) { const text = String((e && e.message) || e), line = e && e.name === 'PythonError' ? [...text.matchAll(/File "<code>", line (\d+)/g)].pop() : null; say(`run failed: ${text}`);
     return { error: (line ? `The code stopped at line ${line[1]}. ` : '') + text.trim().split('\n').pop().replace(/^(pyodide\.ffi\.)?JsException: (Error: )?/, ''), out: (window.__hwNg.pyOut || '') + (e && e.name === 'PythonError' ? text : '') }; }
 };
+/** the results that are layers: of models, of Python, and those that came with a link or a file. id: it can be computed again */
+const isResult = (n) => isHwLayer(n) || /^py: /.test(n);
+window.__hwNg.resultLayers = () => core.layers().filter((l) => isResult(l.name) && l.name !== LAYER).map((l) => ({ name: l.name, id: segIdOf(l) }));
+window.__hwNg.removeResult = (name) => { if (isResult(name)) core.setLayers((cur) => cur.filter((l) => l.name !== name && !(isHwLayer(name) && l.name === LAYER))); };
 window.__hwNg.stopShapes = () => runtime.scheduler.cancelLane('shapes', 'stopped');
 // view changes: position, zoom, layout and the layer list; writing our own result layers is not one (painted labels and outlines,
 // `trace...`, are not either). A change cancels the run in progress; in continuous mode a run starts once the view has settled

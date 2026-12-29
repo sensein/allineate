@@ -1,10 +1,10 @@
 """PyTorch reference outputs for the browser parity test of the 'onnx' backend (issue #15).
 
-    PYTHONPATH=<checkout with hwseg.train (issue #12)>/src python scripts/onnx_parity_golden.py RUN_DIR OUT_DIR \
+    PYTHONPATH=src python scripts/onnx_parity_golden.py RUN_DIR OUT_DIR \
         [--bank DIR (default $HWSEG_WORK/snapshot-bank/v1)] [--manifest F] [--splits F] [--views YO:0,NN:1,LEC:2,YO:4]
 
 Fixed patches: one held-out snapshot-bank view (16 x 128 x 128, log(I+1)) per stain:level pair, normalized by its
-acquisition's reference (hwseg.train.targets.acquisition_stats over the split's views of that acquisition, as the U-Net's
+acquisition's reference (hwseg.evaluate.targets.acquisition_stats over the split's views of that acquisition, as the U-Net's
 evaluation does). For each patch, OUT_DIR gets the raw input (float32, z y x) and the PyTorch outputs of three runs:
 
 - ``patch``: the network on the whole patch (one tile): the fixed-patch parity of the ONNX export in the browser;
@@ -12,7 +12,7 @@ evaluation does). For each patch, OUT_DIR gets the raw input (float32, z y x) an
   exactly as the runtime does (packages/runtime/src/tiler.ts: featherWeights, box-aligned tiles, edge padding at the high
   end): the tiling and blending parity;
 - ``entry``: the registry entries' tiling (cores 96, halos 16, all planes), plus the labels the runtime decodes from it:
-  tissue = tissue_prob > 0.5, nuclei = hwseg.train.targets.decode_instances per core.
+  tissue = tissue_prob > 0.5, nuclei = hwseg.evaluate.targets.decode_instances per core.
 
 ``index.json`` lists the files, shapes, voxel sizes, normalization, tilings and the model's files and hashes. The browser
 test is demo/test/onnx_parity_test.mjs. Runs on CPU in a few seconds per patch (needs torch, numpy, scipy, the run's
@@ -50,6 +50,17 @@ def ramp(n, lo, hi, halo):
     a = np.minimum(1, (i + 0.5) / span) if lo else np.ones(n)
     b = np.minimum(1, (n - i - 0.5) / span) if hi else np.ones(n)
     return np.minimum(a, b).astype(np.float32)
+
+
+def probabilities(net):
+    """The network's outputs as the exported file gives them: probabilities, in the order of NAMES, then the view's class."""
+    import torch
+
+    def run(x):
+        out = net(x)
+        nuc = torch.sigmoid(out["nuclei"])
+        return torch.softmax(out["tissue"], 1)[:, 1:2], nuc[:, 0:1], nuc[:, 1:2], torch.softmax(out["cls"], 1)
+    return run
 
 
 def run_net(w, x, multiple):
@@ -94,14 +105,15 @@ def main(argv=None):
     if not a.bank:
         ap.error("--bank is required when HWSEG_WORK is not set")
 
-    import torch  # noqa: I001 - hwseg.train (issue #12) may be in another checkout, which changes how isort groups it
+    import torch
+
     from hwseg import snapshot as S
-    from hwseg.train import targets as T
-    from hwseg.train.datasets import ShardCache, select_rows, spacing_of
-    from hwseg.train.export import load_run, wrapper
+    from hwseg.evaluate import targets as T
+    from hwseg.evaluate.bank import ShardCache, select_rows, spacing_of
+    from hwseg.evaluate.unet import load_run
     torch.set_num_threads(4)
-    net, _cfg, ck = load_run(a.run_dir)
-    w = wrapper(net)
+    net, _cfg, ck, _st = load_run(a.run_dir, len(S.TISSUES))
+    w = probabilities(net)
     multiple = [int(m) for m in net.multiple]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

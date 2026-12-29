@@ -2,8 +2,7 @@
 # Real-GPU recipe: headless Chromium with hardware WebGPU (Dawn over Vulkan) on a GPU node, through the group's allocation
 # guard, timing the whole page as a visitor uses it. From the repo root:
 #   sbatch scripts/slurm/gpu_bench.sbatch                (an RTX PRO 6000; another type: sbatch -p mit_normal_gpu --gres=gpu:h100:1 ...)
-# Environment (sbatch passes yours on): HWSEG_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py, see
-#   train/README.md); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
+# Environment (sbatch passes yours on): HWSEG_ALLOC_GUARD, the allocation guard (default ~/.orcd-jobs/orcd_alloc_guard.py); node 22 on PATH and this checkout's npm packages with Playwright's Chromium (PLAYWRIGHT_BROWSERS_PATH);
 #   NG_DIST, a Neuroglancer build to reuse; E2E_LOG_DIR as in e2e.sbatch. Results go to $E2E_LOG_DIR/gpu-bench-<job>/ and a
 #   summary to $E2E_LOG_DIR/gpu-bench-<job>.log, never inside the checkout.
 # What is measured (docs/dev/E2E.md): e2e/smoke.json, demo/test/smoke_test.mjs with WEBGPU=hw on the assembled site: wall seconds of the

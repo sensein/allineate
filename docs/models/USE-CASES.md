@@ -7,7 +7,7 @@ reports on the benchmark of each case it claims.
 
 This note defines the cases, the benchmark built for each from the snapshot bank (#8), which existing models and
 pseudo-labels apply, what known truth exists, and the evaluation rules. Code: `src/hwseg/cases.py` (case recipes and
-manifests), the `data.case` loader option in `hwseg.train` ([train/README.md](../../train/README.md#use-cases-issue-155)),
+manifests), the `data.case` setting of `src/hwseg/evaluate/bank.py`,
 `src/hwseg/evaluate/protocol.py` (evaluation rules) and `src/hwseg/evaluate/cases_bench.py` (the benchmark run).
 
 ## The cases
@@ -120,7 +120,7 @@ No public light-sheet or Nissl human cortex dataset with layer labels was found.
 
 ## Evaluation rules (all modeling issues)
 
-Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.train.metrics`, `hwseg.train.dense_eval`,
+Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.evaluate.metrics`, `hwseg.evaluate.voxels`,
 `hwseg.evaluate.stats` and `hwseg.evaluate.accuracy` (the harness of #16; PR #65 adds instance detection, boundary
 error and ROC-AUC to the same package and does not overlap with this module).
 
