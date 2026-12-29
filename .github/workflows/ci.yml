@@ -74,7 +74,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: py
-        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the allineate.train CLI test: argparse)
+        with: { python-version: "3.12" }   # the newest 3.12 patch release, as before (3.12.1 fails the hwseg.train CLI test: argparse)
       # uv itself checked by SHA-256. No Actions cache (#104): setup-uv caches by default ("auto"), restoring and saving
       # under a predictable key, and any job of a run on main can write cache entries, so a run that deploys could install
       # whatever an earlier job left there. Every run downloads the locked packages afresh (docs/dev/PINS.md, "Python").

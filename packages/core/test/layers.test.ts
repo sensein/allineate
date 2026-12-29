@@ -54,13 +54,13 @@ describe('layer list edits', () => {
     expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate cells']);
     expect(JSON.stringify(cur)).toBe(frozen);
   });
-  it('a link: `allineate ...` result layers are the app layers, and a new run replaces them', () => {
-    const old: LayerSpec = { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' };
-    expect(isHwLayer(old.name)).toBe(true);
+  it('`allineate ...` layers are the results of the app, and a new run replaces them', () => {
+    const before: LayerSpec = { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' };
+    expect(isHwLayer(before.name)).toBe(true);
     expect(isHwLayer('allineate detections')).toBe(true);
     expect(isHwLayer('allineated notes')).toBe(false);
     expect(isHwLayer('my allineate notes')).toBe(false);
-    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, old, mine] };
+    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, before, mine] };
     expect(viewKey(s, isHwLayer)).toBe(viewKey({ ...s, layers: [image, mine] }, isHwLayer));
     const out = replaceLayers(s.layers!, (l) => isHwLayer(l.name), [
       { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' },

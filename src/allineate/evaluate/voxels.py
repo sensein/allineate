@@ -1,6 +1,6 @@
 """Voxel scores of the dense heads of the U-Net (issue #12) on views of the snapshot bank: the prediction for one view, the counts and
 the probability histogram that the reports are made from, and the choice of views. Until December 2026 they were part of the training
-code (``allineate.train.dense_eval``, #646).
+code (``hwseg.train.dense_eval``, #646).
 
 There are no human labels for the bank, so scores against the rule-made targets (``allineate.evaluate.targets``) are consistency with the
 rule, not accuracy (DECISION-pseudo-labels.md, point 4)."""

@@ -176,7 +176,7 @@ In the CI runs of December 21, 2026, `runs-on: ubuntu-latest` gave the `ubuntu-2
     pinned job then fails with a clear message. The image's own packages still change weekly either way.
 - **Python.** Option: keep `"3.12"` (the newest patch).
   - For: 3.12 receives security fixes only, so a new patch changes little and brings those fixes. Every package comes
-    from `uv.lock`, and the log names the patch. (3.12.1 is known to fail the `allineate.train` CLI test, see the comment in
+    from `uv.lock`, and the log names the patch. (3.12.1 is known to fail the `hwseg.train` CLI test, see the comment in
     `ci.yml`.)
   - Against: pinning an exact patch (`"3.12.16"`) would make the interpreter reproducible, but it needs a hand bump for
     each security release, because Dependabot does not update `python-version`.

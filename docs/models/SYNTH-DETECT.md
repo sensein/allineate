@@ -1,6 +1,6 @@
 # Nuclei detection from synthetic data, 2-D and 3-D (issue #157)
 
-> The pictures and the code this page speaks of (`allineate.synth`, `allineate.train`, and the folder `train/`) are no longer in the
+> The pictures and the code this page speaks of (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
 > repository (#646, December 2026). The last commit of `main` with the code is [`3b18b5e4`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91). What the evaluation
 > still uses is in `allineate.evaluate`, and has its new name here.
 
@@ -11,7 +11,7 @@ truth (per-nucleus contrast floor), both detectors retrained, an accuracy check 
 proof of concept: a generator of 000108-like volumes with known nuclei, a small 3-D
 detector, a small 2-D detector, and one 2-D to 3-D extension (per-plane detection linked across planes), scored on
 synthetic held-out volumes (accuracy, known truth) and on the #155 benchmark (consistency only). Code:
-the package `allineate.synth`, with its configs, priors, and tests; model card:
+the package `hwseg.synth`, with its configs, priors, and tests; model card:
 [cards/synth_detect.md](cards/synth_detect.md).
 
 **Correction (round 4, issue #225): YO and NN are cell / nuclear stains; LEC (lectin) is a vessel stain.** The
@@ -21,7 +21,7 @@ check (false detections on vessels); see [Round 4](#round-4-widened-geometry-nuc
 
 ## Design
 
-### Generator (`allineate.synth.generator`)
+### Generator (`hwseg.synth.generator`)
 
 Modeled on AnyStar (Dey et al., 2024; https://github.com/neel-dey/AnyStar, MIT), read from its three generator
 scripts: step 1 places spheres on a jittered grid, drops 0-33 % of them, scales radii by 0.6-1.2 and corrupts the
@@ -38,7 +38,7 @@ known, so this generator keeps AnyStar's object model and replaces the rest with
 | size, density | per stain, around the measured priors (below): diameter x 0.6-1.6 (within-volume spread 0.2 log), density x 0.5-3 (log-uniform) | radius and padding drawn in voxels |
 | grid | one of the bank's voxel grids of that stain with in-plane voxel <= 5.25 um (as the nuclei rule), in-plane jitter x 0.85-1.2, z x 0.9-1.6 | isotropic |
 | intensity | linear intensity at the view's median level (p50 of the grid's level, +- 0.5 log), nuclei brighter by the stain's log contrast (x 0.4-2, per-object spread 5-40 %, inner texture), smooth background texture (0.03-0.25 log, 4-60 um), optional tissue edge with dark non-tissue (p 0.3), dark vessel lumens (YO, NN; p 0.5) or bright vessel walls (LEC, always), all in log(I + 1) | GMM per label, Perlin texture |
-| optics, sensor | anisotropic Gaussian PSF (FWHM 1-4 um lateral, 3-14 um axial), smooth log bias field (0-0.4 log, 100-2000 um control grid; `allineate.train.augment.bias`), Poisson-Gaussian noise (5-300 photons at the median, read noise 0-3), a camera offset so data never reach 0, then log(I + 1) | MONAI bias, Gaussian / Rician noise, Gibbs, spikes |
+| optics, sensor | anisotropic Gaussian PSF (FWHM 1-4 um lateral, 3-14 um axial), smooth log bias field (0-0.4 log, 100-2000 um control grid; `hwseg.train.augment.bias`), Poisson-Gaussian noise (5-300 photons at the median, read noise 0-3), a camera offset so data never reach 0, then log(I + 1) | MONAI bias, Gaussian / Rician noise, Gibbs, spikes |
 | gaps (#155) | the case recipes through `allineate.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
 
 Truth is the rasterized instance volume: every labeled voxel belongs to one nucleus and every nucleus has at least
@@ -61,7 +61,7 @@ voxels with data only, per training-sized view (one synthetic volume, 16 x 128 x
 tile). The two differ only where voxels were removed (the gap cases), and the scores below moved by at most 0.01. `generate(seed, ...)` is a pure function of its arguments; training uses seeds from 1,000,000,
 threshold selection from 8,000,000 and the held-out test from 9,000,000, so the three never overlap.
 
-### Priors (`allineate.synth.priors`, `synth/priors.json` in `train/`)
+### Priors (`hwseg.synth.priors`, `synth/priors.json` in `train/`)
 
 Measured on the bank's **train** split only (the held-out donor and slab are never read), for YO, NN and LEC at
 every level: voxel grids per donor and the views' p01 / p50 / p99, and, where the interim nuclei rule is valid
@@ -102,13 +102,13 @@ the baseline's head), 4 stages, width 16, max width 128, instance norm, decoded 
 - `det2d`: the same network with in-plane kernels (`model.kernel_z: 1`, new) and in-plane strides, trained on single
   synthetic planes (128 x 128, cut from a rendered 5-plane volume, so the axial blur is real). With `kernel_z: 1` the
   network runs on a whole stack at once, each plane on its own (instance norm pools statistics over the tile).
-- `det2d_link` (the 2-D to 3-D extension, `allineate.synth.link`): `det2d`'s per-plane instances (decoded plane by
+- `det2d_link` (the 2-D to 3-D extension, `hwseg.synth.link`): `det2d`'s per-plane instances (decoded plane by
   plane) linked across consecutive observed planes by a one-to-one assignment on IoU (Hungarian, pairs under 0.2
   rejected) and a union-find. A missing plane is skipped, not a break.
 
 Training: AdamW, lr 2e-3, cosine with 200 warm-up steps, 6000 steps of 16 volumes, bf16, on one GPU, contrast /
 gamma / flip augmentation on top of the generator (`synth/configs/` in `train/`). Restart-safe (checkpoints every 250
-steps, the `allineate.train.loop` format), index-deterministic samples.
+steps, the `hwseg.train.loop` format), index-deterministic samples.
 
 ## Results
 
@@ -159,13 +159,13 @@ lowest contrast prior, is the weakest; the pooled numbers are dominated by YO. (
 is a vessel stain; round 4 re-scores YO and NN only.)
 
 The reading of round 1 still holds for the Python pipeline: `det3d` for 3-D data with or without gaps; `det2d` for a
-single plane and, linked with `allineate.synth.link`, for compact sparse stacks with a plane spacing of 4 voxels or more;
+single plane and, linked with `hwseg.synth.link`, for compact sparse stacks with a plane spacing of 4 voxels or more;
 masked layouts break `det2d` (feed it the kept planes only). The browser joins `det2d`'s planes with its 3-D seeded
 watershed, not the linking, so there only the per-plane scores apply and the stack recommendation is unevaluated.
 
 ### Public labeled light-sheet data (accuracy, human truth)
 
-`allineate.synth.public`. **CellSeg3D mesoSPIM** (Achard et al., eLife 2025, doi:10.7554/eLife.99848; data
+`hwseg.synth.public`. **CellSeg3D mesoSPIM** (Achard et al., eLife 2025, doi:10.7554/eLife.99848; data
 doi:10.5281/zenodo.11095111, CC-BY-4.0): six volumes cropped from a CLARITY-cleared TPH2-tdTomato mouse brain imaged
 on a mesoSPIM (five somatosensory, one visual cortex), every labeled cell drawn by hand in 3-D. N = 2632 labeled cells
 (343, 365, 631, 396, 347 and 550 per volume); prevalence 1.8-4.1 % foreground voxels, 62-172 cells per 10^6 voxels.
@@ -245,7 +245,7 @@ in line with training on visible nuclei only, and agrees more with the baseline 
 
 ### ONNX export and publication
 
-Through the runtime's export path (`allineate.train.export`: dynamo exporter, opset 18, upsampling as 1x1x1 convolution
+Through the runtime's export path (`hwseg.train.export`: dynamo exporter, opset 18, upsampling as 1x1x1 convolution
 plus pixel shuffle for WebGPU, fp16 with instance norm kept in fp32), then `strip_provenance` (#165), which removed
 650 (`det3d`) and 615 (`det2d`) doc_string and node-metadata entries (stack traces with absolute paths); outputs on
 onnxruntime are bit-identical before and after stripping. Parity with PyTorch (worst over public-sample views and a
@@ -265,7 +265,7 @@ normalization `view`: each tile's own p01 / p99 of the voxels with data). The ro
 | `synth-det2d.fp16.onnx` | | 995 887 | `4cc0603b9d30e7a1c335340a15c420f8fab49f810e0bd97f5bb065b2e4507d69` |
 
 Recommended: `synth-det3d` for 3-D volumes with or without gaps, `synth-det2d` for single planes. For compact sparse
-stacks `det2d` with `allineate.synth.link` scores best in Python at plane spacings of 4 voxels or more; the browser joins
+stacks `det2d` with `hwseg.synth.link` scores best in Python at plane spacings of 4 voxels or more; the browser joins
 its planes differently (3-D watershed, unevaluated), so there `synth-det3d` is the evaluated choice. On real data, read the output as detections (where nuclei are), not as
 masks (see the public-data check).
 
@@ -300,9 +300,9 @@ objective as before).
 - **Truth, synthetic**: the 420 held-out volumes of round 2 (seeds disjoint from training) and, new, 210 volumes of
   **held-out geometry** (`evaluate --geometry heldout`: nuclei 1.6-2.2x the prior diameter, 3-5x the density, axis
   ratios 0.55-1.45 and shape noise 0.35-0.55, all outside the training ranges, on seeds of their own).
-- **Truth, public**: CellSeg3D mesoSPIM, centroid F1 and F1 at IoU 0.5 (`allineate.synth.public`, zero-shot row).
+- **Truth, public**: CellSeg3D mesoSPIM, centroid F1 and F1 at IoU 0.5 (`hwseg.synth.public`, zero-shot row).
 - **Per stain**: YO, LEC, NN cells of the synthetic sets (14 volumes per stain and case: indicative, under 30).
-- **Robustness curves** (`allineate.synth.robust`): 23 display settings (6 windows, 8 gammas 0.3-3, 5 top and 3 bottom
+- **Robustness curves** (`hwseg.synth.robust`): 23 display settings (6 windows, 8 gammas 0.3-3, 5 top and 3 bottom
   saturation levels) applied to the log data before the browser's input normalization. Accuracy where truth exists
   (36 synthetic volumes per case: `vol3d` and `plane2d`, 12 per stain), consistency otherwise (held-out 000108 bank
   views with in-plane voxels <= 5.25 um, YO / NN / LEC: Dice and instance F1 against the same model on the
@@ -430,7 +430,7 @@ synthetic ranges. Two corrections to the design: **YO and NN are cell / nuclear 
 stain.** The nuclei detectors are trained and claimed for YO and NN only; LEC views are a negative check (false
 detections where there are no nuclei). Vessels are a separate model (below).
 
-### Ranges measured (`allineate.synth.ranges`, declared before training)
+### Ranges measured (`hwseg.synth.ranges`, declared before training)
 
 On every train-split 000108 view where the detectors are served (in-plane voxels 0.34-5.25 um; 196 YO and 168 NN
 views over all such levels and grids) and on 60 synthetic volumes per stain of each generator domain, drawn on the
@@ -577,7 +577,7 @@ tested here: (4) keep bright vessels (LEC-like volumes) as negatives in training
 v2 stays the registered detector. Later attempts, which start from the three lessons above, happen in
 [sensein/anyzoom](https://github.com/sensein/anyzoom/issues/1).
 
-### LEC vessels: VesSynth zero-shot and fine-tuned (`allineate.synth.vessels`)
+### LEC vessels: VesSynth zero-shot and fine-tuned (`hwseg.synth.vessels`)
 
 LEC (lectin) labels vessels, so its views get vessel tools, built on published work rather than from scratch:
 vessel labels from **synthspline** (Balbastre; MIT), the generator **VesSynth** was trained on (Mauri et al. 2026,
@@ -714,43 +714,43 @@ From a checkout of the commit named at the top of this page:
 ```bash
 T=train/synth
 # on ORCD; job scripts set PYTHONPATH to the checkout and use a CUDA torch venv
-python -m allineate.synth.priors --out $T/priors.json               # CPU, about 10 min, needs the bank shards
+python -m hwseg.synth.priors --out $T/priors.json               # CPU, about 10 min, needs the bank shards
 # the registered v2 models were trained before the display set (#181): synth.display=none reproduces them
-python -m allineate.synth.train $T/configs/det3d.yaml run.root=$ALLINEATE_WORK/synth-detect-run synth.display=none   # 1 GPU, ~30 min
-python -m allineate.synth.train $T/configs/det2d.yaml run.root=$ALLINEATE_WORK/synth-detect-run synth.display=none
-python -m allineate.synth.evaluate --det3d $R/det3d --det2d $R/det2d --ref $ALLINEATE_WORK/runs/unet3d-inlog \
+python -m hwseg.synth.train $T/configs/det3d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none   # 1 GPU, ~30 min
+python -m hwseg.synth.train $T/configs/det2d.yaml run.root=$HWSEG_WORK/synth-detect-run synth.display=none
+python -m hwseg.synth.evaluate --det3d $R/det3d --det2d $R/det2d --ref $HWSEG_WORK/runs/unet3d-inlog \
     --out $R/eval --bench                                            # 1 GPU + 16 CPUs
-python -m allineate.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs the onnx dependency group
-python -m allineate.synth.public convert --zip DATASET_WITH_GT.zip --out cellseg3d-meso.npz   # needs tifffile; run with -I
-python -I -m allineate.synth.public eval --data cellseg3d-meso.npz --out $R/public \
+python -m hwseg.synth.export $R/det3d --out $R/onnx --name synth-det3d   # needs the onnx dependency group
+python -m hwseg.synth.public convert --zip DATASET_WITH_GT.zip --out cellseg3d-meso.npz   # needs tifffile; run with -I
+python -I -m hwseg.synth.public eval --data cellseg3d-meso.npz --out $R/public \
     --run v2=$R/det3d,$R/det2d,$R/eval/params.json                   # 1 GPU (the data are downloaded: isolated mode)
 # round 3 (#181): display set (default) and paired renders; held-out geometry; display robustness
-python -m allineate.synth.train $T/configs/det3d.yaml run.name=det3d_v3a          # det2d.yaml likewise
-python -m allineate.synth.train $T/configs/det3d_pair.yaml run.name=det3d_v3b     # det2d_pair.yaml likewise
-python -m allineate.synth.evaluate --det3d $R/det3d_v3a --det2d $R/det2d_v3a --out $R/eval-v3a [--geometry heldout]
-python -m allineate.synth.robust --run v2=...,PARAMS --run v3a=$R/det3d_v3a,$R/det2d_v3a,$R/eval-v3a/params.json \
+python -m hwseg.synth.train $T/configs/det3d.yaml run.name=det3d_v3a          # det2d.yaml likewise
+python -m hwseg.synth.train $T/configs/det3d_pair.yaml run.name=det3d_v3b     # det2d_pair.yaml likewise
+python -m hwseg.synth.evaluate --det3d $R/det3d_v3a --det2d $R/det2d_v3a --out $R/eval-v3a [--geometry heldout]
+python -m hwseg.synth.robust --run v2=...,PARAMS --run v3a=$R/det3d_v3a,$R/det2d_v3a,$R/eval-v3a/params.json \
     --out $R/robust --seeds val|test [--bank]                        # 1 GPU + 16 CPUs; --bank reads the snapshot bank
 # round 4 (#225): measured ranges, widened and mixed geometry, nuclear stains only, LEC negative check
-python -m allineate.synth.ranges --out $R/ranges                         # CPU; real views of the bank's train split
-python -m allineate.synth.train $T/configs/det3d_v3mix.yaml run.name=det3d_v3mix_s158 seed=158   # det2d_v3mix,
+python -m hwseg.synth.ranges --out $R/ranges                         # CPU; real views of the bank's train split
+python -m hwseg.synth.train $T/configs/det3d_v3mix.yaml run.name=det3d_v3mix_s158 seed=158   # det2d_v3mix,
 #   det3d_v3 / det2d_v3 (wide-only arm) and seeds 157-159 likewise
 for g in train wide heldout heldout2; do
-  python -m allineate.synth.evaluate --det3d $R/det3d_v3mix_s158 --det2d $R/det2d_v3mix_s158 --out $R/eval-v3mix-s158 \
+  python -m hwseg.synth.evaluate --det3d $R/det3d_v3mix_s158 --det2d $R/det2d_v3mix_s158 --out $R/eval-v3mix-s158 \
       --geometry $g --val-geometry train,wide
 done
-python -m allineate.synth.evaluate ... --geometry heldout2 --val-geometry train,wide --negative   # LEC negative check
-python -m allineate.synth.robust --run v3mix-s158=$R/det3d_v3mix_s158,$R/det2d_v3mix_s158,$R/eval-v3mix-s158/params.json \
+python -m hwseg.synth.evaluate ... --geometry heldout2 --val-geometry train,wide --negative   # LEC negative check
+python -m hwseg.synth.robust --run v3mix-s158=$R/det3d_v3mix_s158,$R/det2d_v3mix_s158,$R/eval-v3mix-s158/params.json \
     --out $R/robust/v3mix-s158 --seeds test --per-cell 18 --bank
 # LEC vessels (vessel venv: torch, editable synthspline and cornucopia, VesSynth clone in $VESSYNTH_DIR)
-python -m allineate.synth.vessels bank --out $V --cache $C --set train --n 100 --start K  # K = 0, 100, ... 1100 (12 jobs,
+python -m hwseg.synth.vessels bank --out $V --cache $C --set train --n 100 --start K  # K = 0, 100, ... 1100 (12 jobs,
 #   stopped at 584 volumes); also val / test / heldout; 1 GPU each
-python -m allineate.synth.vessels measure --out $V/ranges --cache $C
-python -m allineate.synth.vessels synth-eval --out $V/eval --cache $C --set val --n 30 --model rule=rule \
+python -m hwseg.synth.vessels measure --out $V/ranges --cache $C
+python -m hwseg.synth.vessels synth-eval --out $V/eval --cache $C --set val --n 30 --model rule=rule \
     --model tof=WEIGHTS,segnet_model_TOF.json --model hipct_dark=WEIGHTS,segnet_model_HiPCT.json,dark ...   # test / heldout: --n 60
-python -m allineate.synth.vessels finetune --out $V/ft --cache $C --weights TOF_WEIGHTS --json segnet_model_TOF.json \
+python -m hwseg.synth.vessels finetune --out $V/ft --cache $C --weights TOF_WEIGHTS --json segnet_model_TOF.json \
     --steps 12000
-python -m allineate.synth.vessels real-eval --out $V/eval --thr 0.3 --model ...        # 28 held-out LEC views
-python -m allineate.synth.vessels export --out $V/onnx --weights W --json J --name vessynth-tof   # feasibility only
+python -m hwseg.synth.vessels real-eval --out $V/eval --thr 0.3 --model ...        # 28 held-out LEC views
+python -m hwseg.synth.vessels export --out $V/onnx --weights W --json J --name vessynth-tof   # feasibility only
 # v2 re-scored on YO / NN: evaluate --det3d $R/det3d --det2d $R/det2d --val-geometry train (same loop)
 # since round 4 the evaluate / robust defaults score YO and NN only (generator.NUCLEAR): the round 1-3 tables above,
 # which include LEC, are not reproduced by the defaults (older commits, e.g. 346b37c, score all three)

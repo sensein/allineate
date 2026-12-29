@@ -56,8 +56,8 @@ import {
 import { ORT_PIN } from '../src/backends/ort.js';
 
 const FIX = new URL('./fixtures/', import.meta.url);
-const TINY = { sha256: '0b2457b2d74a4ba429c9be767325142d290373ec7fa74ede414e35925fb48f3e', bytes: 903 };
-const TINY16 = { sha256: 'e033ffc9e4227a65358e434d5796e2bc7e051987e9aba1ce3f153ae20eb3b771', bytes: 1609 };
+const TINY = { sha256: 'a889f501bed97dfa95f431d08c729364f8ca66f7e3f214419e2db586cebfbbc1', bytes: 907 };
+const TINY16 = { sha256: 'f6778f6f6858faab9c67df4058706a51a5d9b7df087a29fa60609b125c71f376', bytes: 1613 };
 
 describe('onnx helpers', () => {
   it('pads at the high end by repeating edges, and crops back', () => {

@@ -10,12 +10,12 @@ There are no human labels yet. Every number below is agreement with rule-made we
 
 **Where the numbers come from.** Every run has a folder of records, kept outside the repository since December 2026 ([list](../runs/README.md)):
 config, `run.json`, the end-of-training `eval.json`, and `eval_reeval.json`, which holds the same run evaluated again by
-`python -m allineate.train.reeval` with the current evaluation code (commit `2e16f2b`: MCC, PR-AUC with floor and lift,
+`python -m hwseg.train.reeval` with the current evaluation code (commit `2e16f2b`: MCC, PR-AUC with floor and lift,
 view-level bootstrap intervals, tile consistency). The numbers here are from `eval_reeval.json` unless a row says
-otherwise. Where both files have a metric they agree within 0.001. `python -m allineate.train.runrecord` made the copies,
+otherwise. Where both files have a metric they agree within 0.001. `python -m hwseg.train.runrecord` made the copies,
 with paths relative to `${REPO}` / `${ALLINEATE_WORK}` and no host names.
 
-**How the model was made.** The training code (`allineate.train` and the folder `train/`) is no longer in the repository (#646, December
+**How the model was made.** The training code (`hwseg.train` and the folder `train/`) is no longer in the repository (#646, December
 2026). The last commit of `main` that has it is
 [`3b18b5e459f12ca9f1ed83040ce38a4848b44e91`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91).
 
@@ -293,7 +293,7 @@ All use seed 12.
 
 ## Export (ONNX)
 
-`python -m allineate.train.export RUN_DIR` writes three files:
+`python -m hwseg.train.export RUN_DIR` writes three files:
 
 - `onnx/unet3d.onnx`: fp32.
 - `onnx/unet3d.fp16.onnx`: fp16 weights and compute, with fp32 inputs and outputs and instance norm kept in fp32.
@@ -301,7 +301,7 @@ All use seed 12.
 
 The export uses opset 18 and the dynamo exporter, with symbolic batch and z/y/x dimensions constrained to multiples of
 (4, 16, 16). The four upsampling layers are exported as a 1x1x1 convolution followed by a 3-D pixel shuffle
-(`allineate.train.export.webgpu_graph`). That is the same function, but onnxruntime-web 1.29's WebGPU provider rejects 3-D
+(`hwseg.train.export.webgpu_graph`). That is the same function, but onnxruntime-web 1.29's WebGPU provider rejects 3-D
 `ConvTranspose`, so this form is the one the browser can run (found by the #13 design probe). The graph's ops are Conv,
 InstanceNormalization, LeakyRelu, Reshape, Transpose, Concat and Gemm, plus shape, reduction and elementwise ops. WebGPU runs the fp16 file only
 with the `shader-f16` feature. The ONNX metadata carries the normalization, the nuclei range, the training data and the
@@ -372,7 +372,7 @@ The training data are DANDI:000108, "Light sheet imaging of the human brain", by
 Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>, licensed
 CC-BY-4.0 (bank-manifests/v1/README.md). The maintainers confirmed CC-BY-4.0, with this attribution, for the weights,
 which are hosted on Hugging Face (`sensein/allineate`; #15 fetches them at run time with a size and hash check). The ONNX
-metadata (`allineate.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
+metadata (`hwseg.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
 Apache 2.0 (`LICENSE`).
 
 ## Limits
