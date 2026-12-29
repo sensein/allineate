@@ -10,7 +10,7 @@ let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; cons
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), J = JSON.stringify, WIDE = [4, 9];
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const ready = (p) => p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current && h.core.layers().some((l) => l.type === 'image'); }, null, { timeout: 180000 });
-async function open(url) { const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })).newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(url); await ready(p); return p; }
+async function open(url) { const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }); await c.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } }); const p = await c.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(url); await ready(p); return p; }
 /** the stains that are shown: [name, color, range] */
 const look = (p) => p.evaluate(() => window.__shell.hook().core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => { const c = l.shaderControls || {}; return [l.name.split(' ')[0], c.fire ? 'fire' : c.color || '#ffffff', [c.lo ?? 4, c.hi ?? 9]]; }));
 /** the look once it has been the same for three seconds */

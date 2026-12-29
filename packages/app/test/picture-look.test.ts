@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { colorShader, grayShader, type LayerSpec } from '@hwseg/core';
+import { colorLook, colorShader, grayShader, type LayerSpec } from '@hwseg/core';
 import { CHANNEL_SHADER, channelControls } from '../src/channels.js';
-import { changedLook, pictureKind, pictureLook, pictureTrack, readLooks, withLook } from '../src/compare/picture-look.js';
+import { changedLook, photoAuto, pictureKind, pictureLook, pictureTrack, readLooks, withLook } from '../src/compare/picture-look.js';
 
 const layer = (shader: string, shaderControls: unknown = {}) =>
   ({ type: 'image', name: 'x', source: 'x', shader, shaderControls }) as unknown as LayerSpec;
@@ -15,6 +15,18 @@ const stain = layer(
 describe('how a picture beside the stains is shown (#547)', () => {
   it('knows the kind from the shader of the layer', () => {
     expect([mri, photo, stain, layer('void main() {}')].map(pictureKind)).toEqual(['gray', 'color', 'stain', null]);
+  });
+  it('leaves the photo as stored, also when its white matter is as gray as glass', () => {
+    const runs: [number, number[]][] = [
+      [9000, [225, 224, 226]],
+      [6000, [170, 150, 160]],
+    ];
+    const pixels = [0, 1, 2].flatMap((c) => runs.flatMap(([n, rgb]) => Array<number>(n).fill(rgb[c]!)));
+    expect(photoAuto(pixels, 15000, 0)!.of).toBe('stored');
+    // as gray it has the rule of every gray image
+    const ramp = Array.from({ length: 45000 }, (_, i) => 40 + (i % 15000) / 100);
+    expect(photoAuto(ramp, 15000, 4)).toEqual(colorLook(ramp, 15000, 255, 4));
+    expect(photoAuto(ramp, 15000, 4)!.of).not.toBe('stored');
   });
   it('has the settings and the slider ends of an opened image of its kind', () => {
     expect(pictureLook(mri)).toMatchObject({ black: 0, white: 100, gamma: 1, brightness: 0, contrast: 1, fire: false });

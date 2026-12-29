@@ -67,6 +67,8 @@ export interface ChannelDisplay {
   opacity: number;
 }
 export interface Channel extends ChannelDisplay {
+  /** Auto set its range when the image opened: beside others it gets the range for that, as if nobody had set one */
+  auto?: true;
   /** Neuroglancer layer name */
   layer: string;
   /** stain (YO, NN, LEC, ...), '' when unknown */
@@ -682,6 +684,7 @@ export function serializeChannelState(s: ChannelState, start?: ChannelState | nu
       visible: c.visible,
       ...(c.gray ? { gray: true as const } : {}),
       ...(c.fit ? { fit: { lo: r3(c.fit.lo), hi: r3(c.fit.hi) } } : {}),
+      ...(c.auto ? { auto: true as const } : {}),
     })),
     overlays: s.overlays.map((o) => ({ layer: o.layer, visible: o.visible, opacity: r3(o.opacity) })),
   };
@@ -725,6 +728,7 @@ export function parseChannelState(x: unknown, inner = false): ChannelState | nul
       visible: c.visible !== false,
       ...(c.gray === true && isWhite(look) ? { gray: true } : {}),
       ...readFit(c.fit),
+      ...(c.auto === true ? { auto: true as const } : {}),
     });
   }
   const overlays: Overlay[] = [];

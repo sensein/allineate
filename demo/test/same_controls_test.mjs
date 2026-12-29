@@ -15,6 +15,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 recordedLists(browser);
 async function page(at, made, screen = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...screen }); if (made) await archive(ctx);
+  await ctx.addInitScript(() => { try { localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } });   // the values that an image opens with are checked here
   if (process.env.SLOW && !made) await ctx.route(/dandiarchive/, async (r) => { await sleep(+process.env.SLOW); await r.continue().catch(() => {}); });
   const p = await ctx.newPage(); p.on('pageerror', (e) => check('no page error', false, e.message)); await p.goto(at); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); return p;
 }
