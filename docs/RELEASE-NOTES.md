@@ -5,6 +5,13 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Auto keeps the colors of photos and stained sections
+
+Black point, white point, gamma and **Auto** now change only how light a color image is, and its hue stays: Nissl no longer turns bright violet,
+and bright field no longer turns orange. **Color mapping** in **Display** offers **CIELAB** (the default) and **OKLab, gentler**, which stays closer
+to the stored image. A link or project saved before, with settings of a color image, looks a little different now. Labels and what a model reads do
+not change.
+
 ### The line "Visible" is gone (issue #646)
 
 The information about the open image no longer has the line **Visible**, which guessed from the zoom which structures can be seen. The line

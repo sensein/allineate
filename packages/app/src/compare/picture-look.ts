@@ -80,7 +80,7 @@ export function changedLook(l: LayerSpec, look: Look | undefined, change: Look |
   return change && Object.keys(out).length ? out : undefined;
 }
 
-const TONES = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert };
+const TONES = { ...GRAY_RANGE, saturation: COLOR_RANGE.saturation, gray: COLOR_RANGE.gray, invert: COLOR_RANGE.invert, space: COLOR_RANGE.space };
 /** the settings in a link or a project file; what is not one is left out */
 export function readLooks(x: unknown): Looks | undefined {
   const out: Looks = {};
@@ -97,7 +97,7 @@ export function readLooks(x: unknown): Looks | undefined {
     if (black !== null && white !== null && black < white) Object.assign(look, { black, white });
     for (const [k, [a, b]] of Object.entries(TONES)) {
       const v = num(o[k], a, b);
-      if (v !== null) look[k] = k === 'gray' || k === 'invert' ? Math.round(v) : v;
+      if (v !== null) look[k] = k === 'gray' || k === 'invert' || k === 'space' ? Math.round(v) : v;
     }
     const color = normColor(o.color);
     if (color) look.color = color;

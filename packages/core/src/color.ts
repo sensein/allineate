@@ -1,14 +1,16 @@
 // How a color image (a slide in bright or dark field) is shown: black and white point, brightness, contrast, gamma, saturation, or one color
 // as gray. Display only: labels, exports and what a model reads take the stored values. The defaults show the stored values as they are.
+// Black point to gamma act on the lightness of a pixel, not on red, green and blue, so the hue stays (lightness.ts).
 // The settings are the shader controls of the image layer, so links and project files carry them. A stack can hold several contrasts of the
 // same sections (Nissl, bright field, dark field), and what suits one is wrong for the other: its shader has COLOR_SETS sets of controls, one
 // per contrast. Pure, but for contrastPerPart, which touches Neuroglancer's layers.
-import { autoLook, type Auto, type Range } from './autolook.js';
+import { autoLook, drawn, evenness, tissueEdge, type Auto } from './autolook.js';
+import { lightnessOf, toned, TONED_GLSL } from './lightness.js';
 import type { PlaneInfo, VolumeInfo } from './source.js';
 import type { ManagedLayerLike } from './viewer.js';
 
 export interface ColorDisplay {
-  /** parts of the range, 0 to 1 */
+  /** lightness, 0 to 1 */
   black: number;
   white: number;
   brightness: number;
@@ -19,6 +21,8 @@ export interface ColorDisplay {
   gray: number;
   /** 1: gray turned to its negative */
   invert: number;
+  /** in which color space the lightness counts: COLOR_SPACES */
+  space: number;
 }
 export const COLOR_DEFAULT: Readonly<ColorDisplay> = {
   black: 0,
@@ -29,6 +33,7 @@ export const COLOR_DEFAULT: Readonly<ColorDisplay> = {
   saturation: 1,
   gray: 0,
   invert: 0,
+  space: 0,
 };
 /** smallest and largest value of each control, and its step */
 export const COLOR_RANGE: Readonly<Record<keyof ColorDisplay, readonly [number, number, number]>> = {
@@ -40,6 +45,7 @@ export const COLOR_RANGE: Readonly<Record<keyof ColorDisplay, readonly [number, 
   saturation: [0, 3, 0.05],
   gray: [0, 4, 1],
   invert: [0, 1, 1],
+  space: [0, 1, 1],
 };
 const KEYS = Object.keys(COLOR_DEFAULT) as (keyof ColorDisplay)[];
 export const COLOR_GRAYS = ['Color', 'Red', 'Green', 'Blue', 'Luminance'] as const;
@@ -65,21 +71,16 @@ export function colorShader(stack: boolean): string {
     ...sets.flatMap((s) =>
       KEYS.map((k) => {
         const [lo, hi, step] = COLOR_RANGE[k];
-        return k === 'gray' || k === 'invert'
+        return k === 'gray' || k === 'invert' || k === 'space'
           ? `#uicontrol int ${name(k, s)} slider(min=${lo}, max=${hi}, default=${COLOR_DEFAULT[k]})`
           : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
       }),
     ),
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(', ')});`,
-    'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert) {',
+    ...TONED_GLSL,
+    'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert, int space) {',
     '  if (gray > 0) v = vec3(gray == 1 ? v.r : gray == 2 ? v.g : gray == 3 ? v.b : dot(v, LUMINANCE));',
-    '  // the same for all three colors, so the hue stays; what is at its default is left out, so the stored values stay as they are',
-    '  if (black != 0.0 || white != 1.0) v = (v - black) / max(white - black, 0.002);',
-    '  if (contrast != 1.0 || brightness != 0.0) v = (v - 0.5) * contrast + 0.5 + brightness;',
-    '  v = clamp(v, 0.0, 1.0);',
-    '  float m = max(v.r, max(v.g, v.b));',
-    '  if (gamma != 1.0 && m > 0.0) v *= pow(m, gamma) / m;',
-    '  if (saturation != 1.0) v = clamp(mix(vec3(dot(v, LUMINANCE)), v, saturation), 0.0, 1.0);',
+    '  v = toned(v, black, white, brightness, contrast, gamma, saturation, gray > 0, space);',
     '  return gray > 0 && invert > 0 ? 1.0 - v : v;',
     '}',
     'void main() {',
@@ -87,6 +88,12 @@ export function colorShader(stack: boolean): string {
     `  emitRGB(tone(v, ${KEYS.map(value).join(', ')}));`,
     '}',
   ].join('\n');
+}
+/** A stored color (0 to 1) as the shader draws it with these settings. */
+export function drawnColor(p: Rgb, d: ColorDisplay): Rgb {
+  const v = d.gray ? grayOf(p, d.gray) : 0;
+  const out = toned(d.gray ? [v, v, v] : p, d, d.space, d.gray > 0);
+  return d.gray && d.invert ? [1 - out[0], 1 - out[1], 1 - out[2]] : out;
 }
 export const isColorShader = (shader: unknown): boolean => typeof shader === 'string' && shader.startsWith(TAG);
 
@@ -131,12 +138,12 @@ export function withColorDisplay(controls: Controls | undefined, change: Partial
   const out: Record<string, unknown> = { ...controls };
   for (const k of KEYS) {
     const v = Math.round(Math.min(COLOR_RANGE[k][1], Math.max(COLOR_RANGE[k][0], now[k])) * 1000) / 1000;
-    if (v === COLOR_DEFAULT[k]) delete out[name(k, set)];
+    if (v === COLOR_DEFAULT[k] || (k === 'space' && isAsStored(now))) delete out[name(k, set)];
     else out[name(k, set)] = v;
   }
   return out;
 }
-export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 'invert' || d[k] === COLOR_DEFAULT[k]);
+export const isAsStored = (d: ColorDisplay): boolean => KEYS.every((k) => k === 'invert' || k === 'space' || d[k] === COLOR_DEFAULT[k]);
 
 /** what Auto sets for a color image */
 export type ColorLook = Auto;
@@ -152,9 +159,15 @@ function scanned(data: ArrayLike<number>, n: number, most: number): Rgb[] {
   }
   return out;
 }
-/** what the shader takes for the value of a pixel: its luminance, or the color that is shown as gray (ColorDisplay.gray) */
-const valueOf = (p: Rgb, gray: number): number =>
-  gray > 0 && gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+/** the color that is shown as gray (ColorDisplay.gray), or the luminance */
+const grayOf = (p: Rgb, gray: number): number =>
+  gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
+/** what black and white point count in a pixel: its lightness, or that of the gray it is shown as */
+function valueOf(p: Rgb, gray: number, space: number): number {
+  if (!gray) return lightnessOf(p, space);
+  const v = grayOf(p, gray);
+  return lightnessOf([v, v, v], space);
+}
 /** whether more of these values are light than dark, by the most common one */
 function isBright(values: readonly number[]): boolean {
   const n = new Float64Array(100);
@@ -164,7 +177,8 @@ function isBright(values: readonly number[]): boolean {
 
 /**
  * What suits a color image (autolook.ts), from its pixels in view and those of the whole plane, coarser. On a light background the glass
- * is the empty part. Null when there is nothing to see.
+ * is the empty part. Null when there is nothing to see. `space`: COLOR_SPACES; the second one is gentler: its black point is at most half of
+ * the white point, so pale tissue does not get very dark.
  */
 export function colorLook(
   data: ArrayLike<number>,
@@ -172,27 +186,29 @@ export function colorLook(
   most: number,
   gray = 0,
   plane: { data: ArrayLike<number>; n: number } = { data, n },
+  space = 0,
 ): ColorLook | null {
-  const seen = scanned(data, n, most);
-  const all = scanned(plane.data, plane.n, most).map((p) => valueOf(p, gray));
-  const w = autoLook(
-    seen.map((p) => valueOf(p, gray)),
-    all,
-    {
-      bright: isBright(all),
-      next: true,
-      ...(gray ? {} : { gray: (i: number, r: Range) => luminanceOf(seen[i]!, r), top: seen.map((p) => Math.max(...p)) }),
-    },
-  );
-  return w && { ...w, white: Math.min(1, w.white) };
+  const values = (d: ArrayLike<number>, k: number) => scanned(d, k, most).map((p) => valueOf(p, gray, space));
+  const seen = values(data, n);
+  const all = plane.data === data ? seen : values(plane.data, plane.n);
+  const bright = isBright(all);
+  const w = autoLook(seen, all, { bright, next: true });
+  if (!w) return null;
+  const look = { ...w, white: Math.min(1, w.white) };
+  if (!space || look.black <= look.white / 2) return look;
+  // the black point is held back; the gamma that suits it is found again
+  const edge = tissueEdge(all, { bright, next: true })?.edge;
+  const tissue = seen.filter((v) => edge === undefined || (bright ? v < edge : v > edge));
+  const some = tissue.filter((_, i) => i % Math.ceil(tissue.length / 4096) === 0);
+  const black = look.white / 2;
+  let best = { gamma: 1, even: -1 };
+  for (const gamma of GENTLE_GAMMAS) {
+    const even = evenness(some.map((v) => drawn(v, { black, white: look.white, gamma })));
+    if (even > best.even) best = { gamma, even };
+  }
+  return { ...look, black, gamma: best.gamma };
 }
-/** how bright the shader draws a pixel: gamma counts for its brightest color, and the others follow */
-function luminanceOf(p: Rgb, r: Range): number {
-  const at = (v: number) => Math.min(1, Math.max(0, (v - r.black) / (r.white - r.black)));
-  const v = [at(p[0]), at(p[1]), at(p[2])] as const;
-  const m = Math.max(...v);
-  return m > 0 ? valueOf(v, 0) * m ** (r.gamma - 1) : 0;
-}
+const GENTLE_GAMMAS = Array.from({ length: 29 }, (_, i) => Math.round(50 * 1.05 ** i) / 100); // 0.5 to 2
 
 interface ControlsLike {
   state: ReadonlyMap<string, { trackable: { value: unknown } }>;

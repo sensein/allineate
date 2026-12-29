@@ -7,7 +7,7 @@
 // A press on the color of a channel offers gray, fire and any color, the same for all of them; a color never shows or hides one (#549). "Distinct
 // colors" is for all that are shown. "Reset" takes one channel back to what it was when the image opened, "Original" the colors of all of them.
 // Docs: docs/user/CHANNELS.md.
-import { apartName, besideName, COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, colorDisplay, colorSetName, colorSetOf, contrastsOf, FILE_CHANNELS_MAX, GRAY_RANGE, grayDisplay, grayTrack, isAsStored, isColorShader, isColorStack, isGrayShader, withColorDisplay, withGrayDisplay, withGrayOpened } from './core.js';
+import { apartName, besideName, COLOR_DEFAULT, COLOR_GRAYS, COLOR_RANGE, COLOR_SPACES, colorDisplay, colorSetName, colorSetOf, contrastsOf, FILE_CHANNELS_MAX, GRAY_RANGE, grayDisplay, grayTrack, isAsStored, isColorShader, isColorStack, isGrayShader, withColorDisplay, withGrayDisplay, withGrayOpened } from './core.js';
 import { AUTO_SAYS } from './channels-ui.js';
 import { colorName, CONTROL_RANGE, DISTINCT_COLORS, isShown, MOST_LOG } from './channels.js';
 
@@ -62,7 +62,7 @@ const part = (v) => `${+(v * 100).toFixed(1)}%`, signed = (v) => `${v > 0 ? '+' 
 const SLIDERS = [['black', 'Black point', part, 100], ['white', 'White point', part, 100], ['gamma', 'Gamma', (v) => v.toFixed(2), 1], ['saturation', 'Saturation', part, 100], ['brightness', 'Brightness', signed, 100], ['contrast', 'Contrast', (v) => `× ${v.toFixed(2)}`, 1], ['opacity', 'Opacity', part, 100]];
 const POINTS = ['black', 'white'], BEHIND = ['brightness', 'contrast', 'opacity'];
 const FIRE = 'linear-gradient(90deg, #000, #b01000, #ff9a00, #ffffc0)', WHITE = '#ffffff';
-const GROUND_KEY = 'allineate.background', MORE_KEY = 'allineate.display.more', OPEN_KEY = 'allineate.display.auto';      // kept for the tab, and in the browser
+const GROUND_KEY = 'allineate.background', MORE_KEY = 'allineate.display.more', OPEN_KEY = 'allineate.display.auto', SPACE_KEY = 'allineate.display.mapping';      // kept for the tab, and in the browser
 const GROUNDS = [['#000000', 'Black'], ['#808080', 'Gray'], ['#ffffff', 'White']];
 const plainName = (im) => im.name.replace(/\.ome\.zarr$/, '');
 const GAP = 0.004;                                                              // black point and white point do not meet
@@ -88,6 +88,8 @@ export function installColor(o) {
   const gray = el('select', { id: 'ci-gray', title: 'Shows one of the colors in gray' }, ...COLOR_GRAYS.map((t, i) => el('option', { value: i }, i ? t : 'Off')));
   const invert = el('input', { type: 'checkbox', id: 'ci-invert' }), needs = el('span', { class: 'ci-why' }, 'needs gray');
   const grays = el('div', { class: 'ci-bar', id: 'ci-grays' }, el('label', {}, 'Gray ', gray), el('label', {}, invert, 'Invert'), needs);
+  const space = el('select', { id: 'ci-space', title: 'How brighter and darker is worked out. Both keep the hue; OKLab, gentler, changes the image less. For this image, and for those that Auto sets after it.' }, ...COLOR_SPACES.map((t, i) => el('option', { value: i }, t))), spaces = el('div', { class: 'ci-bar', id: 'ci-spaces' }, el('label', {}, 'Color mapping ', space));
+  let mapping = 0; try { mapping = localStorage.getItem(SPACE_KEY) === '1' ? 1 : 0; } catch (e) { /* no storage: the first */ }
   const rows = SLIDERS.map(([k, label, text, per]) => {
     const input = el('input', { type: 'range', id: `ci-${k}`, title: label, 'aria-label': label }), typed = el('input', { type: 'text', inputmode: 'decimal', id: `ci-${k}-v`, 'aria-label': `${label}, number` });
     input.oninput = () => slide(k, +input.value);
@@ -95,7 +97,7 @@ export function installColor(o) {
     return { k, input, typed, text, stored: el('output', { id: `ci-${k}-stored`, title: 'the stored value' }), label: el('span', {}, label) };
   }), row = (k) => rows.find((r) => r.k === k), grid = (all) => el('div', { class: 'ch-grid' }, ...all.flatMap((r) => [r.label, r.input, r.typed, r.stored]));
   const said = el('p', { class: 'note', id: 'ci-status', role: 'status' }), of = el('div', { id: 'ci-of' }), other = el('p', { class: 'note', id: 'ci-other', hidden: '' });
-  const set = el('div', { id: 'ci-set' }, grid(rows.filter((r) => !BEHIND.includes(r.k))), grays, el('div', { class: 'ci-bar ci-act' }, auto, reset), said, slab.parts.said), list = el('div', { id: 'ci-rows' }, set);
+  const set = el('div', { id: 'ci-set' }, grid(rows.filter((r) => !BEHIND.includes(r.k))), spaces, grays, el('div', { class: 'ci-bar ci-act' }, auto, reset), said, slab.parts.said), list = el('div', { id: 'ci-rows' }, set);
   // the colors of one channel, the same choice for each
   const choice = (look, t, title, attrs) => { const b = el('button', { type: 'button', title, 'aria-label': title, ...attrs }, t); b.onclick = () => edit(look); return { b, look }; };
   const tint = el('input', { type: 'color', id: 'ci-color', title: 'Pick any color', 'aria-label': 'Pick any color' }); tint.oninput = () => edit({ color: tint.value, fire: false });
@@ -163,7 +165,7 @@ export function installColor(o) {
     if (sets) { const { set } = sets.info(), at = JSON.stringify([set.active, set.views.length, all.length]); if (at !== about) { about = at; if (channel !== null && !all[channel]?.shown) channel = null; } }   // another view: the settings of a stain that it shows
     view = { h, im: null, slab: true, sets, logs: true, beside: -1, z: 0, rows: all, row: all[channel] || all.find((r) => r.shown) || all[0] };
   }
-  const isColor = (v) => v.set !== undefined, displayOf = (v) => (v.picture ? v.row.display : isColor(v) ? colorDisplay(v.row.controls, v.set) : v.row.display), most = (im) => (/16/.test(im.dtype) ? 65535 : 255);
+  const isColor = (v) => v.set !== undefined, displayOf = (v) => (v.picture ? v.row.display : isColor(v) ? colorDisplay(v.row.controls, v.set) : v.row.display);
   const patch = (layer, change) => { view.h.core.patchLayer(layer, change); };
   const put = (change, slot = view.set) => {
     if (view.picture) view.h.sets.setLook(view.picture.role, change);
@@ -172,7 +174,8 @@ export function installColor(o) {
     else patch(view.row.layer, { shaderControls: isColor(view) ? withColorDisplay(view.row.controls, change, slot) : withGrayDisplay(view.row.controls, change, view.row.at, view.im.dtype) });
     look(); render();
   };
-  const edit = (change) => { look(); if (!view) return; touch(); said.textContent = ''; put(change); };
+  const spaceOf = (v) => { const d = displayOf(v); return isAsStored(d) ? mapping : d.space; };   // nothing is mapped yet: the one that was chosen last
+  const edit = (change) => { look(); if (!view) return; touch(); said.textContent = ''; put(isColor(view) ? { space: spaceOf(view), ...change } : change); };
   /** a slider was moved; black and white point are parts of the way from the lowest to the highest value */
   function slide(k, v) {
     look(); if (!view) return; if (!POINTS.includes(k)) return edit({ [k]: v });
@@ -238,11 +241,11 @@ export function installColor(o) {
     } catch (e) { said.textContent = `The image could not be read: ${e.message}`; o.log(`automatic brightness: ${e.message}`, 'error'); } finally { busy = false; render(); }
   }
   /** black point, white point and gamma of plane `z` from its pixels in view */
-  const fit = (z) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: displayOf(v).gray, beside: v.beside }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
-    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
+  const fit = (z) => read((v) => (isColor(v) ? v.h.colorLook({ plane: z, gray: displayOf(v).gray, beside: v.beside, space: spaceOf(v) }) : v.h.grayLook({ plane: z, beside: v.beside, channel: v.row.channel, alone: v.rows.filter((r) => r.shown).length < 2 })),
+    ({ black, white, gamma, of }) => { put({ ...NEUTRAL, ...(isColor(view) ? { space: spaceOf(view) } : {}), black, white, gamma }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
     look(); if (!view) return; touch(true); said.textContent = '';
-    if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
+    if (view.picture) { const s = isColor(view) ? { space: spaceOf(view) } : {}, w = view.h.sets.autoLook(view.picture.role, s.space); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...s, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
     if (!view.slab) return fit(view.z); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
     busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
   };
@@ -252,6 +255,12 @@ export function installColor(o) {
   adds.onchange = () => slab.blend(adds.checked);
   gray.onchange = () => edit({ gray: +gray.value, ...(+gray.value ? {} : { invert: 0 }) });
   invert.onchange = () => edit({ invert: invert.checked ? 1 : 0 });
+  /** another mapping: what Auto has set is measured again for it; what a person set stays, and counts in the new one */
+  space.onchange = () => {
+    mapping = +space.value; try { localStorage.setItem(SPACE_KEY, String(mapping)); } catch (e) { /* no storage: for this page only */ }
+    look(); if (!view || !isColor(view) || isAsStored(displayOf(view))) return render(); const byAuto = begin() !== null && start.gave.has(aboutKey());
+    edit({ space: mapping }); if (byAuto) auto.onclick();
+  };
   function ground(c) { const h = hook(); if (h) { h.background(c); try { sessionStorage.setItem(GROUND_KEY, c); } catch (e) { /* no storage: for this image only */ } render(); } }
 
   // ---- Auto when an image opens (#545): once for each image that is shown alone, from the whole plane, and only where nobody has set anything: not in a
@@ -266,8 +275,8 @@ export function installColor(o) {
       const { stains, pictures } = h.sets.lone();
       return [...stains.map(stainAt), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
         run() {
-          if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { black, white, gamma } = w;
-          given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, black, white, gamma }))); return w;
+          if (now) h.sets.setLook(role, null); given.delete(role); const color = role === 'photo', w = h.sets.autoLook(role, mapping); if (!w) return w; const { black, white, gamma } = w;
+          given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, ...(color ? { space: mapping } : {}), black, white, gamma }))); return w;
         } }))];
     }
     if (!view || h.imageState() !== 'shown') return [];
@@ -276,7 +285,7 @@ export function installColor(o) {
     const range = (d) => ({ black: d.black, white: d.white, gamma: d.gamma });
     if (isColor(view)) {                                                        // a stack has settings for each contrast: each one once, when it is first on screen
       const v = h.views && h.views.on ? h.views.info() : null, planes = v && v.on ? [z, ...v.views.map((q) => q.plane)] : [z];
-      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const w = await h.colorLook({ plane: p, whole: true }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, ...range(w) }, slot); return w; } }; });
+      return planes.map((p) => { const slot = colorSetOf(im, p), open = () => isAsStored(colorDisplay(view.row.controls, slot)); return { key: `contrast ${slot}`, open: open(), async run() { const s = mapping, w = await h.colorLook({ plane: p, whole: true, space: s }); look(); if (!w || !view || view.im !== im || !open() || start.done.has(`contrast ${slot}`)) return w; put({ ...NEUTRAL, space: s, ...range(w) }, slot); return w; } }; });
     }
     const on = rs.filter((r) => r.shown), was = h.openedAs(-1); if (on.length !== 1 || was === undefined) return [];
     const { channel: c, at, layer } = on[0]; if (!was) return [{ key: `channel ${c}`, open: false }];   // a link or a file set it
@@ -363,9 +372,9 @@ export function installColor(o) {
         const point = POINTS.includes(r.k), off = d[r.k] === undefined, v = point ? (d[r.k] - lo) / (hi - lo || 1) : d[r.k], [min, max, step] = point ? [0, 1, mine ? COLOR_RANGE.black[2] : Math.max(0.001, !view.logs && whole(view.im.dtype) ? 1 / (hi - lo) : 0)] : (mine ? COLOR_RANGE : view.logs ? SLAB_RANGE : GRAY_RANGE)[r.k] || [];
         r.label.hidden = r.input.hidden = r.typed.hidden = r.stored.hidden = off || (r.k === 'saturation' && d.gray > 0); if (off) continue;
         for (const [k, q] of [['min', min], ['max', max], ['step', step]]) if (r.input[k] !== String(q)) r.input[k] = String(q);
-        setVal(r.input, v); setVal(r.typed, r.text(v)); tell(r.stored, !point ? '' : view.logs ? number(Math.expm1(d[r.k]), 'uint16') : mine ? number(v * most(view.im)) : number(d[r.k], view.im.dtype));
+        setVal(r.input, v); setVal(r.typed, r.text(v)); tell(r.stored, !point ? '' : view.logs ? number(Math.expm1(d[r.k]), 'uint16') : mine ? '' : number(d[r.k], view.im.dtype));
       }
-      grays.hidden = !mine; if (mine) { setVal(gray, d.gray); setVal(invert, d.invert); invert.disabled = !d.gray; needs.hidden = d.gray > 0; }
+      grays.hidden = spaces.hidden = !mine; if (mine) { setVal(space, spaceOf(view)); setVal(gray, d.gray); setVal(invert, d.invert); invert.disabled = !d.gray; needs.hidden = d.gray > 0; }
       const none = mine || d.color === undefined; colors.hidden = none || !choosing; if (!none) setVal(tint, d.color); for (const { b, look: l } of choices) press(b, !none && !!l.fire === !!d.fire && (l.fire || l.color === d.color));
       if (!none) { const own = !choices.some((q) => q.b.classList.contains('on')); free.classList.toggle('on', own); tint.setAttribute('aria-label', `Pick any color${own ? `, now ${colorName(d.color)}` : ''}`); }
       every.hidden = mine || view.rows.every((r) => !r.display || r.display.color === undefined); if (!every.hidden) {

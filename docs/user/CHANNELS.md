@@ -219,13 +219,27 @@ pixels and 1/16 when all are in one step. **Auto** tries black and white points 
 reads at most 512 x 512 pixels of what is in view, and the whole plane, coarser, to find where the tissue begins (`packages/core/src/autolook.ts`).
 In a stitched view it reads the stitched slab of that stain at the place in view; counts under 10 are outside the data.
 
+## Color mapping
+
+In a color image (a photo, Nissl, bright or dark field) black point, white point, gamma, brightness and contrast change how light a pixel is, and
+its hue stays. **Color mapping** in **Display** says how lightness is counted:
+
+| | |
+|---|---|
+| **CIELAB** (the default) | more contrast in the tissue |
+| **OKLab, gentler** | closer to the stored image: Auto's black point is at most half of its white point, so pale tissue does not get very dark |
+
+The browser remembers the choice for the next images. Another choice makes **Auto** measure again where Auto set the image; what you set yourself
+stays. A color that the screen cannot show at the new lightness gets weaker. Links and project files carry the choice. The formulas are in
+`packages/core/src/lightness.ts`. Black and white point are percent of lightness, so no stored value stands beside them.
+
 ## Opened images
 
 An image from **Open data** has the same controls whatever it is.
 
 - **How an image opens**: a color image as stored, a gray one with nearly all of its values between black and white. Then [**Auto**](#auto) sets it from the tissue. **Reset** shows it as before Auto.
-- [**Auto**](#auto) works on them as on the stains. In a color image the controls act the same on red, green and blue (but saturation), so the hue
-  stays, up to where a color reaches its maximum. Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
+- [**Auto**](#auto) works on them as on the stains. In a color image the controls act on the lightness, so the hue
+  stays ([Color mapping](#color-mapping)). Of several gray channels that are shown together it makes 0.5% of the chosen one black and 0.2% white.
 - **A stack of color images** can hold several contrasts, such as Nissl, bright field and dark field. What is good for one is wrong for the
   other, so each contrast has its own settings. The panel names the contrast it acts on: that of the image on screen. Side by
   side, each OME-Zarr image has the settings of its contrast. Other files share one set side by side. A stack has four

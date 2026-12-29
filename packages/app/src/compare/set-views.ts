@@ -1213,8 +1213,8 @@ export function installSetViews(o: SetViewsOptions) {
       }
       return out;
     },
-    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
-    autoLook(role: Role): Auto | null {
+    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there. `space`: for a photo, COLOR_SPACES */
+    autoLook(role: Role, space = 0): Auto | null {
       const b = beside.find((q) => q.role === role);
       const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
       const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
@@ -1224,7 +1224,7 @@ export function installSetViews(o: SetViewsOptions) {
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
+        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0, undefined, space);
       }
       if (kind === 'stain') {
         const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));
