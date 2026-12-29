@@ -1,5 +1,6 @@
 """Model registry, cards and gate reports (issue #6): schema, loader, menu selection, and that the committed reports match the registry."""
 import copy
+import importlib.util
 import json
 import re
 import shutil
@@ -136,15 +137,15 @@ def test_reports_cards_status_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "demo" / "registry.js").exists(),
+@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "packages" / "app" / "site" / "registry.js").exists(),
                     reason="needs node and a build (npm run build); CI runs the same test in its job for JavaScript")
 def test_node_registry_tests():
-    r = subprocess.run(["node", str(ROOT / "demo/test/registry_test.mjs")], capture_output=True, text=True)
+    r = subprocess.run(["node", str(ROOT / "tests/browser/registry_test.mjs")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_validator_parity_edge_cases(reg):
-    """Same answers as demo/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
+    """Same answers as packages/app/site/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
     assert validate({"type": "integer", "enum": [1]}, 1.0) == []
     assert validate({"enum": [1]}, True)
     r = copy.deepcopy(reg)
@@ -152,3 +153,27 @@ def test_validator_parity_edge_cases(reg):
     del f["url"]
     f["path"] = ""
     assert any("exactly one of path / url" in e for e in check_registry(r, SCHEMA))
+
+
+def _gate_report():
+    spec = importlib.util.spec_from_file_location("gate_report_under_test", ROOT / "scripts/model_gates/report.py")
+    gr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gr)
+    return gr
+
+
+def test_gates_measured_by_anyzoom_decide_the_status():
+    g = {k: {"pass": True} for k in ("detects_something", "empty", "intensity", "levels")}
+    rep = _gate_report().gate_report(dict(id="m", files=[]), {"m": {"gates": g, "pass": True, "source": "anyzoom.checks"}})
+    assert rep["gates"]["levels"]["status"] == "pass" and rep["gates"]["coverage"]["status"] == "not run"
+    assert rep["decided_status"] == "experimental"  # coverage and time are not measured there
+
+
+def test_a_model_card_ends_with_the_section_of_the_checks(tmp_path, monkeypatch):
+    gr = _gate_report()
+    monkeypatch.setattr(gr, "EVAL", tmp_path)
+    m = json.loads((ROOT / "packages/app/site/models/registry.json").read_text())["models"][0]
+    plain = gr.card(m, None)
+    (tmp_path / m["id"]).mkdir()
+    (tmp_path / m["id"] / "card-section.md").write_text("## Evaluation\n\nnumbers\n\n\n")
+    assert gr.card(m, None) == plain + "\n## Evaluation\n\nnumbers\n"

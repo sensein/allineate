@@ -1,6 +1,6 @@
 // What a Neuroglancer page does with its URL hash before Neuroglancer sees it (issues #69, #120). A hash is a link: anybody can
 // write one, and Neuroglancer restores it at once, unchecked, or fetches the address in it. So the first script of ng/index.html
-// (ng-early.ts) keeps it for the hook (demo/ng-hook.js), which checks the state like a link in the app page and restores what may load:
+// (ng-early.ts) keeps it for the hook (packages/app/site/ng-hook.js), which checks the state like a link in the app page and restores what may load:
 // - the hash the page was opened with, when no app page checked it first: kept, and taken out of the address bar, where
 //   Neuroglancer reads it as it starts;
 // - every later change: a page that opened ours (window.open) or shows it in a frame may set one at any time, also while
@@ -52,7 +52,7 @@ export function resolvedAddress(href: string): string {
   return u.href;
 }
 
-/** Is this the frame of an app page of this site (demo/shell.js)? A page of another site is not one, whatever it has under that name. */
+/** Is this the frame of an app page of this site (packages/app/site/shell.js)? A page of another site is not one, whatever it has under that name. */
 export function openedByShell(w: Pick<GateWindow, 'location' | 'parent'>): boolean {
   if (!new URLSearchParams(w.location.search).has('embedded') || w.parent === w) return false;
   try {

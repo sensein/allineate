@@ -1,4 +1,4 @@
-// A text that is made after the click is copied in the click (packages/app/src/clipboard.ts, issue #466). In the page: demo/test/fill_wait_test.mjs
+// A text that is made after the click is copied in the click (packages/app/src/clipboard.ts, issue #466). In the page: tests/browser/fill_wait_test.mjs
 // and link_contents_test.mjs.
 import { describe, expect, it, vi } from 'vitest';
 import { type ClipboardWindow, copyInClick } from '../src/clipboard.js';

@@ -1,6 +1,6 @@
 // How much memory the images of a page may take, and what the viewer gives back when the device has no more (issue #406).
 //
-// There is one budget for the whole page. The app page, the viewer in it and the worker of the models each run demo/zarr.js, so each has
+// There is one budget for the whole page. The app page, the viewer in it and the worker of the models each run packages/app/site/zarr.js, so each has
 // a cache of its own for the parts read from the archive (4 MB each). Neuroglancer keeps what it was given in memory, and what it draws on
 // the graphics card too. On a tablet all of it is the same memory.
 

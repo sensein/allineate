@@ -23,7 +23,7 @@
 // they open as the card of the front page shows them, and must be those of its view. When this app cannot open the image yet:
 //     "open": { "neuroglancer": "https://neuroglancer-demo.appspot.com/#!...", "why": "one sentence" }
 //
-// demo/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
+// datasets/collections/000108.json has the photos of the built-in dataset (scripts/build_photos.py): they stand with the slabs of their sample.
 //
 // The files come with the site, but several people and programs write them: what does not check out is dropped and counted.
 import { bidsProperties } from './bids.js';

@@ -8,7 +8,7 @@ when. The user guide is [docs/user/PROJECT-FILE.md](../user/PROJECT-FILE.md). Th
 | Schema id | `allineate.project` |
 | Version | `1.1.0` (semantic versioning, see [Versions](#versions)); 1.1.0 added Annotate's settings in `view.ui.annotate` |
 | JSON Schema | [packages/annotate/schema/project-1.schema.json](../../packages/annotate/schema/project-1.schema.json) (draft 2020-12, for `project.json`) |
-| Reader and writer, browser | `packages/annotate/src/project.ts` (built to `demo/project.js`), zip handling in `packages/annotate/src/zip.ts` |
+| Reader and writer, browser | `packages/annotate/src/project.ts` (built to `packages/app/site/project.js`), zip handling in `packages/annotate/src/zip.ts` |
 | Reader and writer, Python | `src/allineate/project.py` (`python -m allineate.project info FILE`) |
 | Label documents | `allineate.labels` 1.4.0 or later in 1.x, [docs/labels/SCHEMA.md](../labels/SCHEMA.md) |
 | File name | `*.allineate.zip` (a plain ZIP: any unzip tool opens it) |

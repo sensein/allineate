@@ -1,5 +1,5 @@
 #!/bin/bash
-# The end-to-end suite (scripts/e2e.sh: every demo/test/*_test.mjs, software WebGPU as in CI) on a CPU node. From the repo root:
+# The end-to-end suite (scripts/e2e.sh: every tests/browser/*_test.mjs, software WebGPU as in CI) on a CPU node. From the repo root:
 #   sbatch scripts/slurm/e2e.sbatch [scripts/e2e.sh options, e.g. --only smoke,trace or --live https://sensein.github.io/allineate/]
 # Environment (sbatch passes yours on): node 22 on PATH and the npm packages installed for this checkout (docs/dev/E2E.md);
 #   PLAYWRIGHT_BROWSERS_PATH if the browsers live outside the default cache; NG_DIST, a Neuroglancer build to reuse (else

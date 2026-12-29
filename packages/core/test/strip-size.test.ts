@@ -1,4 +1,4 @@
-// A strip whose file says 1 um (demo/zarr.js, agreedSize). strip-sizes.json has what the archive states for the six slabs where strip 1
+// A strip whose file says 1 um (packages/app/site/zarr.js, agreedSize). strip-sizes.json has what the archive states for the six slabs where strip 1
 // does, and for 76 LEC, where two strips have another height: sizes, places (um) and shapes, z y x.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import slabs from './strip-sizes.json' with { type: 'json' };

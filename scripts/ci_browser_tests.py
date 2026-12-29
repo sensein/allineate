@@ -25,7 +25,7 @@ SAFE = (
 )
 SAFE_FILES = ("README.md", "CONTRIBUTING.md")
 ON_THE_SITE = ("src/allineate/labels.py",)  # by scripts/sync_browser_py.sh
-IN_A_TEST = ("src/allineate/merge.py",)  # demo/test/project_edit_test.mjs merges two files with it, and opens the result
+IN_A_TEST = ("src/allineate/merge.py",)  # tests/browser/project_edit_test.mjs merges two files with it, and opens the result
 
 
 def is_safe(name: str) -> bool:

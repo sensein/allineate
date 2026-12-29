@@ -1,5 +1,9 @@
 # A level-set pipeline: normalization, features, region-based evolution (issue #188)
 
+> The programs that made these numbers (the phantom and view benchmarks and their command line) left with the snapshot bank and are no longer in this repository. They are in its
+> [history up to commit `0897a222`](https://github.com/sensein/allineate/tree/0897a222972931e7e2b89e2909b82ee2ffa35f4a/src/allineate/levelsets), and the commands below work there.
+> The level sets themselves are in `src/allineate/levelsets/`.
+
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
 Follow-up to [LEVELSETS.md](LEVELSETS.md) (#156) and [CONTRAST.md](CONTRAST.md) (#180, #187). The earlier level
@@ -418,9 +422,9 @@ sample, these intervals describe this sample only.
 
 ## In the browser (issue #208)
 
-The Python panel's demo "Tissue, inner region and depth from level sets" (`demo/py/demos/06_levelsets.py`) runs this
+The Python panel's demo "Tissue, inner region and depth from level sets" (`packages/app/site/py/demos/06_levelsets.py`) runs this
 pipeline on any view, with no exported model. Pyodide has NumPy and SciPy but not this package, so the site ships a
-compact port, `demo/py/levelsets_lite.py`, which `demo/ng-hook.js` writes into Pyodide's file system the first time
+compact port, `packages/app/site/py/levelsets_lite.py`, which `packages/app/site/ng-hook.js` writes into Pyodide's file system the first time
 code imports it. The port has the same math as `normalize`, `features`, `regions` and `pipeline.run_view`, except: no
 strip-seam rows (the panel does not know the stitch geometry; data-found tile steps are still removed), no geodesic
 active contour, Otsu and ranks accumulated in float64 (Pyodide's NumPy is 32-bit), and a matrix form of the long
@@ -450,7 +454,7 @@ a downsampling factor of 1, labels are per block: blocks with data in at least h
 `ng.segmentation` writes 0 again on their no-data voxels), blocks with less are left out. `FEATURES` at the top of the
 demo chooses `"intensity"` (the default above) or `"stack"`. The inner phase is called white matter only when the
 stain rule fires, and the demo then prints that the name is unvalidated; it always prints the limits above. In the
-end-to-end test (`demo/test/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
+end-to-end test (`tests/browser/py_demos_test.mjs`, YO, NN and LEC at 150, 8 and 1.2 um per screen pixel) the pipeline
 itself takes about 2-9 s in Pyodide (5-17 s per run, with reading the view). Views under 3 mm across get a note: the
 scales here (300 um band, 1.5 mm initial depth) were set for views of several mm.
 

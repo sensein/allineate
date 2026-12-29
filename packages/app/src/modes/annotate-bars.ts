@@ -22,6 +22,10 @@ const PATHS: Record<string, readonly string[]> = {
   // fewer points, and one point less
   simplify: ['M3 14.5L9.5 5l7.5 8', 'M3 12.5a2 2 0 1 0 .01 0zM9.5 3a2 2 0 1 0 .01 0zM17 11a2 2 0 1 0 .01 0z'],
   point: ['M2 17l8-7 8 7M7.5 2.5l5 5M12.5 2.5l-5 5', 'M10 8a2.2 2.2 0 1 0 .01 0z'],
+  // many small objects
+  dots: [
+    'M5 5.5a1.8 1.8 0 1 0 .01 0zM13.5 4a1.8 1.8 0 1 0 .01 0zM9 10a1.8 1.8 0 1 0 .01 0zM15.5 11.5a1.8 1.8 0 1 0 .01 0zM5 14a1.8 1.8 0 1 0 .01 0z',
+  ],
   add: ['M10 4v12M4 10h12'],
   cut: ['M4 10h12'],
   fill: ['M4 13c-3-7 6-11 10-8s6 9 0 11-8-1-10-3z', 'M4 13c-1-2-1-4 0-6l13 5c0 2-1 3-3 4-6 2-8-1-10-3z'],
@@ -41,7 +45,7 @@ export function icon(name: string): SVGSVGElement {
   return svg;
 }
 
-/** a shape as the page's list has it (demo/trace-ui.js `regions()`) */
+/** a shape as the page's list has it (packages/app/site/trace-ui.js `regions()`) */
 export interface Region {
   id: string;
   axis: string;
@@ -55,7 +59,7 @@ export interface Region {
   hidden: boolean;
   chosen: boolean;
   loaded?: boolean;
-  /** what of a shape loaded from a file cannot change, and why (demo/trace-ui.js `held`); its name and color always can */
+  /** what of a shape loaded from a file cannot change, and why (packages/app/site/trace-ui.js `held`); its name and color always can */
   fixed?: string;
   keeps?: ('outline' | 'fill' | 'class' | 'delete')[];
   /** who changed a shape loaded from a file last, as a file older than records says (#254) */

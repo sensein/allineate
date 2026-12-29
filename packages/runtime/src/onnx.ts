@@ -10,7 +10,7 @@ export interface OnnxDecodeThreshold {
   channel?: number;
   threshold?: number;
 }
-/** Blended foreground probability + normalized distance -> instances (allineate.evaluate.targets.decode_instances, ported). */
+/** Blended foreground probability + normalized distance -> instances (anyzoom.checks.targets.decode_instances, ported). */
 export interface OnnxDecodeInstances {
   kind: 'instances';
   prob?: number;
@@ -188,7 +188,7 @@ export function fileUrl(f: OnnxFile, o: { siteBase: string; weightsBase: string 
   throw new RangeError('a model file needs a path, a url or a name');
 }
 
-// ---- normalization: allineate.evaluate.targets.acquisition_stats on one coarse level of the source
+// ---- normalization: anyzoom.checks.targets.acquisition_stats on one coarse level of the source
 
 /** scipy.ndimage's Gaussian kernel: radius int(truncate * sigma + 0.5), normalized. */
 export function gaussianKernel(sigma: number, truncate = 4): Float64Array {
@@ -233,7 +233,7 @@ export function gaussianFilter3(
   return cur;
 }
 
-/** Otsu threshold over a 256-bin histogram (allineate.snapshot.otsu): the center of the bin that maximizes the between-class variance. */
+/** Otsu threshold over a 256-bin histogram (anyzoom.checks.snapshot.otsu): the center of the bin that maximizes the between-class variance. */
 export function otsu(x: ArrayLike<number>, bins = 256): number {
   const n = x.length;
   if (!n) return 0;
@@ -286,7 +286,7 @@ export function percentilesSorted(a: ArrayLike<number>, ps: readonly number[]): 
 
 const round4 = (v: number): number => Math.round(v * 1e4) / 1e4;
 
-/** Smoothing of the intensity reference (allineate.evaluate.targets.STATS_SIGMA_UM): the bank labels at ~100 um voxels. */
+/** Smoothing of the intensity reference (anyzoom.checks.targets.STATS_SIGMA_UM): the bank labels at ~100 um voxels. */
 export const STATS_SIGMA_UM = 100;
 
 /**
@@ -320,15 +320,15 @@ export function acquisitionStats(
   };
 }
 
-/** Floor of the view normalization's scale (allineate.evaluate.normalize): a flat view is not stretched into noise. */
+/** Floor of the view normalization's scale (anyzoom.checks.normalize): a flat view is not stretched into noise. */
 export const VIEW_MIN_SCALE = 0.5;
 
 /**
- * The view normalization of allineate.evaluate.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
+ * The view normalization of anyzoom.checks.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
  * intensity of the voxels with data (0 is "no data"). Training took p01 / p99 over each 16 x 128 x 128 view; the browser takes
  * them over each tile's own input (its read box over the slab: 128 x 128 in-plane at the registry tiling), so a tile's output
  * depends only on what it reads (tiles are cached and reused across views) and the region matches training's.
- * allineate.evaluate.normalize.view_stats is the Python counterpart (parity golden).
+ * anyzoom.checks.normalize.view_stats is the Python counterpart (parity golden).
  */
 export function viewStats(v: Float32Array, level?: number): NormStats {
   const s = viewStatsOrNull(v, level);
@@ -539,7 +539,7 @@ export function watershedIft(input: Uint16Array, markers: Int32Array, dims: read
 }
 
 /**
- * Instances from the nuclei head, a port of allineate.evaluate.targets.decode_instances: foreground = prob > fg_thr; seeds =
+ * Instances from the nuclei head, a port of anyzoom.checks.targets.decode_instances: foreground = prob > fg_thr; seeds =
  * 6-connected cores where dist > seed_thr, plus the distance maximum of each foreground component without a core; then
  * scipy's watershed_ift (watershedIft, exact) on cost = round((1 - clip(dist)) * 65000) with the background as a marker
  * of its own, which floods too: foreground voxels it wins end up unlabelled, as in the reference; objects under

@@ -140,13 +140,13 @@ def to_logI(a: np.ndarray, eps: float = 1.0) -> np.ndarray:
 
 
 class StreamedSlab:
-    """Several strips (chunks) of one slab acquisition stitched by their OME translations, like Neuroglancer / demo/zarr.js:
+    """Several strips (chunks) of one slab acquisition stitched by their OME translations, like Neuroglancer / packages/app/site/zarr.js:
     re-acquired strips (covering most of an earlier strip's y-range) are dropped, each strip's log-intensity is shifted so
     neighbours agree in their overlap (chained, mean-zero), and overlaps are cross-faded. crop() returns log(I+1) float32."""
 
     def __init__(self, zarr_ids, equalize=True, cache_dir=None, base="https://dandiarchive.s3.amazonaws.com/zarr/", members=None):
         # `base` may be a local directory (tests use small synthetic OME-Zarr strips)
-        # `members`: the strips of zarr_ids already opened, for example with corrected places (scripts/check_strata_mri.py)
+        # `members`: the strips of zarr_ids already opened, for example with corrected places
         if not zarr_ids:
             raise ValueError("StreamedSlab needs at least one strip")
         members = list(members) if members else [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]

@@ -3,7 +3,7 @@
 import { shownText } from '@allineate/annotate';
 import { labelName } from './annotate-bars.js';
 
-/** a shape under the pointer, as `at()` of demo/trace-ui.js gives it, the smallest first */
+/** a shape under the pointer, as `at()` of packages/app/site/trace-ui.js gives it, the smallest first */
 export interface ShapeAt {
   id: string;
   color: string;

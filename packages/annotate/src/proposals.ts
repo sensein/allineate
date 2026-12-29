@@ -166,8 +166,9 @@ export function runOf(params: unknown): Record<string, unknown> | null {
 /**
  * The provenance record of a shape that a model found and a person kept (docs/labels/SCHEMA.md): `pseudo`, as every output of a model, so it
  * never counts as a person's label, also after the person changed it. It is worked out from the shape itself, so a link or a draft keeps it.
+ * `what`: what it is the record of; one record is for all objects of a group (#681).
  */
-export function runProvenance(params: unknown): Record<string, unknown> | null {
+export function runProvenance(params: unknown, what = 'this shape'): Record<string, unknown> | null {
   const run = runOf(params);
   if (!run) return null;
   const hash = run.model === 'python' ? run.code_sha256 : run.weights_sha256;
@@ -180,6 +181,6 @@ export function runProvenance(params: unknown): Record<string, unknown> | null {
     tool_version: `${isText(run.model) ? run.model.slice(0, 100) : 'unknown model'}${sha}`,
     ...(date ? { date } : {}),
     params: run,
-    notes: `${run.model === 'python' ? 'Python code' : 'A model'} found this shape, and a person kept it.`,
+    notes: `${run.model === 'python' ? 'Python code' : 'A model'} found ${what}, and a person kept ${what === 'this shape' ? 'it' : 'them'}.`,
   };
 }

@@ -2,10 +2,10 @@
 
 > The pictures and the code this page speaks of (`hwseg.synth`, `hwseg.train`, and the folder `train/`) are no longer in the
 > repository (#646, December 2026). The last commit of `main` with the code is [`3b18b5e4`](https://github.com/sensein/allineate/tree/3b18b5e459f12ca9f1ed83040ce38a4848b44e91). What the evaluation
-> still uses is in `allineate.evaluate`, and has its new name here.
+> still uses is in `anyzoom.checks`, and has its new name here.
 
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155,
-[USE-CASES.md](USE-CASES.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
+[USE-CASES.md](https://github.com/sensein/anyzoom/blob/main/docs/checks-use-cases.md)). Second round (this version): the size prior pooled per voxel grid, a visibility-aware
 truth (per-nucleus contrast floor), both detectors retrained, an accuracy check on public labeled light-sheet data
 (CellSeg3D mesoSPIM), and the ONNX files published and registered as experimental. The first round (PR #168) was a
 proof of concept: a generator of 000108-like volumes with known nuclei, a small 3-D
@@ -39,7 +39,7 @@ known, so this generator keeps AnyStar's object model and replaces the rest with
 | grid | one of the bank's voxel grids of that stain with in-plane voxel <= 5.25 um (as the nuclei rule), in-plane jitter x 0.85-1.2, z x 0.9-1.6 | isotropic |
 | intensity | linear intensity at the view's median level (p50 of the grid's level, +- 0.5 log), nuclei brighter by the stain's log contrast (x 0.4-2, per-object spread 5-40 %, inner texture), smooth background texture (0.03-0.25 log, 4-60 um), optional tissue edge with dark non-tissue (p 0.3), dark vessel lumens (YO, NN; p 0.5) or bright vessel walls (LEC, always), all in log(I + 1) | GMM per label, Perlin texture |
 | optics, sensor | anisotropic Gaussian PSF (FWHM 1-4 um lateral, 3-14 um axial), smooth log bias field (0-0.4 log, 100-2000 um control grid; `hwseg.train.augment.bias`), Poisson-Gaussian noise (5-300 photons at the median, read noise 0-3), a camera offset so data never reach 0, then log(I + 1) | MONAI bias, Gaussian / Rician noise, Gibbs, spikes |
-| gaps (#155) | the case recipes through `allineate.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
+| gaps (#155) | the case recipes through `anyzoom.checks.cases.apply_case`: 1-2 non-adjacent missing planes, one missing chunk-like box, every s-th plane (s = 2, 4, 8; masked, or compact with the plane spacing as z voxel), a single plane; missing voxels are 0 (the bank's "no data") | coarse dropout |
 
 Truth is the rasterized instance volume: every labeled voxel belongs to one nucleus and every nucleus has at least
 one voxel; nuclei inside vessels or outside tissue are removed.
@@ -65,7 +65,7 @@ threshold selection from 8,000,000 and the held-out test from 9,000,000, so the 
 
 Measured on the bank's **train** split only (the held-out donor and slab are never read), for YO, NN and LEC at
 every level: voxel grids per donor and the views' p01 / p50 / p99, and, where the interim nuclei rule is valid
-(in-plane voxel <= 5.25 um), the rule's instances (`allineate.evaluate.targets.nuclei_target`, a DoG blob detector with a
+(in-plane voxel <= 5.25 um), the rule's instances (`anyzoom.checks.targets.nuclei_target`, a DoG blob detector with a
 watershed): equivalent diameter, count per mm^3 of tissue, log contrast against the tissue around them, tissue
 spread, and the non-tissue offset. The rule statistics are kept per level cell (stain and level, all donors) and,
 under `grids`, per voxel grid. Sizes, densities and contrasts are pooled (count-weighted) over the **voxel grids**
@@ -91,9 +91,9 @@ is a literature default (light-sheet axial FWHM of a few um at 4x), not a measur
 
 ### Detectors
 
-Both are `allineate.evaluate.unet.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
+Both are `anyzoom.checks.unet.UNet3D` with only the `nuclei` head (foreground and normalized distance to the boundary,
 the baseline's head), 4 stages, width 16, max width 128, instance norm, decoded by
-`allineate.evaluate.targets.decode_instances`:
+`anyzoom.checks.targets.decode_instances`:
 
 - `det3d`: 3-D kernels, nnU-Net pooling plan from the 16 x 64 x 64 training patch (strides 2,2,2 / 2,2,2 / 1,2,2),
   1.37 M parameters. Trained on generated 16 x 64 x 64 volumes with the case recipes as augmentation (whole 0.4,
@@ -254,7 +254,7 @@ for all four files, max abs difference 3.5e-4 (fp32) and 1.3e-2 (fp16).
 
 Published on Hugging Face, `sensein/allineate`, folder `synth-detect-v2/` (licence CC-BY-4.0; model card in the
 repository README; run records in `runs/synth-detect-v2/`), and registered in the browser as the experimental
-entries `synth_det3d` and `synth_det2d` (`demo/models/registry.json`, pinned to the upload commit; input
+entries `synth_det3d` and `synth_det2d` (`packages/app/site/models/registry.json`, pinned to the upload commit; input
 normalization `view`: each tile's own p01 / p99 of the voxels with data). The round-1 files remain in `synth-detect/` for provenance.
 
 | file | parameters | bytes | sha256 |
@@ -583,7 +583,7 @@ LEC (lectin) labels vessels, so its views get vessel tools, built on published w
 vessel labels from **synthspline** (Balbastre; MIT), the generator **VesSynth** was trained on (Mauri et al. 2026,
 bioRxiv doi:10.64898/2026.04.01.715909; code MIT); **cornucopia** (Balbastre; MIT) for VesSynth's input scaling; and
 the synthesis-based training design of **oct_vesselseg** (Chollet et al. 2024, arXiv:2407.01419; MIT). All four are
-credited in `demo/credits.json`.
+credited in `packages/app/site/credits.json`.
 
 **Synthetic LEC volumes**: synthspline trees (2-3 levels, 50-500 trees per mm^3, coarsest radius 4-15 um, 1-4
 children, tortuosity 1-2) rasterized on a cube of at most 96 voxels, cropped and resampled to a bank LEC grid (in-plane

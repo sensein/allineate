@@ -1,4 +1,4 @@
-"""Freehand tracing (issue #21): the fill, outline and label-schema export / import in demo/py/ng_prelude.py (`ng.trace`,
+"""Freehand tracing (issue #21): the fill, outline and label-schema export / import in packages/app/site/py/ng_prelude.py (`ng.trace`,
 `ng.util.fill_polygon`). The viewer calls these through Pyodide; here they run in CPython against a stub `js` module."""
 import base64
 import hashlib
@@ -15,7 +15,7 @@ import pytest
 
 from allineate import labels as L
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "demo" / "py"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "packages" / "app" / "site" / "py"
 
 
 @pytest.fixture()
@@ -1771,3 +1771,129 @@ def test_copies_of_one_shape_in_a_merged_file_open_and_save_with_one_thread(ng):
     assert new["lab1/sbig"]["properties"]["records"] == in_time and e["records"][:-1] == both
     assert new["lab2/sbig"]["properties"]["records"] == both                                    # the other copy: not edited
     assert new["lab1/sbig"]["geometry"] != new["lab2/sbig"]["geometry"]                        # each copy keeps its own outline
+
+
+# ---- groups of many small objects (issue #681)
+RUN_RECORD = {"source": "pseudo", "tool": "allineate.run", "tool_version": "det@abababababab", "date": "2026-01-02T03:04:05.678Z",
+              "params": {"model": "det", "weights_sha256": "ab" * 32, "objects": 3, "covered_mm2": 0.42, "kept": "all at once"},
+              "notes": "A model found these objects, and a person kept them."}
+CELL_VOLUME = {"shape": [10, 300, 290], "voxel_size_um": [2.0, 1.0, 1.0], "origin_um": [0, 0, 0], "level": 1}
+
+
+def group(runs, first=1, prov=RUN_RECORD, task="cells", cls=2):
+    data = np.asarray(runs, "<u4").tobytes()
+    return {"task": task, "cells": {"cls": cls, "first": first}, "box": [0] * 6, "fill": None, "prov": prov, "data": np.frombuffer(data, np.uint8)}
+
+
+def by_js(ng, edits, base=None, volume=CELL_VOLUME):
+    parts, meta, off = [], [], 0
+    for e in edits:
+        d = np.asarray(e.get("data", ()), np.uint8)
+        meta.append({**{k: v for k, v in e.items() if k != "data"}, "offset": off, "length": int(d.size)})
+        parts.append(d); off += d.size
+    return ng.trace.document_js(json.dumps(volume), json.dumps(meta), (np.concatenate(parts) if parts else np.zeros(0, np.uint8)).tobytes(), "tester", "doc1", base)
+
+
+def shown(ng, text):
+    meta, data = ng.trace.load_js(text)
+    out = []
+    for c in json.loads(meta)["cells"]:
+        if "length" in c:
+            c["runs"] = data[c["offset"]:c["offset"] + c["length"]].tobytes()
+            c["runs"] = np.frombuffer(c["runs"], "<u4").reshape(-1, 5)
+        out.append(c)
+    return out
+
+
+def dense(runs, shape=(10, 300, 290)):
+    out = np.zeros(shape, np.uint32)
+    for z, y, x, n, i in np.asarray(runs).tolist():
+        out[z, y, x:x + n] = i
+    return out
+
+
+RUNS = [[0, 5, 3, 4, 1], [1, 5, 3, 2, 1], [3, 127, 100, 60, 2], [4, 128, 100, 190, 2], [9, 299, 289, 1, 3]]   # over the sides of chunks, to the last voxel
+
+
+def test_a_group_of_nuclei_is_an_instance_set_with_the_record_of_the_model(ng):
+    text = by_js(ng, [group(RUNS), stroke(ng, "regions", 5, "add", [[3, 3], [3, 30], [20, 30], [20, 3]])])
+    d = json.loads(text)
+    doc = L.LabelDocument.from_dict(d)
+    assert not L.validate_deep(doc)
+    ls = doc.label_sets["cells"]
+    assert (ls.kind, ls.task, ls.labels.chunks) == ("instance", "cells", (4, 128, 128))
+    assert np.array_equal(ls.labels.get(), dense(RUNS))
+    pids = {r["prov"] for r in ls.instances.values()}
+    assert len(ls.instances) == 3 and len(pids) == 1 and {r["class"] for r in ls.instances.values()} == {2}
+    p = doc.provenance[pids.pop()].to_dict()
+    assert {k: p[k] for k in RUN_RECORD} == RUN_RECORD
+    assert d["label_sets"]["cells"]["instances"]["2"]["class"] == "nucleus_soma"
+    assert {x["source"] for x in d["provenance"]} == {"pseudo", "human"}   # the shape of the person keeps its own
+
+
+def test_a_group_opens_as_one_entry_and_is_saved_again_as_it_was(ng):
+    text = by_js(ng, [group(RUNS)])
+    (g,) = shown(ng, text)
+    assert (g["task"], g["cls"], g["n"], g["first"], g["last"], g["top"], g["chunks"]) == ("cells", 2, 3, 1, 3, 3, [4, 128, 128])
+    assert g["prov"]["params"]["covered_mm2"] == 0.42 and np.array_equal(dense(g["runs"]), dense(RUNS))
+    assert len(ng.trace.load(json.loads(text))) == 3
+    again = json.loads(by_js(ng, [], text))
+    assert again["label_sets"] == json.loads(text)["label_sets"] and again["provenance"] == json.loads(text)["provenance"]
+
+
+def test_a_second_group_joins_the_set_of_the_file_and_each_can_be_taken_out(ng):
+    text = by_js(ng, [group(RUNS)])
+    other = {**RUN_RECORD, "date": "2026-01-03T00:00:00Z"}
+    # the page numbers on (4); a number that is there already moves the whole group up
+    for first in (4, 1):
+        two = by_js(ng, [group([[0, 50, 50, 3, first], [0, 60, 50, 3, first + 1]], first, other)], text)
+        a, b = shown(ng, two)
+        assert [(x["n"], x["first"], x["last"]) for x in (a, b)] == [(3, 1, 3), (2, 4, 5)] and a["top"] == b["top"] == 5
+    left = by_js(ng, [{"task": "cells", "drop_cells": {"prov": a["prov_id"], "cls": 2}, "box": [0] * 6, "fill": None}], two)
+    (g,) = shown(ng, left)
+    assert (g["first"], g["last"]) == (4, 5) and int((L.LabelDocument.from_dict(json.loads(left)).label_sets["cells"].labels.get() > 0).sum()) == 6
+    assert not L.validate_deep(L.LabelDocument.from_dict(json.loads(left)))
+    # taken out, and another one on the same voxels in the same save
+    swapped = by_js(ng, [{"task": "cells", "drop_cells": {"prov": a["prov_id"], "cls": 2}, "box": [0] * 6, "fill": None}, group([[0, 5, 3, 4, 6]], 6)], two)
+    assert [x["n"] for x in shown(ng, swapped)] == [2, 1]
+
+
+@pytest.mark.parametrize("edit, why", [
+    (group([[0, 5, 5, 3, 9]], 9), "same voxels"), (group([[10, 5, 5, 3, 9]], 9), "outside"), (group([[0, 5, 288, 3, 9]], 9), "outside"),
+    (group([[0, 5, 5, 3, 0]], 0), "outside"), (group([], 9), "without voxels"), (group([[0, 50, 5, 3, 9]], 9, cls=5), "cannot hold"),
+    ({"task": "cells", "drop_cells": {"prov": 7, "cls": 2}, "box": [0] * 6, "fill": None}, "no such group"),
+])
+def test_a_group_that_would_damage_the_file_is_refused(ng, edit, why):
+    with pytest.raises(L.SchemaError, match=why):
+        by_js(ng, [edit], by_js(ng, [group(RUNS)]))
+
+
+def test_groups_go_by_record_and_class_and_too_many_are_said_and_kept(ng, monkeypatch):
+    doc = L.LabelDocument(L.VolumeRef.from_dict(CELL_VOLUME), doc_id="lib")
+    doc.add_label_set("cells", "cells"); doc.add_label_set("vessels", "vessels")
+    me, soft = doc.add_provenance("human", annotator="AB"), doc.add_provenance("program", tool="other")
+    at = lambda y: (slice(0, 2), slice(y, y + 3), slice(4, 9))
+    for y, cls, p in ((0, "nucleus_soma", me), (10, "nucleus_soma", soft), (20, "unknown", me), (30, "nucleus_soma", me)):
+        doc.add_instance("cells", at(y), cls, p)
+    doc.add_instance("vessels", at(40), "vessel_segment", me)
+    text = L.canonical_json(doc.to_dict())
+    got = shown(ng, text)
+    assert [(g["n"], g["cls"], g["prov"]["source"]) for g in got] == [(2, 2, "human"), (1, 2, "program"), (1, 254, "human")]
+    assert np.array_equal(sum(dense(g["runs"]) for g in got), doc.label_sets["cells"].labels.get())
+    monkeypatch.setattr(ng.trace, "CELL_GROUPS", 2)
+    assert shown(ng, text) == [{"task": "cells", "unshown": 4}]
+    monkeypatch.setattr(ng.trace, "CELL_GROUPS", 50); monkeypatch.setattr(ng.trace, "CELL_RUNS", 23)
+    assert shown(ng, text) == [{"task": "cells", "unshown": 4}]
+    assert json.loads(by_js(ng, [], text))["label_sets"] == json.loads(text)["label_sets"]
+    # a set for each person in a merged file
+    who = by_js(ng, [group([[0, 0, 0, 2, 1]], task="cells__ana")])
+    assert shown(ng, who)[0]["task"] == "cells__ana" and L.LabelDocument.from_dict(json.loads(who)).label_sets["cells__ana"].task == "cells"
+
+
+def test_keep_and_the_reader_of_the_page_have_the_same_limits(ng):
+    """What Keep takes (packages/annotate/src/cells.ts) must be shown again: both sides count groups and runs of a set, cut at the sides of its chunks."""
+    ts = (pathlib.Path(__file__).resolve().parents[1] / "packages/annotate/src/cells.ts").read_text()
+    at = lambda name: int(re.search(rf"export const {name} = ([\d_]+);", ts)[1])
+    assert (at("MAX_GROUPS"), at("MAX_RUNS")) == (ng.trace.CELL_GROUPS, ng.trace.CELL_RUNS)
+    (g,) = shown(ng, by_js(ng, [group([[0, 5, 120, 20, 1], [0, 6, 0, 290, 2]])]))
+    assert len(g["runs"]) == 5   # storedRuns of cells.ts counts them the same: 2 and 3

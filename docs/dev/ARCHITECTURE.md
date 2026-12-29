@@ -1,8 +1,8 @@
 # Browser code: packages, boundaries and the dev loop
 
-The browser code is moving from the pilot's plain ES modules in `demo/` into a typed npm workspace under `packages/`
+The browser code is moving from the pilot's plain ES modules in `packages/app/site/` into a typed npm workspace under `packages/`
 (issue #2). The move is incremental: at every step the
-deployed site is the same set of plain ES modules under `demo/`, and every existing test keeps passing.
+deployed site is the same set of plain ES modules under `packages/app/site/`, and every existing test keeps passing.
 
 ## What holds for all code
 
@@ -33,11 +33,11 @@ These are the decisions of the first plan (December 2026) that are still in forc
 
 Dependencies point down the table: `app` may use everything, `core` nothing. `runtime` and `models` may use `core`.
 Pure logic (no DOM, no network, no GPU) is kept in modules that run in node so it can be unit-tested with Vitest; DOM,
-WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.mjs`).
+WebGPU and Neuroglancer code is tested end to end with Playwright (`tests/browser/*.mjs`).
 
 ## Migration status
 
-| Pilot module (`demo/`)                       | Target package            | Status |
+| Pilot module (`packages/app/site/`)                       | Target package            | Status |
 | -------------------------------------------- | ------------------------- | ------ |
 | `registry.js`                                | `models/src/registry.ts`  | moved (generated) |
 | `trace.js` (new: tracing geometry, painted-label store, undo) | `annotate/src/trace.ts` | new (generated); its DOM / viewer glue is the pilot module `trace-ui.js` |
@@ -51,24 +51,24 @@ WebGPU and Neuroglancer code is tested end to end with Playwright (`demo/test/*.
 | `ng-state.js`                                | `core/src/ng-state.ts`    | moved (generated) |
 | `sw.js`                                      | `core/src/sw.ts` (+ `router.ts`) | moved (generated), rewritten (issue #3) |
 | `zarr.js`, `unpack.js`, `blosc.js`           | `core`                    | pilot |
-| `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`demo/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
-| `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`demo/runtime.js`, `demo/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
+| `ng-hook.js`: view, field of view, layer list, virtual volumes, segmentation ids | `core` (`packages/app/site/core.js`, generated from `core/src/index.ts`) | moved: the hook calls the viewer core |
+| `ng-hook.js`: model runs (planning, tiling, scheduling, regeneration) | `runtime` (`packages/app/site/runtime.js`, `packages/app/site/runtime-worker.js`) | moved: the hook plans with `planJob` and runs every job through `SegRuntime` (issue #4) |
 | `ng-hook.js`: Python bridge, result layers, its small UI | `app` | pilot |
 | `shell.js`, `banner.js`, `index.html`, `py/` | `app`                     | pilot |
-| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `demo/modes.js` (+ `demo/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `demo/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
+| UI modes (issues #19, #176; the page's only layout) | `app/src/modes/*` -> `packages/app/site/modes.js` (+ `packages/app/site/modes.css`; Explore lists DANDI 000108 live from the DANDI API, else `packages/app/site/catalog.json`, built by `scripts/build_catalog.py`); Neuroglancer layout / chrome setters in `core/src/layout.ts` | new (generated); the shell always loads it |
 | `channels.js` (new: channel state, shader, presets, link form; issue #18) | `app/src/channels.ts` | new (generated); its panel is the pilot module `channels-ui.js`, which the UI modes place beside the view (Explore, Annotate) |
 
-**Front page** (issue #289): `app/src/front/start.ts` -> `demo/start.js` decides in the head: the bare address shows the front page
-(`app/src/front/index.ts` -> `demo/front.js`, `demo/front.css`), any other address imports `demo/shell.js`. A folder, a project file and a
+**Front page** (issue #289): `app/src/front/start.ts` -> `packages/app/site/start.js` decides in the head: the bare address shows the front page
+(`app/src/front/index.ts` -> `packages/app/site/front.js`, `packages/app/site/front.css`), any other address imports `packages/app/site/shell.js`. A folder, a project file and a
 pasted link open the app on the front page itself; the link is handed over in the page, not in the address (#532). The datasets are data,
-`demo/collections/index.json`, the list that Explore
-reads too, with pictures in `demo/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
+`datasets/collections/index.json`, the list that Explore
+reads too, with pictures in `packages/app/site/featured/`. To add one, add a line; its `front` holds facts with where each was looked up, a small
 WebP picture made from the data with its width in micrometers (for the scale bar), and `view`, what a link copied from the app holds
 after `#s=`, unpacked. With `open`, a short address such as `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`, the card opens that instead;
 `view` is then what stands beside the list of the dataset. `scripts/build_entries.py` writes the entries of a dataset for Explore. `hidden` keeps it off the page. From 761 px of
-width on the page fits on one screen; `demo/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
+width on the page fits on one screen; `packages/app/site/front.css` says what a low window drops, and in which order. `packages/app/test/front.test.ts` checks the file.
 
-A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `demo/` by
+A moved module is written in TypeScript under `packages/*/src` and **built back to the same path** in `packages/app/site/` by
 `scripts/build.mjs` (esbuild, one ES module per entry, no minification). The generated file starts with a
 `GENERATED ... do not edit` line. It is not in the repository (#646): `assemble_pages.sh` and `scripts/e2e.sh` build it, and so does CI.
 Run `npm run build` once before the unit tests, the lint, or a single browser test.
@@ -77,7 +77,7 @@ Imports of pilot modules that have not moved yet are written `import { Zarr } fr
 
 - types come from hand-written declarations in `types/legacy/*.d.ts` (only what the moved code uses);
 - the build keeps them as `import ... from './zarr.js'`, so the page loads one copy of each pilot module;
-- Vitest resolves them to the real `demo/*.js`, so unit tests exercise the same pilot code the page runs.
+- Vitest resolves them to the real `packages/app/site/*.js`, so unit tests exercise the same pilot code the page runs.
 
 When a pilot module moves, delete its `types/legacy` declaration and switch the imports to the package.
 
@@ -86,7 +86,7 @@ Moving a module must not change behaviour.
 ## Viewer core (issue #3)
 
 `@allineate/core` is the one API over Neuroglancer internals; no other code calls them (or `viewer.state.restoreState`) to
-change layers. `demo/core.js` is built from `packages/core/src/index.ts`; `ng-hook.js` creates one `ViewerCore` over
+change layers. `packages/app/site/core.js` is built from `packages/core/src/index.ts`; `ng-hook.js` creates one `ViewerCore` over
 `window.viewer` and exposes it to the shell and the tests as `window.__hwNg.core` (and `window.__hwNg.viewState()`); the
 tracing module (`trace-ui.js`) gets the same core.
 
@@ -102,10 +102,10 @@ tracing module (`trace-ui.js`) gets the same core.
 | `wanted.ts` | puts chunks of a slab aside whose voxels are far smaller than a pixel, until a view needs them | unit, e2e |
 | `protocol.ts`, `router.ts`, `sw.ts` | the service worker: routes each request to the page whose token the URL names | unit (fake pages), e2e |
 | `dropped.ts` | in the service worker: ends the requests that Neuroglancer dropped (#279) | unit, e2e |
-| `page-token.ts` | `demo/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
+| `page-token.ts` | `packages/app/site/ng-token.js`: this page's token, and the link in the URL hash pointed at it before Neuroglancer starts | unit (`volumes.ts`), e2e |
 | `nested-site.ts` | the sandbox (`staging/`) and the previews (`pr-<n>/`) under the live site: which one a page belongs to, and storage of its own for it (#377; docs/dev/DEPLOY.md) | unit, e2e |
 | `frame-view.ts` | gives the frame of the viewer its view: in its address, or on the frame element when it is too long for one (#366) | unit, e2e |
-| `hash-gate.ts`, `ng-early.ts` | `demo/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120), and the page's address from Neuroglancer's empty start view (#568) | unit, e2e |
+| `hash-gate.ts`, `ng-early.ts` | `packages/app/site/ng-early.js`: keeps the URL hash from Neuroglancer until the hook has checked it (#69, #120), and the page's address from Neuroglancer's empty start view (#568) | unit, e2e |
 | `url-safe.ts` | Neuroglancer's URL-safe form of JSON as JSON, for `parseNgHash()` (#120) | unit, e2e |
 | `sanitize.ts` | `sanitizeState()`: what of a shared state may load, what needs consent, what is refused; `checkRunParams()`, `checkSlabId()`, `classifySource()`; `sanitizePeerState()` for #24 | unit, e2e |
 | `runschema.ts` | the run-parameter schema shared by the writers (hook, job runtime #4) and `checkRunParams()`: version, fields per kind, tiling rules, registry fields of exported networks, `runWeights()` (#133) | unit, e2e |
@@ -131,7 +131,7 @@ Rules the core keeps:
   offers `onViewSettled(cb, { delayMs: 600 })` for this, but it reads the state inside Neuroglancer's change
   notification, so the hook compares the view itself in the next task (see "Segmentation runtime" below).
 - **Each virtual volume is served by the page that registered it** (issue #73). Every Neuroglancer page picks a random
-  page token when it loads (`demo/ng-token.js`, built from `core/src/page-token.ts`: a classic script that
+  page token when it loads (`packages/app/site/ng-token.js`, built from `core/src/page-token.ts`: a classic script that
   `assemble_pages.sh` puts before Neuroglancer's own) and builds its volume URLs as `virtual/<token>/<slab|seg>/<id>/...`
   under the site root. Before Neuroglancer reads the URL hash, that script points every virtual volume URL in it at this
   site and this page's token (`hashWithPageToken`): a shared link made in another tab, on another host or before tokens
@@ -176,7 +176,7 @@ Rules the core keeps:
   (`SERVE_TIMEOUT_MS`; Chrome stops a service worker fetch after 5 min), so that is only for a page that stands still. The page
   says so once for many requests, and not when it was hidden, since a tablet stops a hidden page. The worker keeps at most
   512 requests waiting (503 beyond). Replies carry `x-content-type-options: nosniff`. Tests: `router.test.ts`,
-  `volumes.test.ts`, `host.test.ts`; e2e `demo/test/sw_routing_test.mjs` (two tabs, refused URLs, another origin,
+  `volumes.test.ts`, `host.test.ts`; e2e `tests/browser/sw_routing_test.mjs` (two tabs, refused URLs, another origin,
   messages from another worker of the origin, a hostile window under another `/ng/` path that answers every claim
   "mine" and forges chunks, a worker restart, a Python link asking only in the tab that opened it).
 - **Errors are responses, never bytes.** A failed request answers 4xx/5xx with the message as text (400: the URL names
@@ -225,8 +225,8 @@ export. `zarr.js`, `unpack.js` and `blosc.js` have not moved.
 
 `@allineate/runtime` runs every segmentation job. A run from the view and a regeneration from a shared link are the same job
 description (the link's run parameters) run by the same code; the hook has no per-model branches left except how a result
-is shown (by the model's output kind). The page loads `demo/runtime.js` (built from `packages/runtime/src/browser.ts`);
-the backends run in a module Web Worker, `demo/runtime-worker.js` (built from `worker.ts`), so the page's main thread only
+is shown (by the model's output kind). The page loads `packages/app/site/runtime.js` (built from `packages/runtime/src/browser.ts`);
+the backends run in a module Web Worker, `packages/app/site/runtime-worker.js` (built from `worker.ts`), so the page's main thread only
 plans runs and writes layers.
 
 | Module | What it does | Tests |
@@ -305,14 +305,14 @@ How the hook uses it:
   the field of view (64-voxel blocks), timing and where it ran.
 
 Acceptance tests: the unit tests of the tiler and the runner (`packages/runtime/test/pieces.test.ts`, `runner.test.ts`, `memory.test.ts`) check that every
-tile of the box is computed exactly once, and what the memory guards leave out. `demo/test/runtime_test.mjs` checks in the browser, with small test networks
-(`demo/test/tiny_model.mjs`) on real data, that the field of view is covered, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks of the
+tile of the box is computed exactly once, and what the memory guards leave out. `tests/browser/runtime_test.mjs` checks in the browser, with small test networks
+(`tests/browser/tiny_model.mjs`) on real data, that the field of view is covered, plus pan-cancel promptness, continuous mode and main-thread responsiveness. Benchmarks of the
 exported networks: [ONNX-BROWSER.md](ONNX-BROWSER.md).
 
 ## Shared state (issue #69)
 
 A copied link holds its view packed (issue #466): `#s=` and one word, deflate in base64url (`packages/core/src/pack.ts`).
-`demo/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
+`packages/app/site/start.js` writes it out before anything else reads the address, so all that follows is the same as for a view that is written
 out, which a link may hold too. Unpacking takes the word in small pieces and stops at `VIEW_BYTES`; Share makes no longer one.
 The limit counts the view as an address, because a link that is written out is one, and browsers open no longer ones.
 
@@ -320,7 +320,7 @@ The viewer's frame gets its view in its address, up to `FRAME_HASH` characters. 
 frame element, and the hook takes it from there as it starts (issue #366, `packages/core/src/frame-view.ts`): Firefox opens no address over
 1,048,576 characters and Chromium none over 2,097,152, and the frame stays empty without a word. The checks below come first either way.
 Neuroglancer writes its address while the view changes; one that the browser refuses for its length is left out (`skipLongAddresses`, in
-`demo/ng-early.js`), because the error would stop Neuroglancer between two layers. The frame's address then holds no view at all. When the
+`packages/app/site/ng-early.js`), because the error would stop Neuroglancer between two layers. The frame's address then holds no view at all. When the
 frame alone is loaded again ("Reload frame" in the browser's menu), its page leaves the view on the element, and the next one checks it like a
 link.
 A reload keeps such a view in the tab's `sessionStorage` (`packages/app/src/again.ts`), which holds about 5 million characters. When there is no
@@ -367,7 +367,7 @@ loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decid
 
 Where it runs:
 
-- **Links and project files, in the app page** (`demo/state-guard.js`, `shell.js`): the state is checked before the
+- **Links and project files, in the app page** (`packages/app/site/state-guard.js`, `shell.js`): the state is checked before the
   Neuroglancer frame is created. Refused parts are named in the log. The view opens without the parts that need consent, and
   the review panel (`review-panel.ts`, #119) lists them. The decisions are in `app/src/consent.ts` (pure): one entry per layer
   with all it asks for, and `ConsentRecord.items()`, the validator's keys of what the person allowed. A key holds the layer's
@@ -387,7 +387,7 @@ Where it runs:
   the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
   example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
 - **A link opened directly in Neuroglancer** (`ng/index.html#!...`, #120): Neuroglancer would restore the state as it starts,
-  or fetch it from a URL (`#!https://...`). `demo/ng-early.js` (`hash-gate.ts`), which runs before Neuroglancer's scripts, keeps
+  or fetch it from a URL (`#!https://...`). `packages/app/site/ng-early.js` (`hash-gate.ts`), which runs before Neuroglancer's scripts, keeps
   the hash for the hook and takes it out of the address bar, so Neuroglancer starts empty. The hook checks the state, leaves
   out what the app page would refuse or ask about, restores the rest and says what it left out; run boxes are checked against
   the volume the state names. Nothing in the link is contacted before that, and a state stored at a URL is never fetched. If
@@ -409,7 +409,7 @@ Where it runs:
   its `src/util/json.ts`). Anything else is refused with a message, Python literals too: Neuroglancer's own hash does not read
   them either. Tests: `url-safe.test.ts`.
 - **A changed hash, on every Neuroglancer page** (the app's frame and a page opened directly): Neuroglancer restores a
-  new `#!{...}` at once, and a page that opened ours (`window.open`) can set one at any time. `demo/ng-early.js`, the
+  new `#!{...}` at once, and a page that opened ours (`window.open`) can set one at any time. `packages/app/site/ng-early.js`, the
   first script of `ng/index.html` (put before Neuroglancer's by `scripts/assemble_pages.sh`), keeps the change from
   Neuroglancer: window listeners run in the order they were added, so its listener runs first and stops the event. The
   hook restores the new state only once it is checked like a link opened directly; nothing in it is contacted before
@@ -437,7 +437,7 @@ the image opens. Unknown nested structures are still refused
 (a tile with another key, a tile on a one-pass kind). Tests: `packages/core/test/runschema.test.ts` (the review's fixture,
 the producers' fixtures in `packages/runtime/test/fixtures/run-params/` through a copied link, malformed variants), the project
 round trip in `packages/annotate/test/project.test.ts` and `tests/test_project.py`, and section R of
-`demo/test/state_guard_test.mjs`.
+`tests/browser/state_guard_test.mjs`.
 
 **Automatic regeneration** (`RunBudget`, `packages/core/src/budget.ts`): a page regenerates the segmentation layers of a
 link from their parameters on the first chunk request. Without asking it starts at most 3 runs per page, never one that
@@ -449,12 +449,12 @@ outlines only up to 20 outlines and 8M bounding-box voxels (drawing loads Python
 `window.__hwNg.pendingRuns`, the app page lists it in the review panel (`runEntries` in `app/src/consent.ts`), and "Regenerate
 segmentations" starts all. Python runs keep their own review. Runs the page computed itself or the person approved always start. A failed
 outline redraw is tried again at most 3 times. The outlines of a layer that is hidden or gone, for which no chunk is ever asked, are redrawn under
-the same limits (`wake` in `demo/trace-ui.js`, issue #580), so that their shapes are in the list and in the next file. Redrawing outlines loads Python first: a link with up to 20 traced
+the same limits (`wake` in `packages/app/site/trace-ui.js`, issue #580), so that their shapes are in the list and in the next file. Redrawing outlines loads Python first: a link with up to 20 traced
 outlines makes the page download Pyodide and numpy (tens of MB, from the jsDelivr CDN, which sees the person's IP
 address) without asking. Over 20, the panel says that drawing loads Python.
 
 **Memory** (issue #406). There is one budget for the whole page, in `packages/core/src/memory.ts`: about 1.3 GB on a tablet or a
-phone, 4 GB on a computer. Five stores share it. Three are chunk caches of `demo/zarr.js` (`CHUNK_CACHE`, one each for the app
+phone, 4 GB on a computer. Five stores share it. Three are chunk caches of `packages/app/site/zarr.js` (`CHUNK_CACHE`, one each for the app
 page, the viewer in it and the models' worker), which drop the least recently used chunk first, whichever zarr holds it. Two are
 Neuroglancer's, in memory and on the graphics card. When a read fails for lack of memory, `freeChunks()` empties the cache and
 halves its limit, the other page does the same, Neuroglancer lets go of what no view shows (`ViewerMemory.giveBack()`), and the
@@ -471,7 +471,7 @@ view. Results of model runs are left out, since a run can wait for a yes. While 
 parts of the same level are read again too. When no part of an opened image can be read, `#openfail` says it instead.
 
 **Which chunk of a slab is read first.** The archive answers over HTTP/1.1, so a browser has six connections to it. All strips
-wait in one line (`LINE` in `demo/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
+wait in one line (`LINE` in `packages/app/site/zarr.js`): the coarsest level first, then who came first. The first chunk of a slab at a depth
 also brings the whole slab at its coarsest level (about 0.5 MB), so that zooming out has a picture at once. Neuroglancer keeps
 loading what it once asked for when the view goes to a coarser level; `Wanted` puts chunks aside that are two levels finer than any
 view needs, and reads on when a view comes back. What Neuroglancer gives up itself is not read either, and its place in the
@@ -482,7 +482,7 @@ service worker (512 at most) is free at once (#279). Browsers do not tell a serv
 an older one, that address does not exist, and nothing else happens.
 
 **An archive that says nothing** (#442). A connection that stalls gives no error by itself. A read of image data that gets
-nothing for a minute is given up and tried once more; after that Neuroglancer asks again later (`READS` in `demo/zarr.js`). A slow
+nothing for a minute is given up and tried once more; after that Neuroglancer asks again later (`READS` in `packages/app/site/zarr.js`). A slow
 connection is not a stalled one: any piece of a read starts its minute again. A read can also wait for one of the six connections.
 So what comes for others counts for it too, until a read asked for after it is answered: from then on it has a connection of its
 own. The browser's cache answers without a connection. It does not say so (the archive sends no `Timing-Allow-Origin`), so an
@@ -499,14 +499,14 @@ after a list has a connection of its own and gets nothing. Neuroglancer takes a 
 seconds (`Zarr.quietLimit`). A list that is not complete five minutes after its first byte is given up and asked for again
 (`Zarr.smallLimit`).
 
-**Opening a slab** (#329). Chunks are unpacked in up to four workers (`demo/unpack.js`, `demo/unpack-worker.js`), so the page
+**Opening a slab** (#329). Chunks are unpacked in up to four workers (`packages/app/site/unpack.js`, `packages/app/site/unpack-worker.js`), so the page
 answers meanwhile. A worker has two chunks at most. The others wait in the page, the coarsest level first, and one that nobody
 wants any more leaves. While 16 wait, no more of that level or a finer one are read. Without workers the page unpacks them itself;
 it also does so once a worker fails, or has work and says nothing for 20 seconds. Of the stains that are not on screen only the finest and the coarsest level are read before the view opens
 (`init(true)`): of 3,873 strips none lacks a level between without lacking one of these. The small pictures of the list wait until
 the image on screen has all it shows, but not longer than a minute.
 
-**Small pictures** (#407). The reader worker (`demo/reader-worker.js`) makes the pictures of both lists, Explore's and "Open
+**Small pictures** (#407). The reader worker (`packages/app/site/reader-worker.js`) makes the pictures of both lists, Explore's and "Open
 data", and hands back only the packed picture. A slab's picture needs its coarsest level alone (`init('top')`) and one plane
 of it, so only the blocks of a chunk with that plane are unpacked. Its chunks are never kept (`new Slab(ids, false)`), so they
 do not push those of the slab on screen out of the cache. The worker ends 3 seconds after the last picture. In a browser
@@ -520,7 +520,7 @@ name them `allineate ...`; both load alike, since the checks read sources, run p
 
 Tests: `packages/core/test/sanitize.test.ts` (also: run parameters as every earlier version of the page wrote them
 still pass), `packages/app/test/consent.test.ts` (one answer per layer, and how an allowed layer joins the view), `budget.test.ts`, `viewer.test.ts` (the restore guard and `ng-early.js`), `packages/annotate/test/project.test.ts` (a
-project's view passes; tampered layers are refused or asked about); e2e `demo/test/state_guard_test.mjs`.
+project's view passes; tampered layers are refused or asked about); e2e `tests/browser/state_guard_test.mjs`.
 
 ## What stays as it is
 
@@ -528,7 +528,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
   `docs/dev/PINS.md`; in CI only the read-only `build` job) with the patches in `scripts/neuroglancer/` applied
   (`annotation-to-json.patch`, #95; `no-eval.patch` and `numcodecs-no-eval.patch`, see "Neuroglancer without code from
   strings" below; `zarr3-jpegxl.patch`, see "JPEG XL in Zarr v3" below; `scale-bar.patch`, a darker box behind the scale bar, so that it can be read on white; `server-error-retry.patch`, which reads again after a server error; `dropped-requests.patch`, which tells the service worker of a request that is not needed any more; the CI cache key covers the pin, Neuroglancer's lock file, the build script and
-  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `demo/`, adds the pinned runtimes under `vendor/` (see
+  `scripts/neuroglancer/`); `scripts/assemble_pages.sh` copies `packages/app/site/`, adds the pinned runtimes under `vendor/` (see
   below) and injects `<script type="module" src="../ng-hook.js">` into `ng/index.html` (and, since #73,
   `<script src="../ng-token.js">` before Neuroglancer's own scripts: `scripts/inject_ng_scripts.py` puts it right after
   the opening `<head ...>` tag and the policy `<meta>` elements that lead it, finds the tag with an HTML parser and fails
@@ -536,7 +536,7 @@ project's view passes; tampered layers are refused or asked about); e2e `demo/te
   to the page, with a line at the start of Neuroglancer's main script that needs it (#120);
   `scripts/check_ng_index.mjs` then fails the assembly unless each is there once, as a classic script, before
   Neuroglancer's first script).
-- **Service worker**: `demo/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
+- **Service worker**: `packages/app/site/sw.js` (generated from `core/src/sw.ts`) is served from the site root and answers
   `virtual/<token>/...` requests by asking the Neuroglancer page with that token; its scope is unchanged. Old shared
   `virtual/seg/<b64>` links are pointed at the opening page's token when they load (#73).
 - **Deploy**: CI's `build` job uploads the assembled tree as the artifact `site`; `deploy` publishes it with
@@ -549,12 +549,12 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
 
 - **Small libraries, bundled from npm.** `fzstd` (zarr chunk decoding) and the readers of image formats (`geotiff`, `fflate`, `jpeg-js`) are
   `dependencies` in `package.json`, so `package-lock.json` pins them by integrity hash. `scripts/build.mjs` bundles each into
-  `demo/vendor/<name>.js` with `LICENSE-<package>` next to it; the bundles are built like the
+  `packages/app/site/vendor/<name>.js` with `LICENSE-<package>` next to it; the bundles are built like the
   other modules and are not in the repository. To update one, change its version with `npm install --save-exact`, and review what changed
   in the package.
 - **Large runtimes, served by the site.** Pyodide 314.0.8 (core, plus the numpy and scipy wheels: 30.4 MB) and
   onnxruntime-web 1.31.1 for the exported networks (28.9 MB, `ORT_ONNX`; docs/dev/ONNX-BROWSER.md) are too big for the repository. Each file is pinned
-  by size and SHA-256 in `demo/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
+  by size and SHA-256 in `packages/app/site/vendor/runtime.js`. `scripts/assemble_pages.sh` runs `scripts/vendor_runtime.mjs`, which
   downloads them (or reuses `build/vendor-cache`; set `VENDOR_CACHE` to share one), refuses any file that does not match,
   checks that the Pyodide lock entries the page uses are unchanged from the release's `pyodide-lock.json`, and only then
   writes them to `vendor/<name>/<version>/` in the site. Assembling therefore needs node and the network (or a filled cache).
@@ -564,7 +564,7 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   `pyodide.asm.wasm`, and `python_stdlib.zip`) get no Subresource Integrity in the
   browser (the segmentation runtime checks the two onnxruntime-web files itself before it imports the module from its URL): they are checked when the site is assembled, and in the browser they are same-origin files of the deployed site,
   as `ng-hook.js` is, so whoever could change them could change the page that checks them. Each runtime's license text is
-  committed as `demo/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
+  committed as `packages/app/site/vendor/LICENSE-<name>` (the npm packages ship none) and written next to its files as
   `vendor/<name>/<version>/LICENSE`, with a `README.txt` that lists the files and their digests. Code inside them under a
   license of its own gets that text next to it too (`notices` in `runtime.js`): CPython's (PSF), as
   `vendor/pyodide/<version>/LICENSE-cpython`, next to `python_stdlib.zip` (CPython's standard library; #109). CI checks the uploaded
@@ -576,12 +576,12 @@ Nothing the pages run is loaded from a CDN (issue #70, security review M4). Ther
   the pull request; `node scripts/vendor_runtime.mjs --sums <dir>` prints the values for downloaded files.
 
 `scripts/check_remote_code.mjs` keeps it that way: it fails on any module, worker or script loaded from another host, any
-code made from text (next section), and any URL whose host is not on its allowlist, in the served files under `demo/`.
-Vitest runs it (`packages/runtime/test/remote-code.test.ts`), so CI does too. `demo/test/vendor_test.mjs` (CI end-to-end job) checks in
+code made from text (next section), and any URL whose host is not on its allowlist, in the served files under `packages/app/site/`.
+Vitest runs it (`packages/runtime/test/remote-code.test.ts`), so CI does too. `tests/browser/vendor_test.mjs` (CI end-to-end job) checks in
 the browser that Python and onnxruntime-web load from `vendor/`, that one tiny onnxruntime-web session (two nodes) runs on
 the WebAssembly backend with the expected output, that the license files are served (CPython's next to `python_stdlib.zip`), that no request leaves the site except for image data, and that a tampered `pyodide.js` or
 numpy wheel is refused. It runs only the tiny model. A network with real weights runs in CI too, under the final policy:
-`demo/test/onnx_csp_test.mjs` runs `unet3d_tissue` (its Hugging Face weights, cached in CI by their SHA-256) in the
+`tests/browser/onnx_csp_test.mjs` runs `unet3d_tissue` (its Hugging Face weights, cached in CI by their SHA-256) in the
 Neuroglancer page's runtime worker on WASM and on software WebGPU, compares the output with a stored reference, and fails
 on any policy violation (#109; `docs/dev/ONNX-BROWSER.md`).
 
@@ -593,15 +593,15 @@ checks below catch it before that, and catch a string that could reach such a ca
 - **ESLint** (`npm run lint`, `eslint.config.js`). `packages/` gets `no-eval`, `no-new-func`, `no-implied-eval` and the
   typed `@typescript-eslint/no-implied-eval`, with types from `tsconfig.json`. The typed rule accepts a timer argument only
   if its type is a function, so `setTimeout(s)` fails when `s` is a string, and also when it is `any`.
-- **The page sources in `demo/`** (the hand-written modules not yet moved into `packages/`, `demo/vendor/runtime.js`
+- **The page sources in `packages/app/site/`** (the hand-written modules not yet moved into `packages/`, `packages/app/site/vendor/runtime.js`
   included) get the same four rules plus the HTML-sink rules and `no-undef` below, and no other rule: they keep their
-  own style, and Prettier does not format them. TypeScript infers their types from the JavaScript (`tsconfig.demo.json`,
+  own style, and Prettier does not format them. TypeScript infers their types from the JavaScript (`tsconfig.site.json`,
   `allowJs`), so the typed rule works there too. A function parameter with no JSDoc type is `any`, so it is refused as a
   timer argument: pass an arrow function instead. These are not linted:
   - the modules `scripts/build.mjs` writes (first line `// GENERATED by scripts/build.mjs`), which are linted at their
     source;
-  - `demo/test/`;
-  - `demo/ng/`, which is built when the site is assembled and checked by `scripts/check_ng_eval.mjs`.
+  - `tests/browser/`;
+  - `packages/app/site/ng/`, which is built when the site is assembled and checked by `scripts/check_ng_eval.mjs`.
 - **The line scan.** `scripts/check_remote_code.mjs` stays behind ESLint for the served files, generated and vendored ones
   included, and for inline scripts in HTML. It refuses:
   - `eval(`, also through a global object (`window.eval`, `self['eval']`, `globalThis.Function`);
@@ -619,12 +619,12 @@ spellings that rule misses: a sink named in a string or an object key (`Reflect.
 `Object.assign(el, { innerHTML: s })`) and `write()` on any name for a document. Flat config does not merge a rule that two
 entries for the same file set: the later entry replaces it. So `no-restricted-properties` is one list, and each block
 spreads the sink rules together with the code-from-strings rules. Build elements with DOM methods and `textContent`.
-`packages/app/test/html-sinks.test.ts` also scans `demo/` by line, `demo/*.html` included, which ESLint does not lint.
+`packages/app/test/html-sinks.test.ts` also scans `packages/app/site/` by line, `packages/app/site/*.html` included, which ESLint does not lint.
 
 **Undefined names (issue #256).** The page sources also get `no-undef`, in the same entry, with the globals of where each
 file runs, from the `globals` package. A page source gets a page's. The worker entries are the runtime's module worker
-(`demo/runtime-worker.js`), the file reader's (`demo/reader-worker.js`), the chunk unpacker's (`demo/unpack-worker.js`,
-itself a page source, which gets a worker's) and the service worker (`demo/sw.js`, which imports no page source). A
+(`packages/app/site/runtime-worker.js`), the file reader's (`packages/app/site/reader-worker.js`), the chunk unpacker's (`packages/app/site/unpack-worker.js`,
+itself a page source, which gets a worker's) and the service worker (`packages/app/site/sw.js`, which imports no page source). A
 module that an entry imports, directly or through other modules, gets only the names a page and that worker both have
 (no `document`, no `window`, no `importScripts`). `eslint.config.js` follows the imports and turns the missing names off
 for those files. Neuroglancer and Pyodide are read as properties of `window`, which `no-undef` does not check. A finding
@@ -644,7 +644,7 @@ Trusted Types (`require-trusted-types-for 'script'`) would make the browser refu
 script sink, unless a Trusted Types policy made it. The pages do not send it yet, not even report-only:
 
 - Chromium logs each report-only report as a console error (`[Report Only] This document requires 'TrustedHTML'
-  assignment.`). Three e2e suites fail on any console error (`demo/test/runtime_test.mjs`, `viewer_core_test.mjs` and
+  assignment.`). Three e2e suites fail on any console error (`tests/browser/runtime_test.mjs`, `viewer_core_test.mjs` and
   `fresh_link_test.mjs`), so they would need a filter, and every visitor would see these errors.
 - GitHub Pages is a static host with nowhere to send reports, so they would reach only someone with developer tools open.
 
@@ -654,10 +654,10 @@ vendor suites, in Chromium, in December 2026. These sinks were reported, apart f
 
 | # | document | sink | whose | plan |
 | --- | --- | --- | --- | --- |
-| 1 | shell | `innerHTML = ''` to empty a `<select>` (`demo/shell.js`) | ours | `replaceChildren()`; removed by #91 |
-| 2 | shell | `innerHTML` for the depth-band legend swatch (`demo/shell.js`) | ours | build the element; removed by #91 |
-| 3 | Neuroglancer | `innerHTML` for the model box (`demo/ng-hook.js`) | ours | build the elements; removed by #91 |
-| 4 | both | `navigator.serviceWorker.register(url)` (`demo/shell.js`, `registerVolumeWorker`) | ours | named policy, below |
+| 1 | shell | `innerHTML = ''` to empty a `<select>` (`packages/app/site/shell.js`) | ours | `replaceChildren()`; removed by #91 |
+| 2 | shell | `innerHTML` for the depth-band legend swatch (`packages/app/site/shell.js`) | ours | build the element; removed by #91 |
+| 3 | Neuroglancer | `innerHTML` for the model box (`packages/app/site/ng-hook.js`) | ours | build the elements; removed by #91 |
+| 4 | both | `navigator.serviceWorker.register(url)` (`packages/app/site/shell.js`, `registerVolumeWorker`) | ours | named policy, below |
 | 5 | Neuroglancer | `new Worker(url)` for `runtime-worker.js` (`packages/runtime/src/runtime.ts`) | ours | named policy, below |
 | 6 | Neuroglancer | `innerHTML` with SVG icon markup | Neuroglancer | `default` policy, below, or an upstream change |
 | 7 | Neuroglancer | `new Worker(url)` for its chunk worker under `ng/` | Neuroglancer | `default` policy, below |
@@ -680,14 +680,14 @@ The plan for enforcing it:
 
 To repeat the measurement, add `'Content-Security-Policy-Report-Only': "require-trusted-types-for 'script'"` to
 `documentHeaders` in `packages/core/src/csp.ts` and run `npm run build`. Then run the e2e suites and collect the
-`securitypolicyviolation` events whose `disposition` is `report` (`demo/test/csp_watch.mjs` counts every event as a
+`securitypolicyviolation` events whose `disposition` is `report` (`tests/browser/csp_watch.mjs` counts every event as a
 violation, so it needs that distinction first).
 
 ## Content Security Policy, framing and referrer policy
 
 GitHub Pages cannot set response headers, so the pages protect themselves in three layers (issue #71, security review M5).
-The policies are built in one place, `packages/core/src/csp.ts` (generated into `demo/csp.js` for the pages and
-`scripts/inject_csp.mjs`; the service worker's source, `packages/core/src/sw.ts`, imports it, so `demo/sw.js` carries it):
+The policies are built in one place, `packages/core/src/csp.ts` (generated into `packages/app/site/csp.js` for the pages and
+`scripts/inject_csp.mjs`; the service worker's source, `packages/core/src/sw.ts`, imports it, so `packages/app/site/sw.js` carries it):
 
 | | shell (`index.html`) | Neuroglancer page (`ng/index.html`) | worker scripts |
 | --- | --- | --- | --- |
@@ -701,11 +701,11 @@ WebGPU on the software adapter of the tests) run without it, served by the site 
 build, whose workers made code from strings until it was patched (issue #94, next section).
 
 1. **`<meta>` elements.** The policy and `<meta name="referrer" content="strict-origin-when-cross-origin">` are the first
-   elements of the `<head>` of `demo/index.html` (`packages/core/test/csp.test.ts` checks they match `csp.ts`) and of
+   elements of the `<head>` of `packages/app/site/index.html` (`packages/core/test/csp.test.ts` checks they match `csp.ts`) and of
    `ng/index.html` (`scripts/assemble_pages.sh` runs `scripts/inject_csp.mjs` on Neuroglancer's page). They apply from the
    first visit. A `<meta>` policy cannot carry `frame-ancestors`, `report-uri`/`report-to` or `sandbox`, has no
    report-only mode, and does not reach a worker loaded by URL, which takes its policy from its own response.
-2. **Headers from the service worker.** For the responses it serves, `demo/sw.js` adds the policy with
+2. **Headers from the service worker.** For the responses it serves, `packages/app/site/sw.js` adds the policy with
    `frame-ancestors 'self'`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy` and
    `X-Content-Type-Options: nosniff` to the two documents, and the worker policy and `nosniff` to worker scripts
    (`headersFor`, `withHeaders`). A service worker only sees requests from pages it controls: not the first visit, not a
@@ -740,9 +740,9 @@ has to pick one before step 1 of #66 starts:
 Until then the policies stay as above: the Neuroglancer page admits no frame.
 
 Tests: `packages/core/test/csp.test.ts` (the policies, the `<meta>` elements, which responses get which headers, the frame
-check, and the generated `demo/sw.js` run against a fake worker scope); `demo/test/csp_watch.mjs`, used by the end-to-end
+check, and the generated `packages/app/site/sw.js` run against a fake worker scope); `tests/browser/csp_watch.mjs`, used by the end-to-end
 tests, collects every `securitypolicyviolation` (documents, frames, workers) and the browser's console messages, and the
-tests fail on any; `demo/test/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
+tests fail on any; `tests/browser/csp_test.mjs` checks the headers on a repeat visit (the worker policy without
 `'unsafe-eval'`), that Neuroglancer still shows image and segmentation chunks under it, with segmentation chunks transcoded
 to compressed segmentation in its worker, that the Neuroglancer page can make an annotation layer with properties of
 every type (whose serializers it builds as it makes the layer), that injected or remote scripts and requests to other
@@ -847,7 +847,7 @@ it was made.
   cut off and gives arbitrary values for it (upstream behavior), so in a browser without JPEG XL such a chunk can show as
   noise. Put the `crc32c` codec after the image codec to have damage found in every browser. The patch makes Neuroglancer
   compare that checksum, which the pinned source only removes, and with it the checksum of a shard's index.
-- `demo/test/jpegxl_test.mjs` opens small made-up stores (`demo/test/jpegxl/`) in the assembled site under its policy and
+- `tests/browser/jpegxl_test.mjs` opens small made-up stores (`tests/browser/jpegxl/`) in the assembled site under its policy and
   compares every value it reads, with the browser's decoder and with the WebAssembly one, and checks what is refused.
 
 When the pin has the codec (google/neuroglancer pull request 1082), keep only what is missing there.
@@ -856,11 +856,11 @@ When the pin has the codec (google/neuroglancer pull request 1082), keep only wh
 
 ```bash
 npm ci --ignore-scripts      # tools pinned in package-lock.json: TypeScript, esbuild, ESLint, Prettier, Vitest (+ Playwright)
-npm run build                # packages/* -> demo/*.js (not in the repository; the commands below need it)
+npm run build                # packages/* -> packages/app/site/*.js (not in the repository; the commands below need it)
 npm run typecheck            # tsc --noEmit over packages, tests and legacy declarations
-npm run lint                 # syntax of the scripts in demo/, ESLint (max line 160), Prettier check; `npm run format` rewrites
+npm run lint                 # syntax of the scripts in packages/app/site/ and tests/browser/, ESLint (max line 160), Prettier check; `npm run format` rewrites
 npm test                     # Vitest unit tests (packages/*/test)
-node demo/test/registry_test.mjs                              # pilot node tests still run on the generated modules
+node tests/browser/registry_test.mjs                              # pilot node tests still run on the generated modules
 bash scripts/assemble_pages.sh /tmp/site && python -m http.server -d /tmp/site 8000   # the site as deployed (downloads the pinned runtimes once)
 ```
 
@@ -887,7 +887,7 @@ such as `<scratch>/...` instead of your scratch or home directory, and name the 
 `tests/test_no_personal_paths.py` fails CI on cluster or home paths, node names and PI partitions (`pi_<name>`) in tracked
 files, including the text chunks of PNG images and the comment and APPn segments of JPEG images; run the same check
 before you commit with `python scripts/check_no_personal_paths.py` (optionally with the staged file names, from a git
-pre-commit hook). Provenance records `pi_*` in place of a PI partition (`allineate.slurm.public_partition`; issue #100).
+pre-commit hook). Provenance records `pi_*` in place of a PI partition (`anyzoom.checks.slurm.public_partition`; issue #100).
 
 User names are not in that check by default: a list of them in this public repository would publish the very names it
 is meant to keep out. Put your own list in `PERSONAL_NAMES` (names separated by commas) or in a file named by

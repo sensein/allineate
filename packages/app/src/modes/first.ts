@@ -1,4 +1,4 @@
-// The layout the app page starts in (issue #367). demo/start.js draws it before the first paint, from the address and what this
+// The layout the app page starts in (issue #367). packages/app/site/start.js draws it before the first paint, from the address and what this
 // browser keeps, and the modes code starts in the same one: on the way in, the page shows no other mode and not the old sidebar.
 // Pure but for `drawFirst`; light, as start.js is a script in the head.
 import { hashValue, readLinkedView } from '../../../core/src/shared-view.js';
@@ -127,13 +127,13 @@ export function safeLayout(search: string, hash: string, again?: 'view' | 'brows
 
 /** how long the page waits for the styles of the modes before it says that a part of it did not load (#426) */
 export const CSS_SLOW = 15000;
-/** what the page says then; it needs no styles of the modes (demo/index.html) */
+/** what the page says then; it needs no styles of the modes (packages/app/site/index.html) */
 export const CSS_NOTE = 'A part of this page did not load. Check the connection, then try again.';
 
 /**
- * The styles of the modes (demo/modes.css): one wait for the whole page (#426). start.js asks for them while the head is read, so
+ * The styles of the modes (packages/app/site/modes.css): one wait for the whole page (#426). start.js asks for them while the head is read, so
  * the app's page is not drawn before they are there; the front page asks when it shows the app (its own link has no address
- * until then); the modes code waits for the same file. Nothing of the app's page shows while they are waited for: demo/index.html
+ * until then); the modes code waits for the same file. Nothing of the app's page shows while they are waited for: packages/app/site/index.html
  * hides it while `data-hw-css` is "wait". When they take longer than `slow` ms, cannot be loaded, or what comes is not CSS, the
  * page says so with a button that loads it again. They are still waited for, and when they come the page goes on by itself. The
  * pages of one tab share the wait through the document: `data-hw-css` on <html> ("wait", "ok") and the event "hw-css" when they
@@ -210,7 +210,10 @@ function say(retry = () => location.reload(), script = false): void {
   again.focus(); // the one thing to do; on the front page, the button would be many Tabs away
 }
 
-/** lay the page out in it: demo/modes.css draws each mode from these, before the modes code is there; until then the page says what loads (#422) */
+/**
+ * lay the page out in it: packages/app/site/modes.css draws each mode from these, before the modes code is there; until then the page
+ * says what loads (#422)
+ */
 export function drawFirst(body: HTMLElement, l: FirstLayout): void {
   body.classList.add('hw-modes');
   Object.assign(body.dataset, { hwMode: l.mode, hwExplore: l.explore, hwList: l.list, hwReview: l.review });

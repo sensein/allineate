@@ -35,6 +35,7 @@ import {
   parseVersion,
   validateLabelDoc,
   validateManifest,
+  wontOpen,
   writeProject,
   writeZip,
   parseJsonText,
@@ -73,7 +74,9 @@ const LABELS_TEXT = fs.readFileSync(FIX('labels-small.json'), 'utf8');
 const NG = readJson<ViewState>('ng-state.json');
 const UI = readJson<Record<string, unknown>>('ui.json');
 const SCHEMA = JSON.parse(fs.readFileSync(new URL('../schema/project-1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
-const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../demo/assets.json', import.meta.url), 'utf8')) as { zarr: string }[];
+const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/assets.json', import.meta.url), 'utf8')) as {
+  zarr: string;
+}[];
 const CREATED = '2026-12-16T12:00:00Z';
 const EDITOR = "print('editor code: never run on load')\n";
 
@@ -957,6 +960,19 @@ describe('label files: caps before anything is decoded (security review F12, #77
       /opens up to 256 MB\. The labels of each person add to it, so a file merged from fewer people can be opened$/,
     );
   });
+
+  it('what this page would not open again is said when it is saved, and the save goes on', async () => {
+    const { report, bytes } = await writeProject(input());
+    expect(report.labelBytes).toBe(labelDocBytes(LABELS));
+    expect(report.json).toBeGreaterThan(100);
+    expect(wontOpen({ ...report, file: bytes.length })).toBeNull();
+    expect(wontOpen({ labelBytes: 256 * 2 ** 20 })).toBeNull(); // at the cap, as the reader
+    expect(wontOpen({ labelBytes: 256 * 2 ** 20 + 1 })).toMatch(
+      /^This page cannot open the file again: its labels take 257 MB, and this page opens up to 256 MB\./,
+    );
+    expect(wontOpen({ labelBytes: 1, json: 65 * 2 ** 20 })).toMatch(/its label document has 65 MB/);
+    expect(wontOpen({ labelBytes: 1, file: 600 * 2 ** 20 })).toMatch(/it has 600 MB/);
+  });
   it('applies the same caps to label documents inside project files', async () => {
     const good = (await writeProject(input())).bytes;
     await expect(readProject(good, { limits: { provenance: 1 } })).rejects.toThrow(/labels\[trace\]\.provenance: 2 records \(limit 1\)/);
@@ -1062,7 +1078,7 @@ describe('project file: the run of a network, and one of a model that is gone (#
   const runs = (f: string) =>
     JSON.parse(fs.readFileSync(new URL(`../../runtime/test/fixtures/run-params/${f}`, import.meta.url), 'utf8')) as unknown;
   const RUNS = ['retired', 'onnx'].map((n) => [n, runs(`${n}.json`) as Record<string, unknown>] as const);
-  const siteReg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as {
+  const siteReg = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8')) as {
     models: RunModelEntry[];
   };
   const registry = registryMap([...siteReg.models, ...(core('registry-onnx.json') as { models: RunModelEntry[] }).models]);

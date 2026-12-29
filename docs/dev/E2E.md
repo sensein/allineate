@@ -1,6 +1,6 @@
 # End-to-end tests: where they run and how to run them
 
-Issue #5. The end-to-end tests are the `demo/test/*_test.mjs` scripts: each drives the assembled site in headless Chromium
+Issue #5. The end-to-end tests are the `tests/browser/*_test.mjs` scripts: each drives the assembled site in headless Chromium
 through Playwright, with software WebGPU (SwiftShader), and exits nonzero on a failure. They run in four places.
 
 | Where | What runs | Command |
@@ -42,16 +42,16 @@ Options: `--site DIR` (an assembled tree, skips assembly), `--ng-dist DIR` (defa
 built from the pinned commit if missing), `--out DIR` (default: a new directory under `$TMPDIR`; never inside the
 checkout), `--timeout SEC` per test (default 2400), `--keep-site`.
 
-In CI each test step has a time limit of its own (issue #95): every e2e shard preloads `demo/test/watchdog.mjs` into every
-node process (`NODE_OPTIONS=--import=...`), which stops a `demo/test/*_test.mjs` still running after `E2E_TEST_MINUTES`
+In CI each test step has a time limit of its own (issue #95): every e2e shard preloads `tests/browser/watchdog.mjs` into every
+node process (`NODE_OPTIONS=--import=...`), which stops a `tests/browser/*_test.mjs` still running after `E2E_TEST_MINUTES`
 (default 20, 12 for the runtime test; 0 turns it off) with exit status 124 and a line naming the test. A test that hangs
 late in its shard is stopped earlier, 28 minutes after the shard began (`E2E_JOB_ENDS`): the job itself ends after 30, and
 would not say which test it was. With `scripts/e2e.sh --shard`, `E2E_TEST_MINUTES` set by hand wins over the value in `ci.yml`.
 To use it outside CI:
-`NODE_OPTIONS=--import=$PWD/demo/test/watchdog.mjs node demo/test/smoke_test.mjs`. The `js` job runs its self-test,
-`demo/test/watchdog_test.mjs` (no browser, seconds).
+`NODE_OPTIONS=--import=$PWD/tests/browser/watchdog.mjs node tests/browser/smoke_test.mjs`. The `js` job runs its self-test,
+`tests/browser/watchdog_test.mjs` (no browser, seconds).
 
-The same preload puts a time limit on every Playwright call (`demo/test/guard.mjs`, issue #184): `page.evaluate`,
+The same preload puts a time limit on every Playwright call (`tests/browser/guard.mjs`, issue #184): `page.evaluate`,
 `frame.evaluate`, clicks, mouse and keyboard, screenshots, `waitForFunction` and the rest, and closing a page, context or
 browser. `E2E_CALL_TIMEOUT_S` (default 90) is the limit; a call with a `timeout` option of its own keeps it plus 10 s.
 Calls that legitimately take minutes (Python and model runs, Pyodide / onnxruntime first loads, dynamic `import()`; the
@@ -70,7 +70,7 @@ its log names an `E2E-TIMEOUT` and no check failed for another reason (a `RETRIE
 `$GITHUB_STEP_SUMMARY`, a `retried` column in `summary.tsv` and the final count). Never retried: a check that failed for another
 reason, exit 124 / 137, a `STOPPED` line (the watchdog), a timeout that was swallowed and then followed by another error.
 `E2E_RETRY=0` turns the retry off; `live-check.yml` sets it, so a hang on the deployed site is reported as it is. Self-tests: the `js` job's
-`watchdog_test.mjs` (a stand-in class) and, with a real Chromium, `node demo/test/guard_selftest.mjs`.
+`watchdog_test.mjs` (a stand-in class) and, with a real Chromium, `node tests/browser/guard_selftest.mjs`.
 
 The output directory holds `<test>.log`, `<test>/` (screenshots), `<test>.json` (check results, for tests that write one)
 and `summary.tsv` (test, PASS / FAIL / TIMEOUT, exit code, seconds, class). Tests are found by glob, so a new test runs
@@ -84,14 +84,14 @@ without editing the script. Each test gets these variables, and the rest of the 
 | `PORT` | a port for the test's own server, distinct per test and per Slurm job |
 | `SHOT_DIR` | the test's screenshot directory |
 | `RESULT_JSON` | where to write `{"checks": [{"name": ..., "ok": ...}]}`: check names and results only, never page output |
-| `DEMO_ROOT` | `demo/` of the checkout (for tests that serve the modules directly) |
+| `DEMO_ROOT` | `packages/app/site/` of the checkout (for tests that serve the modules directly) |
 
 ## Adding a test
 
-1. Name it `demo/test/<name>_test.mjs`; read `SITE` and `PORT`, write screenshots to `SHOT_DIR`, exit nonzero on a failure.
-2. Either add a step to the `e2e_shards` job in `.github/workflows/ci.yml` (`run: node demo/test/<name>_test.mjs`, with
+1. Name it `tests/browser/<name>_test.mjs`; read `SITE` and `PORT`, write screenshots to `SHOT_DIR`, exit nonzero on a failure.
+2. Either add a step to the `e2e_shards` job in `.github/workflows/ci.yml` (`run: node tests/browser/<name>_test.mjs`, with
    `if: matrix.shard == <k>`: pick the shard that took the least time in a recent run), or add a line
-   `<name> <reason>` to `demo/test/slurm-only.txt` (too slow for CI, needs a GPU, needs network access CI lacks, ...). A
+   `<name> <reason>` to `tests/browser/slurm-only.txt` (too slow for CI, needs a GPU, needs network access CI lacks, ...). A
    reason that starts with `manual:` marks a diagnostic without a pass/fail verdict: `scripts/e2e.sh` runs it only with
    `--all` or `--only`.
 3. `tests/test_e2e_coverage.py` (in the Python CI job) fails until the test is in exactly one of the two places, and checks
@@ -102,9 +102,9 @@ without editing the script. Each test gets these variables, and the rest of the 
    and write `RESULT_JSON`, so a failure issue can name the failing checks.
 
 The tests listed as manual today are `py_bridge` (it prints results for a person to read) and `onnx_parity` (the U-Net export against PyTorch, issue #15: the weights
-are on Hugging Face, but the PyTorch references are not hosted). The reasons are in `demo/test/slurm-only.txt`. `ng_link`,
+are on Hugging Face, but the PyTorch references are not hosted). The reasons are in `tests/browser/slurm-only.txt`. `ng_link`,
 whose pilot `viewer.html` was gone, was deleted with the pilot archive (#7). `onnx_csp` runs in CI since #109, against a
-small committed reference (`demo/test/onnx_csp/`); it gets the U-Net's weights from `WEIGHTS` (a directory holding the
+small committed reference (`tests/browser/onnx_csp/`); it gets the U-Net's weights from `WEIGHTS` (a directory holding the
 registry's files; CI restores it from its cache, keyed by the file's SHA-256), and without it downloads them once into
 `build/weights-cache` (`WEIGHTS_CACHE`) with Node, checked by size and SHA-256 (`scripts/fetch_weights.mjs`), so it also
 runs where headless Chromium cannot reach the Hub.
@@ -112,13 +112,13 @@ runs where headless Chromium cannot reach the Hub.
 ## Lists of the archive
 
 Issue #414. For the note on missing parts, the page asks the data archive for one list of files for each strip. In the browser tests these lists
-come from a record, `demo/test/archive_lists.json`: `watchCsp` sees to it, and a test without it calls `recordedLists(browser)`
-(`demo/test/archive_lists.mjs`). Image data and what describes them still come from the archive.
+come from a record, `tests/browser/archive_lists.json`: `watchCsp` sees to it, and a test without it calls `recordedLists(browser)`
+(`tests/browser/archive_lists.mjs`). Image data and what describes them still come from the archive.
 
 - **A test opens a strip that is not in the record:** the archive is asked, and the last lines of the test (`LISTS ...`) name the strip and
   the command that records it.
 - **Every night** `archive_lists_test.mjs` compares the record with the archive. If it finds a difference, look at the archive first. Write
-  the record again only when a person agrees that the archive has changed: `node demo/test/archive_lists_test.mjs --write`.
+  the record again only when a person agrees that the archive has changed: `node tests/browser/archive_lists_test.mjs --write`.
 
 ## Shards
 

@@ -1,5 +1,5 @@
-// From the stack of all slabs over the MRI to one slab, and back (issue #267). demo/stack-slabs.json says where each slab lies in the
-// stack, demo/slab-places.json how the files of a slab lie in the MRI. Pure.
+// From the stack of all slabs over the MRI to one slab, and back (issue #267). packages/app/site/stack-slabs.json says where each slab lies in the
+// stack, packages/app/site/slab-places.json how the files of a slab lie in the MRI. Pure.
 import { apply, inverse, isPlaced, placeOf, type Affine, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 export interface StackSlabs {

@@ -244,7 +244,7 @@ def test_common_grid_takes_the_finest_level_and_the_union_extent():
 
 def _page_level(level, base=(131, 475, 963), first=3):
     """A level of a volume as the page writes it: each level half the size of the one before, rounded up, and the center of the
-    first voxel as origin (demo/trace-ui.js, volumeDict)."""
+    first voxel as origin (packages/app/site/trace-ui.js, volumeDict)."""
     f = 2 ** (level - first)
     size = (2.5 * f, 1.8 * f, 1.8 * f)
     off = (100.0, -36.0, 0.0)  # where a slab begins in the volume
@@ -579,18 +579,13 @@ def test_training_does_not_weight_unaccepted_consensus_as_truth(merged):
     assert (cls == C("cortex")).any() and np.all(w[cls == C("cortex")] == 1.0)
 
 
-def test_truth_from_documents_takes_only_the_accepted_set(merged):
-    A = pytest.importorskip("allineate.evaluate.accuracy", reason="allineate.evaluate (main, #46) is not under this branch yet")
-    from types import SimpleNamespace
-
+def test_only_the_accepted_set_is_truth(merged):
     doc = merged.doc
-    views = {doc.volume.snapshot_id: SimpleNamespace(id=doc.volume.snapshot_id, volume=np.zeros(doc.volume.shape))}
     for name in ("regions__candidate", "regions__bob"):
         with pytest.raises(L.SchemaError, match="never evaluation truth"):
-            A.truth_from_documents([doc], views, name)
+            L.evaluation_labels(doc, name, strict=True)
     M.accept(merged, "regions", reviewer="erin", date=DATE)
-    (item,) = A.truth_from_documents([doc], views, "regions")
-    assert (item.truth[0, 0:4, 0:4] == C("cortex")).all()
+    assert (L.evaluation_labels(doc, "regions", strict=True)[0, 0:4, 0:4] == C("cortex")).all()
 
 
 def test_more_provenance_records_than_uint16_holds_is_a_clear_error(monkeypatch):

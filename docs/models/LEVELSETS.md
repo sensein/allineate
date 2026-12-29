@@ -1,8 +1,12 @@
 # Level sets and laminar depth for tissue and layers (issue #156)
 
+> The programs that made these numbers (the benchmark, its figures, and its command line) left with the snapshot bank and are no longer in this repository. They are in its
+> [history up to commit `0897a222`](https://github.com/sensein/allineate/tree/0897a222972931e7e2b89e2909b82ee2ffa35f4a/src/allineate/levelsets), and the commands below work there.
+> The level sets themselves are in `src/allineate/levelsets/`.
+
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
-Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](USE-CASES.md)). A proof
+Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](https://github.com/sensein/anyzoom/blob/main/docs/checks-use-cases.md)). A proof
 of concept: tissue and white-matter probabilities become level sets (pial and white-matter boundaries), and the
 gray matter between them gets a cortical depth (equidistant and equivolume) and discrete layers. The method is scored
 for accuracy on curved-cortex phantoms with known equivolume layers, and for consistency against the current heads
@@ -62,7 +66,7 @@ white-matter boundary, and is defined only in the gray matter and only when both
    (region force plus mean-curvature smoothing), re-initialized every 5 steps. Missing voxels of masked cases start
    from the probability interpolated from the observed voxels on both sides (normalized Gaussian interpolation) and
    carry p = 0.5, so only curvature moves the boundary there (gap fill).
-3. **White matter** (`bench.wm_probability`): the bank's gray/white rule made soft (a logistic of a quarter of the
+3. **White matter** (`depth.wm_probability`): the bank's gray/white rule made soft (a logistic of a quarter of the
    robust half-range), times P(tissue); level set as in 1-2, then **nested** inside the tissue
    (`phi_wm >= phi_pial`, CRUISE's constraint).
 4. **Depth.** Equidistant: `d_pial / (d_pial + d_wm)` with Euclidean distances. Equivolume (`core.depth_equivolume`):
@@ -255,7 +259,7 @@ Neuroglancer links for the production site (stitched-slab mode, centred on the b
 - b: [cortex, level 6](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A12%7D%7D)
 - c: [cortex, level 5 zoom](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A6%7D%7D)
 
-They were built from the app's link format (`demo/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
+They were built from the app's link format (`packages/app/site/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
 `crossSectionScale` in `ng`, merged over the state the app builds) and were not opened in a browser. In slab mode
 the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip translation: z 312000 um, y 0, x 0).
 If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel

@@ -17,8 +17,8 @@ import {
 } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
-const reg = read<Registry>('demo/models/registry.json');
-const schema = read<JsonSchema>('demo/models/registry.schema.json');
+const reg = read<Registry>('packages/app/site/models/registry.json');
+const schema = read<JsonSchema>('packages/app/site/models/registry.schema.json');
 const mutated = (mut: (r: Registry) => void) => {
   const r = structuredClone(reg);
   mut(r);

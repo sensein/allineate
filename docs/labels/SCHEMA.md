@@ -68,6 +68,10 @@ longer names (issue #130).
   Every labelled voxel has a provenance id, and unlabelled voxels have none (checked by `validate_deep`).
 - **Instance** sets: `labels` is a uint32 array of instance ids; an *instance table* maps each id to
   `{"class": name, "prov": id}`. Background, unknown and ignore regions in instance sets are instances of those classes.
+  The nuclei that a model found and a person kept as a whole in Annotate (issue #681) are instances of the task `cells` with one provenance record:
+  source `pseudo`, tool `allineate.run`, the model as the version, and in `params` what a shape's `properties.params.run` has (below), with `objects` (how many),
+  `covered_mm2` (the area of the image that the model looked at), `planes`, and `objects_left_out` when some were not kept. The page shows all instances of one record and one class as
+  one entry. It has no entry of its own in the file, so the format is as before, and each nucleus has a number by which it can be corrected later.
 
 ## Ignore regions
 
@@ -219,7 +223,7 @@ be renamed, recolored and deleted. A color is the color of a label: the viewer g
 a shape that only took its label's new color records nothing. Annotations nobody edited are written unchanged, in the
 order of the file.
 
-To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, demo/py/ng_prelude.py): it fills every
+To change a loaded shape's voxels, the viewer splits its label set (`ng.trace.load`, packages/app/site/py/ng_prelude.py): it fills every
 filled shape of the set again from its rings (the default fill, as a shared link does; a polygon with `fill: false` marks
 nothing), and paints them in the order they were drawn (`created`; shapes without it in the order of the file) over the
 voxels no shape covers. Only when that gives the set back exactly, labels and provenance, are a shape's own voxels known;
@@ -615,7 +619,7 @@ do. Inter-annotator agreement is computed from the author sets (design step M2, 
 
 How `allineate.labels` enforces this:
 
-- `evaluation_labels(..., strict=True)`, the gold-set gate that `allineate.evaluate.accuracy.truth_from_documents` uses,
+- `evaluation_labels(..., strict=True)`, the gold-set gate for expert labels (`anyzoom.checks` reads truth files that can be written from it),
   refuses a label set whose name contains `__` (`is_merge_set_name`) and
   any voxel whose provenance is a `consensus` record with a `params.status` other than `"accepted"`. A consensus
   record without `params.status` counts as not accepted. Without `strict`, unaccepted consensus voxels become 0 (not evaluated), as

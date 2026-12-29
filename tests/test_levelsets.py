@@ -5,7 +5,7 @@ import os
 import numpy as np
 import pytest
 
-from allineate.levelsets import bench as B
+from allineate.levelsets import depth as B
 from allineate.levelsets import core as L
 from allineate.levelsets import phantom as PH
 from allineate.levelsets import tools as TL
@@ -204,7 +204,24 @@ def test_cbstools_layering_runs():
 
 def test_no_personal_paths_in_pipeline_scripts():
     here = os.path.join(os.path.dirname(__file__), "..", "pipelines", "levelsets")
-    for n in ("build_tools.sh", "run.sh"):
+    for n in ("build_tools.sh",):
         with open(os.path.join(here, n)) as f:
             s = f.read()
         assert ("/" + "orcd/") not in s and ("/" + "home/") not in s
+
+
+def test_depth_maps_ask_the_outside_tools_for_six_layers(monkeypatch):
+    from allineate.levelsets import depth as DP
+    asked = []
+
+    def tool(po, pw, sp, n):
+        asked.append(n)
+        return np.zeros_like(po)
+
+    for name in ("laynii", "cbstools"):
+        monkeypatch.setattr(DP.TL, f"{name}_available", lambda: True)
+    monkeypatch.setattr(DP.TL, "laynii_layers", tool)
+    monkeypatch.setattr(DP.TL, "cbstools_layering", tool)
+    x = np.broadcast_to(np.arange(24.0), (6, 24, 24))
+    out = DP.depth_maps(x - 20, x - 8, (1.0, 1.0, 1.0))
+    assert asked == [6, 6] and {"laynii_equivol", "cbstools_volume"} <= set(out)

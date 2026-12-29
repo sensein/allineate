@@ -12,6 +12,7 @@ For a person, or an AI assistant that runs the scripts, with a new dataset. Two 
 | this page | the map, 1 (look at the data), 8 (open in allineate), stop points, gaps |
 | [convert.md](convert.md) | 2, with a test that takes a minute |
 | [slabs.md](slabs.md) | 3 to 6 for thick slabs |
+| [label-stores.md](label-stores.md) | 5 and 7: how label files are laid out and named |
 | [sections.md](sections.md) | 3 to 6 for thin sections |
 | [publish.md](publish.md) | 7, files for BIDS and DANDI |
 
@@ -21,7 +22,7 @@ Commands marked **not run for this guide** are copied from the scripts and their
 
 Stop and ask a person at each of these. No agent, script or passing check can say yes for them.
 
-1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53. For DANDI:001278 they are Hb1 and Ha1, which anyzoom holds out. Other projects can have more: ask.
+1. **Held-out data stay closed.** Get the list before you open anything, and check every file pattern against it. Do not look at, fit to or tune on these images. For 000108 they are samples 155 to 157 of MITU01 and the donor SChmi53. For DANDI:001278 they are Hb1 and Ha1, which anyzoom holds out. For DANDI:000026 they are the 12 test donors of the anyzoom set `cortical_layers`. The labels of the MRI of MITU01 may be shown, but not used to train, to tune, or to place slabs. Other projects can have more: ask.
 2. **Missing data are recorded, not repaired.** Write down which images are missing and where. Do not fill or stretch tissue over a gap.
 3. **Agreement is not accuracy.** A good match with a template, another stain or another program shows only that they agree. Accuracy needs a known answer (such as a shift you made yourself) or points set by a person who knows the anatomy. Always say which one you have. No anatomist has checked the places or labels of the two examples yet.
 4. **Pictures go to a person before an upload.** Each has a scale bar with its length, names its stain, and shows the whole tissue. For labels, give a full viewer that can zoom, not only crops.
@@ -73,7 +74,7 @@ New image files are OME-Zarr 0.6. Names and side files follow BIDS, with its own
 | **6. Overview and links** | | | | |
 | 6a Volume of all slabs | A `align/build_all.py`, `joint/overview.py`, [`scripts/scenes/pieces.py`](../../scripts/scenes/README.md), `stack_volume.py` | slabs, matrices → volume | Trials | the public volumes were made with earlier versions of `pieces.py` and `stack_volume.py`, which now have settings. `pieces.py` needs two tables that are not public yet |
 | 6b Point in a slab ↔ in the MRI | A `src/allineate/section_transform.py`, `places.py` | matrix, point → point | General | library |
-| 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `demo/stack-slabs.json` |
+| 6c Tables for these links | A `slab_places.py`, `photo_places.py`, `build_positions.py` | matrices → JSON | Settings | samples of MITU01. No script in the repo writes `packages/app/site/stack-slabs.json` |
 | 6d Volume of all sections | M `atlas/vol3d.py` | sections → volume for the fit | Settings | left-out section; not published |
 | **7. BIDS and DANDI** | | | | |
 | 7a Names, side files, tables | M `bids/make_bids.py`, `atlas/dataset21.py` | stores, tables → study | Settings | subject, stains, names, authors, texts |
@@ -116,7 +117,7 @@ For other formats, make the same table by hand: path, bytes, SHA-256, width, hei
 python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'derivatives/sub-Hb2/*_XPCT.ome.zarr' --out trial
 ```
 
-This wrote four entries with small pictures into `trial/` when it was run for this guide. Without `--out` it writes into `demo/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
+This wrote four entries with small pictures into `trial/` when it was run for this guide. Without `--out` it writes into `datasets/collections/`. Use your dandiset, stain and pattern. The script opens every image that matches, so name the subjects in the pattern, and check it against the held-out list first. Then follow [Adding a dataset](../dev/GUIDE.md#adding-a-dataset). Look at each small picture: is the tissue there, and does the scale bar fit?
 
 ## Gaps
 

@@ -10,10 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 300_000
 LARGER = {  # path: its own limit in bytes
-    "bank-manifests/v1/contact-sheet-sample.html": 2_200_000,  # sample of the image bank, with its pictures
-    "bank-manifests/v1/public-sample.npz": 1_610_000,          # sample of the image bank, read by tests
     "uv.lock": 1_000_000,                                      # pinned Python packages, written by uv
-    "demo/assets.json": 800_000,                               # list of the files of DANDI:000108, written by a script
+    "packages/app/site/assets.json": 800_000,                  # list of the files of DANDI:000108, written by a script
     "docs/models/runs/stack/measured_on.json": 510_000,        # measured places of the slabs
     "docs/models/runs/stack/slabs.json": 400_000,              # places of the slabs; public label files name it
     "docs/models/runs/alignment/transforms.json": 440_000,     # transforms from photo to slab

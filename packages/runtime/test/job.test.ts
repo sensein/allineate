@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { backendOf, describeJob, modelOf, tileKeyPrefix, type RegistryLike, type SegParams } from '../src/index.js';
 
-const reg = JSON.parse(fs.readFileSync(new URL('../../../demo/models/registry.json', import.meta.url), 'utf8')) as RegistryLike;
+const reg = JSON.parse(
+  fs.readFileSync(new URL('../../../packages/app/site/models/registry.json', import.meta.url), 'utf8'),
+) as RegistryLike;
 const src = { ids: ['a1b2', 'c3d4'], virtual: true };
 
 /** run parameters exactly as ng-hook.js builds them */

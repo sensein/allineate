@@ -1,6 +1,6 @@
 # 3-D U-Net baseline with domain randomization (`unet3d_baseline`)
 
-**Status: draft (issue #12), revised after the review of PR #47.** The viewer registry (`demo/models/registry.json`)
+**Status: draft (issue #12), revised after the review of PR #47.** The viewer registry (`packages/app/site/models/registry.json`)
 lists this network's two heads as experimental entries, `unet3d_tissue` and `unet3d_nuclei` (browser path, #15), whose
 cards `scripts/model_gates/report.py` generates. No registry gate has been run. They are drafts that agree with
 rule-made labels, for annotators to correct, not results. This hand-written card holds the network's full record.
@@ -22,10 +22,10 @@ with paths relative to `${REPO}` / `${ALLINEATE_WORK}` and no host names.
 | field | value |
 |---|---|
 | task | tissue (semantic) and nuclei (semantic foreground + distance-to-boundary for instances); a view-level stratum head (`cls`) is trained along with them |
-| architecture | nnU-Net-style 3-D U-Net (`allineate.evaluate.unet.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
+| architecture | nnU-Net-style 3-D U-Net (`anyzoom.checks.unet.UNet3D`, width 16, 5 stages, 5,549,947 parameters), instance norm (`model.norm: instance`), no voxel-size input |
 | input | 1 channel (z, y, x), normalized per acquisition; see [Input](#input) |
 | outputs | `tissue_prob` (z, y, x); `nuclei_prob` (z, y, x); `nuclei_dist` (z, y, x); `cls_prob` (7) |
-| instances | `allineate.evaluate.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
+| instances | `anyzoom.checks.targets.decode_instances(nuclei_prob, nuclei_dist, voxel_um)`: cores where distance > 0.6, seeded watershed inside foreground > 0.5 |
 | trained zoom | snapshot-bank levels 0-6: in-plane voxels from 0.34 um (15x acquisitions) and about 2.3 um (3.6x) up to about 146 um |
 | nuclei range | YO and NN stains with in-plane voxels of 5.25 um or less (the rule's valid range). Elsewhere the nuclei output is untrained: ignore it |
 | training data | DANDI:000108 (CC-BY-4.0), snapshot bank v1, train split only (2940 views, 4 subjects, 15 stains); see [Training data](#training-data-and-labels) |
@@ -55,14 +55,14 @@ with paths relative to `${REPO}` / `${ALLINEATE_WORK}` and no host names.
 - Shape: any multiple of (4, 16, 16) (the product of the strides per axis) that is twice that along at least one axis,
   because instance norm needs more than one bottleneck voxel. 8 x 16 x 16 is the smallest such input.
 - Intensity: `(log(I+1) - m) / s`, where `m` and `s` are the acquisition's tissue median and robust scale, computed
-  from its levels 5-6 (`allineate.evaluate.targets.acquisition_stats`). A browser runtime needs these two numbers per
+  from its levels 5-6 (`anyzoom.checks.targets.acquisition_stats`). A browser runtime needs these two numbers per
   acquisition, computed from its coarse levels.
 - Instance norm normalizes each input tile by its own statistics, so a prediction depends on what else is in the
   tile. [Tile consistency](#tile-consistency) measures how much.
 
 ## Training data and labels
 
-- **Views**: the snapshot bank's train split (`bank-manifests/v1/splits.json`), 2940 views of 16 x 128 x 128 voxels,
+- **Views**: the snapshot bank's train split (`snapshot-bank/v1/splits.json` in sensein/anyzoom), 2940 views of 16 x 128 x 128 voxels,
   stratified by stain x level (0-6) x tissue stratum. Rebuilt on ORCD from DANDI:000108 by streaming; the rebuilt
   manifest is identical to the committed one, but the shard files are not byte-identical (zip timestamps), so runs use
   the local checksums (`data.sha256sums`).
@@ -73,9 +73,9 @@ with paths relative to `${REPO}` / `${ALLINEATE_WORK}` and no host names.
 
 | head | source | tool | weight | valid on |
 |---|---|---|---|---|
-| tissue | program | `allineate.evaluate.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
-| nuclei | program | `allineate.evaluate.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
-| cls | program | the bank's tissue strata (`allineate.snapshot.tissue_masks`) | unweighted | every view |
+| tissue | program | `anyzoom.checks.targets.tissue_target`: 50 um smoothed log intensity above the acquisition's Otsu threshold | 0.1 | every view with data |
+| nuclei | program | `anyzoom.checks.targets.nuclei_target`: difference-of-Gaussians blobs (sigma 3.5 um) on the view normalized by its own 1st-99th percentiles, a Hessian blob test, seeded watershed, 50 um^3 minimum | 0.1 | YO, NN with in-plane voxels <= 5.25 um (about 12% of training samples) |
+| cls | program | the bank's tissue strata (`anyzoom.checks.snapshot.tissue_masks`) | unweighted | every view |
 
 The policy weights are relative. Each loss term is normalized by its summed weight, so with a single source the weight
 does not change the gradient; it matters once human labels (weight 1.0) are in the same batch. The nuclei threshold
@@ -325,12 +325,12 @@ model on WebGPU.
 
 The ONNX files are on Hugging Face, [`sensein/allineate`](https://huggingface.co/sensein/allineate), under CC-BY-4.0.
 Link them by commit, never by branch. The viewer's `unet3d_tissue` and `unet3d_nuclei` entries
-(`demo/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
+(`packages/app/site/models/registry.json`) point at the `unet3d-inlog` files at Hub commit `13fc406c7c03fd7ae858fa3cbc3f21db0a8b701f`
 and check each file's size and SHA-256 before running it (#15).
 
 **Provenance.** Both runs were regenerated on 2026-12-20 from commit `1aff8fd` on one H100, seed 12, 3000 steps, with
 this card's configs (hashes `e11b00df5e04` for `unet3d-inlog`, `bc6ab0a1ea05` for `unet3d-a100pre`). The snapshot bank
-shards matched `bank-manifests/v1/SHA256SUMS`. GPU training is not bit-for-bit reproducible, so these files replace the
+shards matched `snapshot-bank/v1/SHA256SUMS` in sensein/anyzoom. GPU training is not bit-for-bit reproducible, so these files replace the
 original exports listed below. Node doc strings and stack-trace metadata (absolute build paths) were stripped after
 export, with the outputs verified identical, which is why each file is about 69 KB smaller than a fresh export. The Hub
 README has the held-out metrics of both runs against this card (tissue and nuclei within 0.012); `runs/<run>/` on the
@@ -370,7 +370,7 @@ comments, an evaluation note, lint fixes and the opt-in `data.target_cache=-1`.
 
 The training data are DANDI:000108, "Light sheet imaging of the human brain", by Kamentsky L, Marx S, Park J,
 Su-Arcaro C, Moukheiber M, Zhao V, et al. (2023), DANDI archive, <https://dandiarchive.org/dandiset/000108>, licensed
-CC-BY-4.0 (bank-manifests/v1/README.md). The maintainers confirmed CC-BY-4.0, with this attribution, for the weights,
+CC-BY-4.0 (sensein/anyzoom snapshot-bank/v1/README.md). The maintainers confirmed CC-BY-4.0, with this attribution, for the weights,
 which are hosted on Hugging Face (`sensein/allineate`; #15 fetches them at run time with a size and hash check). The ONNX
 metadata (`hwseg.weights_licence`) still says "proposed"; the Hub README and this card take precedence. The code is
 Apache 2.0 (`LICENSE`).
