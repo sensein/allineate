@@ -413,7 +413,7 @@ let listed = null;                                                              
 /** the one dandiset that all files of an image are from, or null */
 const datasetOf = (info) => { const d = new Set(filesIn(info).map((f) => (f.dandi && f.dandi.dandiset) || '')); return d.size === 1 ? [...d][0] || null : null; };
 const filesOf = (info) => filesIn(info).map((f) => (f.dandi ? { asset: f.dandi.asset, path: f.dandi.path } : { asset: '', path: '' }));
-const isListed = (info) => !!listed && listed.files.length === filesIn(info).length && filesOf(info).every((f) => listed.files.some((q) => f.asset === q.asset || (!!f.path && f.path === q.path)));   // on each other, the largest is the first
+const isListed = (info) => !!listed && listed.files.length === filesIn(info).length && filesOf(info).every((f, i) => f.asset === listed.files[i].asset || (!!f.path && f.path === listed.files[i].path));
 /** the place on screen, for another image of the same sample with the same voxels (an MRI, and slabs laid into it): plane, position and zoom; else null */
 function placeFor(info) {
   const was = current && current.image, h = hook(); if (!was || !h || !h.ready || String(was.size) !== String(info.size) || !was.voxel.every((v, i) => v && info.voxel[i] && Math.abs(v / info.voxel[i] - 1) < 1e-4)) return null;
