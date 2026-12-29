@@ -104,7 +104,8 @@ image. Only the images are used, not the colors or the position, and the page sa
 **Open** in the top bar has three ways to an image, in every mode:
 
 - **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
-  find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
+  find it. One press opens it: a slab with all its stains. Under each picture is a box for each image: tick a photo, or another contrast of the
+  same section, and press **Open**, or tick several to see them [together](#images-together).
 - **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
 - **From this computer** [reads files or a folder](#open-images-on-your-computer).
 
@@ -140,8 +141,10 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
 
-Pick several images, and the page asks how you want to see them. For the sections of a dataset the list is under its cards:
-**Choose several to open together**.
+Tick several images, and a bar says how many are chosen and asks how you want to see them. In a dataset the boxes are under the pictures, one
+for each stain. What you ticked stays ticked while you search; **Clear** starts again. A press on a picture opens that image alone. A slab
+says "opens alone": it cannot be open together with other images yet. **Files by name** has all files of the dandiset, also those without
+a picture here; there you can correct their sections and contrasts.
 
 - **On each other, to align them**: each image is a layer, also when they are different sections. OME-Zarr only.
 - **One after the other, as a stack**: for different sections. When the page does not know that they are different ones, the button says
