@@ -95,10 +95,10 @@ const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : und
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
-const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
+const stripsOf = (z, members = z.members, ids = z.ids) => members.map((m, i) => ({ id: ids[i], levels: m.levels, was: m.was, filled: m.filled }));
 function evenAnswer(z) {
   let p = evenOf.get(z);
-  if (!p) { p = evenFields.of(stripsOf(z)); evenOf.set(z, p);
+  if (!p) { p = evenFields.of(stripsOf(z), stripsOf(z, z.spare, z.dropped)); evenOf.set(z, p);
     p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
   return p;
 }
@@ -924,10 +924,10 @@ function imageOnScreen() {
 }
 window.__hwNg.imageOnScreen = imageOnScreen;
 // how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers that could not be measured, left: strips without a known
-// place, over: zarr ids of the strips that the archive states on top of others, which the slab leaves out, back: those of them that it shows at corrected places, far: numbers of the strips that the archive states at another strip's place, copies: strips that hold a copy of another stain, and which, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
+// place, other: numbers of the strips whose files carry another place than the table, over: zarr ids of the strips that the archive states on top of others, which the slab leaves out, back: those of them that it shows at corrected places, far: numbers of the strips that the archive states at another strip's place, copies: strips that hold a copy of another stain, and which, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
 window.__hwNg.places = async (ids) => {
   const z = await getSlab(ids, false), j = await joinOf(z), over = z.dropped;
-  return j ? { over, known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, copies: j.copies, back: j.strips.map((s) => s.id).filter((id) => over.includes(id)), far: j.far, um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, over, back: [], far: [], copies: await joins.copies(z).catch(() => []), strips: z.ids.length, failed: joinFailed.get(z.asked) || '' };
+  return j ? { over, known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, other: j.other, copies: j.copies, back: j.strips.map((s) => s.id).filter((id) => over.includes(id)), far: j.far, um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, over, back: [], far: [], copies: await joins.copies(z).catch(() => []), strips: z.ids.length, failed: joinFailed.get(z.asked) || '' };
 };
 // which places the slabs on screen use, for a label: 'corrected <version>', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
 function placesOnScreen() {

@@ -18,6 +18,9 @@ type Vec3 = [number, number, number];
 export interface StripGeometry {
   id: string;
   levels: readonly ({ sp: readonly number[]; tr: readonly number[]; shape: readonly number[] } | null)[];
+  /** the zarr that this one replaces, as its file says; `filled`: with empty parts now where camera images were missing (issue #242) */
+  was?: string | null;
+  filled?: boolean;
 }
 
 interface PackedStrip {
@@ -98,7 +101,7 @@ function expDepth(depth: readonly number[]): Float64Array {
 export class EvenField {
   private readonly where = new Map<string, { layer: Layer; i: number }>();
   /** strips without image data at any level: they need no correction and have none */
-  private readonly empty: ReadonlySet<string>;
+  private readonly empty: Set<string>;
   /** warnings of the estimate, for the page */
   readonly warnings: string[] = [];
 
@@ -121,6 +124,19 @@ export class EvenField {
     }
   }
 
+  /**
+   * Images are stored anew under other ids (issue #242). The voxels stay the same, so what was measured on the file before holds, when the new
+   * file names it. Not for a file with room for missing camera images: its places along x are others. `mismatch` says so.
+   */
+  follow(strips: readonly StripGeometry[]): void {
+    for (const { id, was, filled } of strips) {
+      if (!was || this.knows(id)) continue;
+      const w = this.where.get(was);
+      if (this.empty.has(was)) this.empty.add(id);
+      else if (w && !filled) this.where.set(id, w);
+    }
+  }
+
   /** whether the correction holds values for a strip */
   knows(id: string): boolean {
     return this.empty.has(id) || (this.where.has(id) && !this.where.get(id)!.layer.d.error);
@@ -132,6 +148,11 @@ export class EvenField {
     for (const s of strips) {
       if (this.empty.has(s.id)) continue;
       const w = this.where.get(s.id);
+      const before = this.where.get(s.was ?? '');
+      if (!w && before) {
+        const n = before.layer.d.strips[before.i]!.chunk;
+        return `strip ${n} has a new file, with room for camera images that are missing, and the correction was made from the file before`;
+      }
       if (!w) return 'the app shows a strip that the correction leaves out (imaged twice, or not complete in the archive)';
       if (w.layer.d.error) return w.layer.d.error;
       const p = w.layer.d.strips[w.i]!;
@@ -374,11 +395,13 @@ export class EvenFields {
     }
     return f;
   }
-  async of(strips: readonly StripGeometry[]): Promise<EvenAnswer> {
+  /** `spare`: strips that the slab leaves out as stated, and can show at corrected places */
+  async of(strips: readonly StripGeometry[], spare: readonly StripGeometry[] = []): Promise<EvenAnswer> {
     const no = (reason: string): EvenAnswer => ({ field: null, reason });
     try {
       const field = await this.read(strips[0]?.id);
       if (typeof field === 'string') return no(field);
+      field.follow([...strips, ...spare]);
       const bad = field.mismatch(strips);
       return bad ? no(bad) : { field, reason: null };
     } catch (e) {

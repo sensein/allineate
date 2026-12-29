@@ -296,7 +296,7 @@ async function hiddenStains(stains, at, sp, off, view, skip, live = null) {   //
 async function openingPlane(src, join) {
   const L = src.levels[0]; if (!src.ids) return L.shape[0] / 2;
   const at = join ? join.order.map((i, k) => join.shift(i, 0, Math.round(k ? join.seams[k - 1].cut : 0))[0]) : L.offs.map((o) => o[0]), mid = at.sort((a, b) => a - b)[at.length >> 1] + src.members[0].levels[0].shape[0] / 2;
-  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels })), me = assets.find((a) => a.zarr === src.ids[0]) || {}, others = new Map();
+  const strips = src.members.map((m, i) => ({ id: src.ids[i], levels: m.levels, was: m.was, filled: m.filled })), me = assets.find((a) => a.zarr === src.ids[0]) || {}, others = new Map();
   for (const a of assets) if (a.sub === me.sub && a.session === me.session && a.sample === me.sample && a.stain !== me.stain && !others.has(a.stain)) others.set(a.stain, a.zarr);
   const find = evenFiles.openingDepth(strips, [...others.values()]).catch(() => null);
   const um = await Promise.race([find, sleep(1500)]);
@@ -330,9 +330,10 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
       await new Slab(rows.map((a) => a.zarr)).init().catch(() => {}); if (!latest()) return replaced(bt); const r = resized.get(at.strip);
       if (r) nameNote = `The file of this strip states a voxel size of ${sizeText(r.said)}, but all other strips of the slab state ${sizeText(r.used)}. Sizes and the scale bar are wrong here. The whole slab shows it at the right size.`;
     }
+    if (at.mode === 'slab' && !swOk && src.members.some((m) => m.placed)) nameNote = 'This browser cannot put the slab together itself. Some strips have a new file with a corrected place and others may not, so strips, results, and shapes can lie beside each other here.';   // the viewer then places every file by itself (#242)
     const virtual = at.mode === 'slab' && swOk, join = virtual ? await joins.of(src).catch(() => null) : null, whole = join ? src.joined(join) : src; if (!latest()) return replaced(bt);   // a table that cannot be read: the viewer's page says so
     const L0 = (slabValues() ? whole : src).levels[0], sp = L0.sp, off = src.ids ? L0.origin : L0.tr, ids = virtual ? src.listed : src.ids || [at.strip];
-    const others = hiddenStains(stains, { ...at, session: rows[0].session }, sp, off, { cx: 0, cy: 0, z: 0, p: 1 }, skip); others.catch(() => {});   // read while the opening plane is looked up; their layers do not hold a place
+    const others = hiddenStains(stains, { ...at, session: rows[0].session }, src.before ? src.before.sp : sp, off, { cx: 0, cy: 0, z: 0, p: 1 }, skip); others.catch(() => {});   // read while the opening plane is looked up; their layers do not hold a place
     const opening = () => openingPlane(src, slabValues() ? join : null), z0 = ngOverride ? L0.shape[0] / 2 : await opening(); if (!latest()) return replaced(bt);
     const frame = $('ng').getBoundingClientRect(), wum = L0.shape[2] * sp[2], hum = L0.shape[1] * sp[1];
     const view = { cx: wum / 2, cy: hum / 2, z: z0, p: Math.max(wum / Math.max(frame.width - 330, 300), hum / Math.max(frame.height, 300)) * 1.05 };   // leave room for Neuroglancer's layer panel
@@ -855,11 +856,11 @@ async function updatePlaces(h) {
   for (const s of on) {
     const rows = [...new Set(s.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || [])].map((id) => assets.find((a) => a.zarr === id)).filter(Boolean);
     const src = JSON.parse(s), v = volumeIdOf(typeof src === 'string' ? src : (src && src.url) || ''), slab = v && v.which === 'slab' && parseSlabId(v.id), p = slab && await h.places(slab.ids).catch(() => null), off = p ? notShown(slab, p) : [];
-    if (rows.length && !stains.some((q) => q.rows[0].stain === rows[0].stain)) stains.push({ rows: rows.filter((r) => !off.includes(r.zarr)), at: new Map(), corrected: !!(slab && slab.joined && p && p.known) });
+    if (rows.length && !stains.some((q) => q.rows[0].stain === rows[0].stain)) stains.push({ rows: rows.filter((r) => !off.includes(r.zarr)), at: new Map(), alone: !slab, corrected: !!(slab && slab.joined && p && p.known) });
   }
   if (key !== placeKey) return; const say = [];
   if (stains.length > 1) {
-    await Promise.all(stains.flatMap((s) => s.rows.map((r) => statedPlace(r.zarr).then((p) => { if (p) s.at.set(r.chunk, p); }, () => {}))));
+    await Promise.all(stains.flatMap((s) => s.rows.map((r) => statedPlace(r.zarr, s.alone).then((p) => { if (p) s.at.set(r.chunk, p); }, () => {}))));
     if (key !== placeKey) return;
     const [main, ...rest] = stains, name = (s) => s.rows[0].stain;
     for (const s of rest) { if (s.corrected && main.corrected) continue; const g = s.rows[0].session === main.rows[0].session && statedGap(main.at, s.at, PLACE_TOL); if (g && g.over) say.push(`${gapText(name(s), g)} from ${name(main)} ${AXIS_TEXT[g.axis]}`); }
@@ -881,6 +882,7 @@ function placesText(on, at, stain, results) {
     if (turned.length) say.push(`${turned.join(', ')}: this image is turned by about half a degree against the other stains, so its strips cannot meet exactly. About 40 µm remain at each joint.`);
     const back = joined.filter((s) => misplaced(s).length); if (back.length) say.push(`The archive states these strips at wrong places; the page shows them where they belong: ${list(back, (s) => misplaced(s).join(', '))}.`);
     const gaps = some('unknown'); if (gaps.length) say.push(`It could not be measured how these strips fit together, so they may not: ${list(gaps, (s) => s.unknown.map((p) => p.join('–')).join(', '))}.`);
+    const other = some('other'); if (other.length) say.push(`The files of these strips carry another correction of their place than the table of this page, so they may not fit to the others: ${list(other, (s) => s.other.join(', '))}.`);
     const left = some('left'); if (left.length) say.push(`Strips with an unknown place, shown only where no other strip has data: ${list(left, (s) => s.left.join(', '))}.`);
   } else if (known.length) {
     const wrong = known.filter((s) => misplaced(s).length); if (wrong.length) say.push(`The archive states these strips at wrong places, so they are not where they belong, or not shown where they lie on top of others: ${list(wrong, (s) => misplaced(s).join(', '))}. With “Strips where the files put them” off, the page shows them where they belong.`);

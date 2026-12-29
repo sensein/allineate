@@ -16,6 +16,8 @@
  * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: allineate.places). No value is interpolated: whole
  * voxels are moved, row by row.
  *
+ * A file can carry its corrected place itself (issue #242). Then that place is used, and nothing is added to it.
+ *
  * Where nothing could be measured, a strip follows the one above it by the stated step (`unknown`). A strip that the table does not
  * know stays as stated, below the others (`left`).
  *
@@ -86,7 +88,20 @@ export interface JoinStrip {
   chunk: number;
   um: Vec3;
   shape: Vec3;
+  /** the place that its file carries, which is used and not the table's */
+  placed?: PlacedByFile;
 }
+/**
+ * The corrected place that a strip's file carries (issue #242): of its first voxel (um; z, y, x), and its voxel height (um). `filled`: the
+ * file has room for camera images that were missing, so it starts elsewhere along x than the file that the table was made from.
+ */
+export interface PlacedByFile {
+  at: readonly number[];
+  h: number;
+  filled: boolean;
+}
+/** from this difference on (um), the place of a file is another one than the table's: the table is rounded to 0.1 um */
+const OTHER_UM = 1;
 
 interface Seam {
   /** row of the slab where the lower strip takes over */
@@ -126,6 +141,8 @@ export class StripJoin {
   readonly order: readonly number[];
   /** seams[k]: between order[k] and order[k + 1] */
   readonly seams: readonly Seam[];
+  /** numbers of the strips whose files carry another place than the table has: made from another version of the places */
+  readonly other: number[] = [];
   private readonly org: Vec3;
   /** true places by position in `strips`; null: as stated, below the others */
   private readonly places: (Placed | null)[];
@@ -149,6 +166,12 @@ export class StripJoin {
     this.org = org ?? ([0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a)))) as Vec3);
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q) => q[0] === s.chunk);
+      // a file with its own correction says where it lies; the table's place, which is the same correction, is not added
+      if (s.placed) {
+        const { at: own, h, filled } = s.placed;
+        if (r && own.some((v, a) => !(filled && a === 2) && Math.abs(v - r[a + 1]!) > OTHER_UM)) this.other.push(s.chunk);
+        return { i, at: [...own] as Vec3, h };
+      }
       return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;
     });
     const top = this.places.filter((p): p is Placed => !!p).sort((a, b) => a.at[1] - b.at[1]);
@@ -356,6 +379,7 @@ export interface SlabStrips {
   spare?: readonly StripLevels[];
 }
 interface StripLevels {
+  placed?: PlacedByFile;
   levels: readonly { tr: readonly number[]; sp: readonly number[]; shape: readonly number[] }[];
 }
 
@@ -396,9 +420,15 @@ export function joinOf(slab: SlabStrips, table: JoinTable, assets: readonly Join
   if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
   const strip = (id: string, m: StripLevels): JoinStrip => {
     const L = m.levels[0]!;
-    return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr] as Vec3, shape: [...L.shape] as Vec3 };
+    return {
+      id,
+      chunk: asset(id)?.chunk ?? NaN,
+      um: [...L.tr] as Vec3,
+      shape: [...L.shape] as Vec3,
+      ...(m.placed && { placed: m.placed }),
+    };
   };
-  const known = (s: JoinStrip) => stain.strips.some((r) => r[0] === s.chunk);
+  const known = (s: JoinStrip) => !!s.placed || stain.strips.some((r) => r[0] === s.chunk);
   const all = slab.members.map((m, i) => strip(slab.ids[i]!, m));
   const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
   const own = (s: JoinStrip) => !stain.copies?.some(([c]) => c === s.chunk);

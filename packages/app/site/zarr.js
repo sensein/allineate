@@ -121,11 +121,35 @@ async function meta(url, later, signal = new AbortController().signal, listing =
   }
 }
 
-/** where the archive states that a strip lies: its translation (um, z y x), or null when it gives none */
-export async function statedPlace(id) {
-  const ct = (await meta(`${S3}${id}/.zattrs`)).multiscales[0].datasets[0].coordinateTransformations || [];
-  if (!ct.some((t) => t.type === 'scale')) return null;
-  return (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0] }).translation.slice(-3);
+// A strip is stored in one of two forms (issue #242): OME-Zarr 0.4 in Zarr v2, or 0.6 in Zarr v3. While the images of the dandiset are replaced one by one, a slab has both.
+const about = (base, later, signal) => meta(`${base}/.zattrs`, later, signal).catch((e) => { if (e.lacks !== 'data') throw e; return meta(`${base}/zarr.json`, later, signal); });
+/**
+ * What the description of a strip says: { v: 2 or 3, levels: [{ path, sp, tr }], before, was, filled }, um (z, y, x). `tr` is the place of level 0 for every level: old files
+ * state one for all, and new ones the middle of each level's first voxel. `levels` is null when it gives no voxel size.
+ * `before`: { sp, tr } of level 0 as the image stated them, when it carries a `correction`: `levels` has the corrected ones then. `was`: the id of the zarr that this one
+ * replaces. `filled`: camera images that were missing are empty parts now, so what was measured along x on the file before does not hold
+ */
+export function describe(doc) {
+  const v = doc.zarr_format === 3 ? 3 : 2, attrs = v === 3 ? doc.attributes || {} : doc, m = (attrs.ome || attrs).multiscales[0], own = attrs.allineate || {};
+  const place = (ts) => { const all = (ts || []).flatMap((t) => (t.type === 'sequence' ? t.transformations : [t])), of = (k) => (all.find((t) => t.type === k) || {})[k], sp = of('scale'); return sp && { sp: sp.slice(-3), tr: (of('translation') || [0, 0, 0]).slice(-3) }; };
+  const all = m.datasets.map((d) => ({ path: d.path, ...place(d.coordinateTransformations) })), first = all[0];
+  const fix = (m.coordinateTransformations || []).find((t) => t.name === 'correction'), by = fix && place([fix]); if (fix && !by) throw new Error('the correction in the file of this strip has a form that this page cannot read');
+  const was = (own.numbers_before || {}).zarr_id;
+  return { v, levels: all.every((L) => L.sp) ? all.map((L) => ({ ...L, tr: first.tr })) : null, was: UUID.test(String(was)) ? was : null, filled: !!((own.transforms || {}).correction || {}).missing_images,
+    before: by && first.sp ? { sp: first.sp.map((q, a) => q / by.sp[a]), tr: first.tr.map((q, a) => (q - by.tr[a]) / by.sp[a]) } : null };
+}
+/** shape, chunks and files of a level, from its .zarray or zarr.json. `shard`: how many chunks a file holds along each axis (Zarr v3) */
+function layout(za, v) {
+  if (v === 2) return { shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), files: '0/0/' };
+  const c = za.codecs[0], k = c.configuration || {}, names = (l) => (l || []).map((q) => q.name).join(), outer = za.chunk_grid.configuration.chunk_shape, chunks = k.chunk_shape;
+  if (za.data_type !== 'uint16' || c.name !== 'sharding_indexed' || names(k.codecs) !== 'bytes,blosc' || names(k.index_codecs) !== 'bytes,crc32c' || k.index_location === 'start' || za.chunk_key_encoding.name !== 'default') throw new Error('this strip is stored in a way that this page cannot read');
+  return { shape: za.shape.slice(-3), chunks: chunks.slice(-3), files: 'c/0/0/', shard: outer.slice(-3).map((n, a) => n / chunks[chunks.length - 3 + a]) };
+}
+
+/** where a strip lies as its file states it (um, z y x), or null when it gives none. For one with a correction the place before it, as slabs use it; `alone`: the corrected one, where the viewer puts a single strip */
+export async function statedPlace(id, alone = false) {
+  const { levels, before } = describe(await about(S3 + id));
+  return levels && (alone || !before ? levels[0] : before).tr;
 }
 
 const abortError = (signal) => (signal && signal.reason instanceof Error ? signal.reason : Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -166,25 +190,29 @@ export class Zarr {
   /** `keep` false: the chunks are not kept, neither here nor in the cache that all zarrs share (small pictures, issue #407) */
   constructor(id, keep = true) {
     if (!UUID.test(String(id))) throw new Error(`not a DANDI zarr id: ${String(id).slice(0, 60)}`);   // ids come from links: never a path (security review #26, L2)
-    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map(); this.keep = keep;
+    this.stat = { inflight: 0, chunks: 0, bytes: 0 }; this.base = S3 + id; this.uid = ++zarrSerial; this.cache = new Map(); this.bytes = 0; this.net = 0; this.inflight = new Map(); this.indexes = new Map(); this.keep = keep;
   }
   /** `ends`: read the finest and the coarsest level only (3 small files, not 8), enough for where a strip lies; the levels between stay empty. 'top': the coarsest only (2 files), enough for a small picture */
   async init(ends = false, later, signal) {   // later, signal: as for meta
     try { await this._init(ends, later, signal); } catch (e) { if (e.lacks) lacking.set(this.base.slice(S3.length), e.lacks); throw e; }
   }
   async _init(ends, later, signal) {
-    const attrs = await meta(this.base + '/.zattrs', later, signal);
-    const ds = attrs.multiscales[0].datasets;
-    if (!ds.every((d) => (d.coordinateTransformations || []).some((t) => t.type === 'scale'))) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
-    this.finest = ds[0].coordinateTransformations.find((t) => t.type === 'scale').scale.slice(-3);   // its voxel size, known without the finest level itself
+    const { v, levels: ds, before, was, filled } = describe(await about(this.base, later, signal));
+    if (!ds) throw Object.assign(new Error('the archive gives no voxel size and position for this strip'), { lacks: 'place' });
+    this.finest = ds[0].sp;   // its voxel size, known without the finest level itself
+    this.before = before; this.was = was; this.filled = filled;
     this.levels = await Promise.all(ds.map(async (d, l) => {
       if (ends && l < ds.length - 1 && (l > 0 || ends === 'top')) return null;
-      const za = await meta(`${this.base}/${d.path}/.zarray`, later, signal), ct = d.coordinateTransformations;
-      const sc = ct.find((t) => t.type === 'scale').scale.slice(-3);
-      const tr = (ct.find((t) => t.type === 'translation') || { translation: [0, 0, 0, 0, 0] }).translation.slice(-3);
-      return { path: d.path, shape: za.shape.slice(-3), chunks: za.chunks.slice(-3), sp: sc, tr };
+      return { ...d, ...layout(await meta(`${this.base}/${d.path}/${v === 3 ? 'zarr.json' : '.zarray'}`, later, signal), v) };
     }));
     this.top = this.levels.length - 1;
+  }
+  // A strip whose file carries its correction lies at the corrected place. In a slab all strips are laid out as they were stated, and StripJoin (packages/core/src/join.ts) moves
+  // them. So a slab takes the stated numbers here, and `placed` keeps the corrected ones, which StripJoin uses in place of the table's: no correction is applied twice.
+  inSlab() {
+    const { before, finest } = this; if (!before || this.placed) return;
+    this.placed = { at: this.levels.find(Boolean).tr, h: finest[1], filled: this.filled }; this.finest = before.sp;
+    this.levels = this.levels.map((L) => L && { ...L, sp: L.sp.map((v, a) => (v / finest[a]) * before.sp[a]), tr: before.tr });
   }
   // Whether the archive holds all of this strip: 'all', 'part', or 'none' (metadata without any image); null when its answers do not tell
   // (not a listing, or not a whole one). From one listing of its three coarsest levels, some 60 chunks: whole strips have every one of them, and all
@@ -198,11 +226,11 @@ export class Zarr {
       return n && +n[1] === keys.length && (q['max-keys'] || !/<IsTruncated>true/.test(t)) ? keys : null;
     };
     const keys = await list({ prefix: root, 'start-after': `${root}${levels[0].path}/` }); if (!keys) return null;
-    const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/0/0/`)).length);
-    if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / L.chunks[k]), 1))) return 'all';
+    const n = levels.map((L) => keys.filter((k) => k.startsWith(`${L.path}/${L.files || '0/0/'}`)).length);
+    if (levels.every((L, i) => n[i] >= L.shape.reduce((a, v, k) => a * Math.ceil(v / (L.chunks[k] * (L.shard ? L.shard[k] : 1))), 1))) return 'all';
     if (n.some(Boolean)) return 'part';
     let clear = true;
-    for (const L of this.levels.slice(0, from)) { const some = await list({ 'max-keys': '1', prefix: `${root}${L.path}/0/` }); if (some && some.length) return 'part'; clear &&= !!some; }   // one with a chunk is enough
+    for (const L of this.levels.slice(0, from)) { const some = await list({ 'max-keys': '1', prefix: `${root}${L.path}/${(L.files || '0/').slice(0, 2)}` }); if (some && some.length) return 'part'; clear &&= !!some; }   // one with a chunk is enough
     return clear ? 'none' : null;
   }
   // `signal` (optional): this caller stops waiting (rejects with an AbortError) when it fires; the shared fetch itself stops, and
@@ -210,12 +238,15 @@ export class Zarr {
   chunk(l, cz, cy, cx, signal, part) {
     const key = `${l}/${cz}/${cy}/${cx}${part ? `:${part}` : ''}`, hit = this.cache.get(key);
     if (hit) { this.cache.delete(key); this.cache.set(key, hit); cacheTouch(this, key, 0); return Promise.resolve(hit); }
+    return this._shared(key, signal, (stop) => this._load(key, l, cz, cy, cx, stop, part));
+  }
+  _shared(key, signal, load) {
     let e = this.inflight.get(key);
     if (!e) {
       const ctl = new AbortController();
       e = { ctl, n: 0 };
       this.stat.inflight++;
-      e.p = this._load(key, l, cz, cy, cx, ctl.signal, part).finally(() => { this.stat.inflight--; if (this.inflight.get(key) === e) this.inflight.delete(key); });
+      e.p = load(ctl.signal).finally(() => { this.stat.inflight--; if (this.inflight.get(key) === e) this.inflight.delete(key); });
       e.p.catch(() => {});                                                      // waiters handle the rejection
       this.inflight.set(key, e);
     }
@@ -235,33 +266,52 @@ export class Zarr {
       e.p.then((v) => { if (leave()) { e.n--; resolve(v); } }, (err) => { if (leave()) { e.n--; reject(err); } });
     });
   }
+  // Where a chunk is in its shard: { url, range }, or null when it is not stored. The index stands at the end of the shard: 16 bytes for each chunk, first byte and length. It is kept: 50 kB for a shard of level 0
+  async _inShard(l, at, signal) {
+    const L = this.levels[l], S = at.map((v, a) => Math.floor(v / L.shard[a])), url = `${this.base}/${L.path}/${L.files}${S.join('/')}`, key = `${l}/index/${S.join('/')}`, size = 16 * L.shard[0] * L.shard[1] * L.shard[2];
+    let index = this.indexes.get(key);
+    if (index === undefined) {
+      index = await this._shared(key, signal, (stop) => this._tries(key, l, stop, async (get) => { const b = await get(url, `bytes=-${size + 4}`); if (b && b.length !== size + 4) throw new Error('the index of a shard is cut off'); return { b }; }));
+      index = index.b && new DataView(index.b.buffer, index.b.byteOffset, size); this.indexes.set(key, index);
+    }
+    if (!index) return null;
+    const [z, y, x] = at.map((v, a) => v % L.shard[a]), o = 16 * ((z * L.shard[1] + y) * L.shard[2] + x), from = index.getBigUint64(o, true), n = index.getBigUint64(o + 8, true);
+    return from === 2n ** 64n - 1n && n === from ? null : { url, range: `bytes=${from}-${from + n - 1n}` };
+  }
   async _load(key, l, cz, cy, cx, signal, part) {
     // a chunk the store does not have (404, or 403 from S3 for a missing key, after the retries below) is all 0 = no data, and is
     // cached. Any other failure (network error, 5xx, bad payload) is retried with backoff and, if it still fails, rejects (as a
     // transient error): it is never read as no data, because a transient failure in one viewer would then change what a Python
     // layer computes there (issue #211). The backoff sleeps outside the limiter, so an outage does not hold the read slots.
-    const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2], url = `${this.base}/${L.path}/0/0/${cz}/${cy}/${cx}`, d = Zarr.retryDelays;
-    let arr, err, silent = 0;                                                     // a read that gets no answer is tried once more, not three times: each try takes a minute (#442)
-    for (let t = 0; t <= d.length && !arr && silent < 2; t++) {
-      if (signal.aborted) throw abortError(signal);
-      if (t) await sleep(d[t - 1], signal);
-      try {
-        arr = await LINE.go(l, () => READS.go(signal, async (stop, came) => {
-          const r = await fetch(url, this.keep ? { signal: stop } : { signal: stop, priority: 'low' }); came();   // the image on screen goes before a small picture
-          if (r.status === 404) return new Uint16Array(n);
-          if (r.status === 403) { if (t >= Math.min(2, d.length)) return new Uint16Array(n); throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const buf = await bytesOf(r, came); this.net += buf.length;
-          return buf;
-        }, { behind: !this.keep }), signal);
-        if (arr instanceof Uint8Array) { const buf = arr; arr = null; arr = await UNPACK.unpack(buf, n, { level: l, signal, here: t === d.length, part }); }   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
-      } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (e.silent) silent++; if (outOfMemory(e)) freeChunks(); }
-    }
-    if (!arr) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    const L = this.levels[l], n = L.chunks[0] * L.chunks[1] * L.chunks[2];
+    const at = L.shard ? await this._inShard(l, [cz, cy, cx], signal) : { url: `${this.base}/${L.path}/${L.files || '0/0/'}${cz}/${cy}/${cx}` };
+    const arr = !at ? new Uint16Array(n) : await this._tries(key, l, signal, async (get, last) => {
+      const buf = await get(at.url, at.range); return buf ? UNPACK.unpack(buf, n, { level: l, signal, here: last, part }) : new Uint16Array(n);   // its place in the line is free meanwhile; at the last try the page does it, whatever fails in a worker
+    });
     const has = this.cache.get(key); if (has) return has;                       // given up at the last moment and read again meanwhile: counted once
     if (this.keep) { this.cache.set(key, arr); this.bytes += arr.byteLength; cacheTouch(this, key, arr.byteLength); }
     this.stat.chunks++; this.stat.bytes = this.net;
     return arr;
+  }
+  /** what `work(get, last)` makes of what it reads, tried again as said above. get(url, range): the bytes of a file or of a part of it, or null when it is not there */
+  async _tries(key, l, signal, work) {
+    const d = Zarr.retryDelays;
+    let out, err, silent = 0;                                                     // a read that gets no answer is tried once more, not three times: each try takes a minute (#442)
+    for (let t = 0; t <= d.length && !out && silent < 2; t++) {
+      if (signal.aborted) throw abortError(signal);
+      if (t) await sleep(d[t - 1], signal);
+      const get = (url, range) => LINE.go(l, () => READS.go(signal, async (stop, came) => {
+        const r = await fetch(url, { signal: stop, ...(this.keep ? {} : { priority: 'low' }), ...(range ? { headers: { range } } : {}) }); came();   // the image on screen goes before a small picture
+        if (r.status === 404) return null;
+        if (r.status === 403) { if (t >= Math.min(2, d.length)) return null; throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
+        if (!r.ok || (range && r.status !== 206)) throw new Error(`HTTP ${r.status}`);   // never a whole shard: it can have 5 GB
+        const buf = await bytesOf(r, came); this.net += buf.length;
+        return buf;
+      }, { behind: !this.keep }), signal);
+      try { out = await work(get, t === d.length); } catch (e) { if (signal.aborted) throw abortError(signal); err = e; if (e.silent) silent++; if (outOfMemory(e)) freeChunks(); }
+    }
+    if (!out) { const e = new Error(`zarr: could not read chunk ${key} of ${this.base} (${err && err.message})`); e.transient = true; throw e; }
+    return out;
   }
   // log(I+1) crop as Float32Array [z0,z1)x[y0,y1)x[x0,x1). `valid` (optional Uint8Array of the same length) is set to 1 where
   // the voxel holds data: a raw value of 0 is no data (chunks missing from the store read as 0, and the strips pad with 0; the
@@ -322,6 +372,7 @@ export class Slab {
     if (!got.some((g) => g.status === 'fulfilled')) throw new Error(this.members.length > 1 ? 'the archive has no strip of this slab that can be placed' : got[0].reason.message);
     this.lacks = this.ids.filter((_, i) => !has(_, i)); this.members = this.members.filter(has); this.ids = this.ids.filter(has);
     this.listed = this.ids;   // also the strips left out below: a volume id names these, so that joined() can bring back the ones whose place is known
+    for (const m of this.members) m.inSlab();
     const sizes = this.members.map((m) => (m.levels[0] ? m.levels[0].sp : m.finest)), size = agreedSize(sizes);   // places (tr) are stated in um and hold
     if (size) { const m = this.members[size.strip]; resized.set(this.ids[size.strip], { said: sizes[size.strip], used: size.used }); for (const L of m.levels) if (L) L.sp = L.sp.map((v, a) => v * size.used[a]); }
     // A strip that covers most of an earlier strip's y-range is a re-acquisition, not a neighbour (neighbours overlap ~10%):
