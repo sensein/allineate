@@ -18,6 +18,7 @@ export * from './together.js';
 export * from './autolook.js';
 export * from './chunkvalues.js';
 export * from './color.js';
+export { GROUND, lightnessOf, toned, toLightness, type Tone } from './lightness.js';
 export * from './gray.js';
 export * from './collection.js';
 export * from './shared-view.js';
