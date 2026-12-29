@@ -228,7 +228,7 @@ describe('a folder', () => {
       ['image.tif', 'same name B/image.tif', 5],
     ]);
     expect(l.every((i) => i.props.section === undefined)).toBe(true);
-    expect(await Promise.all((await c.resolve(l)).local.map((x) => x.text()))).toEqual(['one', 'b', 'other']);
+    expect(await Promise.all((await c.resolve(l)).local!.map((x) => x.text()))).toEqual(['one', 'b', 'other']);
     expect(c.projects).toEqual(['my.zip']);
   });
   it('finds the files of a project again: same place, another folder above or below, never another content', async () => {
