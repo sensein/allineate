@@ -229,7 +229,8 @@ the colors stay calm:
   glass already is stretched less, and a very faint stain up to 6 times. Its darkest
   parts are not drawn black. The glass may have a tint, or be gray from a dim lamp.
 - **On a dark ground** (dark field) the tissue is lifted until it is clear of the ground. Bright fibers keep their color.
-- **A photo** of a slab, or another light image without glass, stays as stored, and the panel says so.
+- **The photo** of a slab beside the stains stays as stored, and the panel says so. So does another light image without glass. A photo from **Open
+  data** whose white matter is nearly gray can be taken for a slide: press **Reset**.
 - **Colors** get stronger with the root of the stretch, and with the lightness where a pixel gets brighter. A color that the screen cannot show gets
   weaker, and its hue does not change.
 

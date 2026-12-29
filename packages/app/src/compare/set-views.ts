@@ -4,7 +4,6 @@
 // which it always has there. So the person's layers, links, exports and what models read stay as they are.
 import {
   cameraOf,
-  colorLook,
   grayAuto,
   type Auto,
   type ColorLook,
@@ -20,7 +19,7 @@ import {
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
-import { changedLook, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
+import { changedLook, photoAuto, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
 import type { Beside } from './slab-mri.js';
 import {
@@ -1225,7 +1224,7 @@ export function installSetViews(o: SetViewsOptions) {
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        return colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
+        return photoAuto(v.flat(), n, set!.looks?.[role]?.gray ?? 0);
       }
       if (kind === 'stain') {
         const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));

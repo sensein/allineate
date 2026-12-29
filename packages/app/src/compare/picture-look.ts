@@ -2,7 +2,9 @@
 // opened image of its kind (core gray.ts, color.ts) or as a stain (channels.ts). The set of views keeps what a person changed (ViewSet.looks), so
 // it goes along to the next slab, and into links and project files. Display only. Pure.
 import {
+  AS_IT_IS,
   COLOR_RANGE,
+  colorLook,
   colorDisplay,
   GRAY_RANGE,
   grayDisplay,
@@ -12,6 +14,7 @@ import {
   withColorDisplay,
   withGrayDisplay,
   type ColorDisplay,
+  type ColorLook,
   type GrayDisplay,
   type LayerSpec,
 } from '@hwseg/core';
@@ -26,6 +29,13 @@ export type Looks = Partial<Record<string, Look>>;
 const LOOK_ROLE = /^(mri|photo|next|before|slab:[\w-]{1,40}\/[\w-]{1,60}\/[\w-]{1,24})$/;
 /** in a link or a file: the slabs that a person has set */
 const MAX_LOOKS = 64;
+
+/**
+ * What Auto gives a color picture beside the stains: that is the photo of the slab, so it stays as stored, whatever its white balance. From the
+ * colors alone, white matter without a warm cast looks like glass. Shown as gray, it has the rule of every gray image.
+ */
+export const photoAuto = (data: ArrayLike<number>, n: number, gray: number): ColorLook | null =>
+  gray ? colorLook(data, n, 255, gray) : AS_IT_IS;
 
 const ONE = { channel: 0, channels: 1 };
 /** the numbers of an MRI are not whole ones */

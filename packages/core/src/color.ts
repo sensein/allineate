@@ -199,7 +199,8 @@ const TINT = 0.08;
 const NIGHT = 0.3;
 /** a color this close to another is the same: of gray for glass, or of the light end for glass with a tint */
 const PALE = 0.02;
-const AS_IT_IS: ColorLook = { black: 0, white: 1, gamma: 1, of: 'stored', ground: GROUND.unknown };
+/** the image as it is stored */
+export const AS_IT_IS: ColorLook = { black: 0, white: 1, gamma: 1, of: 'stored', ground: GROUND.unknown };
 /** the ground is not stretched into noise */
 const DIMMEST = 8;
 /** from this part of a plane on, what is white as stored is clean glass, unless a tenth of the rest is darker than any stain on glass: dark field */
