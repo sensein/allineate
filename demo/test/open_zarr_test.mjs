@@ -78,7 +78,7 @@ async function archive(ctx) {
 
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 async function fresh(at, viewport = { width: 1300, height: 850 }) {
-  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true }); await archive(ctx); await ctx.addInitScript(() => { try { sessionStorage.setItem('hw-annotator', 'tester'); localStorage.setItem('allineate.display.auto', '0'); /* the stored colors are checked here */ } catch { /* a frame without storage */ } }); const p = await ctx.newPage();
   p.on('pageerror', (e) => check('page error', false, e.message)); p.on('dialog', (d) => d.accept()); await p.goto(at); return p;
 }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `open_zarr_${name}.png`) });
@@ -308,5 +308,8 @@ await openOne(A, 'bad_data'); U = await up(A, 'bad_data'); check('damaged data a
   check('   and comes back with it', BLACK.test(await noteIs(BLACK)), await note());
   healed = true; await B.click('#partsnote button'); const [v] = await held(B, [back], 1.05, 0); check('once the server answers, "Try again" brings the part, and the message goes', v && v[0] === old([20, 80, 120]) && !(await noteIs(/^$/)), JSON.stringify([v, await note()])); await shot(B, 'server_error_gone');
   await B.context().close(); }
+{ // two chosen: the person says how to see them (packages/app/src/open-several.ts)
+  const B = await fresh(`${URL0}?app=explore&sub=MITU01`); await B.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); const two = async (how) => { await lookUp(B, '000001'); for (const n of ['s1_stain-Nissl', 's2_stain-Nissl']) await B.click(`#od-rows li:has-text("${n}") input`); if (how === '#od-on') await shot(B, 'two_chosen'); await B.evaluate(() => { window.__before = window.__shell.current; }); await B.click(how); await B.waitForFunction(() => window.__shell.current !== window.__before || document.getElementById('od-ok'), null, { timeout: 60000 }); await size(B); await B.waitForFunction(() => window.__shell.current && window.__shell.current !== window.__before, null, { timeout: 60000 }); await up(B, 's1_'); return B.evaluate(() => { const v = window.__shell.current.image, w = window.__shell.hook().views; return { shape: v.shape, beside: (v.beside || []).length, views: w && w.on ? w.info().views.map((q) => q.plane).join() : '' }; }); };
+  let g = await two('#od-on'); check('two sections open on each other', g.beside === 1 && g.shape !== 'sections', JSON.stringify(g)); g = await two('#od-beside'); check('and side by side, as a stack in two views', g.shape === 'sections' && !g.beside && g.views === '0,1', JSON.stringify(g)); await shot(B, 'two_beside'); await B.context().close(); }
 check('no Content Security Policy violations', csp.ok(), csp.summary());
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);

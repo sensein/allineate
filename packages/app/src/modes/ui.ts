@@ -209,7 +209,7 @@ export interface ShellLike extends ExploreShell {
   /** the mode changed: the views follow it */
   modeViews?(mode: ModeName): void;
   /** Open data, with what is typed there; load a project file; the unsaved work that this browser kept (start-panel.ts) */
-  dataPanel?(): Promise<{ open(what?: string): unknown }>;
+  dataPanel?(): Promise<{ open(what?: string, way?: 'here'): unknown }>;
   loadProject?(file: File): unknown;
   keptWork?(): Promise<Kept[]>;
   /** a short message on the image */
@@ -436,12 +436,15 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     'allineate',
   );
+  // the first thing a person needs stands in the top bar, in every mode
+  const openData = status.querySelector<HTMLElement>('#open-data');
   const top = h(
     'header',
     { id: 'hw-top' },
     h('a', { className: 'hw-brand', href: './', title: 'Front page' }, 'allineate'),
     whole,
     switcher,
+    openData,
     dataLine,
     status,
   );
@@ -1064,9 +1067,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const projClose = projPop.querySelector('#hw-projpop-close');
   if (projClose) projClose.before(annSec, labelFiles);
   // more: what is not needed all the time. The page's own line of state and its buttons are here in Annotate, and in the bar elsewhere
-  const openData = byId('open-data');
   const about = byId('bn-about');
-  const bannerRow = openData?.parentElement ?? null;
+  const bannerRow = about?.parentElement ?? null;
   const moreFirst = h('section', { className: 'hw-items' });
   const viewerBtn = h(
     'button',
@@ -1084,7 +1086,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const morePop = popButton(
     'hw-more',
     'More',
-    'More: open data, results, outlines, the viewer, about',
+    'More: results, outlines, the viewer, about',
     '•••',
     moreFirst,
     resultsSec,
@@ -1339,12 +1341,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   function placeShared() {
     const here = session.mode === 'annotate';
     if (here) {
-      if (openData) moreFirst.append(openData);
       if (about) moreLast.append(about);
       moreState.append(status);
       if (setbar) look.append(setbar);
     } else {
-      if (bannerRow) bannerRow.append(...[openData, about].filter((x) => x !== null));
+      if (bannerRow && about) bannerRow.append(about);
       dataLine.after(status);
       if (setbar) viewBar.prepend(setbar);
     }
@@ -2684,7 +2685,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   installStart({
     main: document.querySelector('main')!,
     mode: () => session.mode,
-    data: async (what) => (await shell.dataPanel?.())?.open(what),
+    data: async (what, way) => (await shell.dataPanel?.())?.open(what, way),
     project: (file) => shell.loadProject?.(file),
     kept: async () => (await shell.keptWork?.()) ?? [],
   });

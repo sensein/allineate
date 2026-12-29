@@ -90,7 +90,7 @@ const channels = installChannels({
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
-const colors = installColor({ root: $('chanpanel'), slab: channels.panel, main: document.querySelector('main'), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
+const colors = installColor({ root: $('chanpanel'), slab: channels.panel, fresh: () => (current && plainView === opens && dressed !== opens ? opens : null), number: () => (current ? opens : null), hook: () => hook(), image: () => current && current.image, plane: () => planeNow(), log: (m, k) => banner.log(m, k) });   // color images, and the background
 $('chanpanel').querySelector('summary').after($('evenrow'));                     // next to the channels; the modes put them into the one panel over the image
 $('ci-more').querySelector('summary').after($('filesrow'));                       // for checking the original data: under More
 // labels and brain regions over the image (#419), below the settings of the image. Of a slab they hold for its strips at their corrected places
@@ -249,6 +249,7 @@ let nameNote = '';                                                              
 /** says it over the viewer, which every mode shows, until the person closes it or another image opens; before what is said there already */
 function sayOver(text) { const e = $('imagenote'); if (text) { e.firstChild.textContent = `${text} ${e.hidden ? '' : e.firstChild.textContent}`.trim(); e.hidden = false; } }
 let unsaid = () => '';                                                           // said over the next image of the data panel: the page started with that panel (?data=)
+let dressed = -1;                                                                // `opens` of a view that a scene file gave its brightness
 let plainView = -1;                                                              // `opens` of a view that no link, file or project brought its shapes with
 let opens = 0, cameUp = false, leaveView = () => {}, viewLeft = null;         // cameUp: an image was open before this view. viewLeft: settles when the slab on screen is taken off
 /** `none`: said in place of the name of a slab, when none is chosen: a link to other data */
@@ -384,7 +385,7 @@ const byHand = {
 };
 const showLayers = (info) => { if (alignBar) alignBar.then((b) => b.refresh()); if (!layerList && !(info && info.beside)) return; (layerList ||= import('./open-data.js').then((m) => m.installLayerList({ root: $('layerlist'), core: () => { const h = hook(); return h && h.ready ? h.core : null; }, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, problem: (l) => { const h = hook(); return (h && h.layerProblem && h.layerProblem(l)) || ''; }, go: (at) => { const h = hook(); if (h && h.ready) h.core.viewer.position.restoreState(h.core.dimensionNames().map((k, i) => at['zyx'.indexOf(k)] ?? h.core.position()[i])); }, hand: byHand }))).then((l) => l.show(current && current.image === info ? info : null)); };
 let openData = null, dataNow = null;                                             // its promise, and the panel once it is there
-const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
+const dataPanel = () => (openData ||= import('./open-data.js').then((m) => (dataNow = m.installOpenData({ doc: document, show: (im) => showImage({ ...im, say: [unsaid(), im.say].filter(Boolean).join(' ') }, null, 'link', im.beside ? { views: Array.from({ length: Math.min(4, im.info.size[0]) }, (_, plane) => ({ plane })), active: 0 } : null), turn: () => { const n = opens; return () => n === opens; }, ask, log: (m, k) => banner.log(m, k), slabOf, project: (f) => window.__project.load(f), open: { slab: (c) => openCard(openSample, c), image: (c) => openCard(openEntry, c) }, loading: () => { const h = hook(); return !!current && (!h || !h.ready || h.core.viewer.display.isReady() === false); } }))).catch((e) => { openData = null; throw e; }));
 const isLocal = (info) => !!info && info.files.some((f) => f.local);               // on the person's computer: its names go into a project file only, never into a link or a report
 const imageAt = (info) => ({ sub: '', stain: '', sample: '', session: '', mode: 'image', imageId: info.id, name: info.title || info.name, ...(isLocal(info) ? { local: true } : {}) });
 // An image that Explore's list asked for (openEntry), known by its files: the list stays as it is beside it.
@@ -413,7 +414,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     Object.assign(state, place || (ng ? {} : colors.ground()));
     const say = [own && own.say, im.say];
     let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
-    if (im.dress && !ng) im.dress(state);
+    if (im.dress && !ng) { const looks = () => JSON.stringify(state.layers.map((l) => l.shaderControls)), was = looks(); im.dress(state); if (looks() !== was) dressed = opens; }
     if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); if (im.places) say.push(im.places(state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
@@ -428,7 +429,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
 }
 /** a link to a dataset, and no image chosen from it: Explore's list is that of the dataset; `keep`: it is already, with its filters */
 function noImage(dataset, keep = false) {
-  clearView('No image is open. Choose one in Explore, or with Open data.', 'No image'); document.body.dataset.hwStart = '1'; if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
+  clearView('No image is open. Choose one in Explore, or press Open.', 'No image'); document.body.dataset.hwStart = '1'; if (window.__modes) window.__modes.follow(dataset, { list: true, keep });
 }
 /** the list of one other dataset, with the image of its card on the front page beside it, else the first of the list; nothing of 000108 is read; `note` is said over it, and not over what the person opens meanwhile */
 async function openList({ dataset, all }, note) {
@@ -1631,6 +1632,11 @@ async function openEntry({ assets: files, facts, opening, same = false, say = ''
   const mine = listed = { files, opening, same, say }, spec = view && view.ui && view.ui.image;
   try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
+/** what a card of "Open an image" stands for: as Explore opens it (`how`), and its list is then that of the dataset, with the filters of the person when it was that already. When the person stays with the image on screen, the list stays too */
+async function openCard(how, { dataset, opening, ...what }) {
+  let goes = false; await how({ ...what, opening: () => { goes = true; opening(); } });
+  if (goes && window.__modes) window.__modes.follow(dataset, { keep: window.__modes.session.explore.filter.dataset === dataset });
+}
 /** the files of the image on screen, as a project lists its sources */
 const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
 /** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */
@@ -1647,7 +1653,7 @@ const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { 
 async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
 window.__shell = { keptWork, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying(); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, codes: runCodes, imageName, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
+const project = installProject({ $, images: (files, folder) => void dataPanel().then((p) => p.drop(files, folder)).catch((e) => tell(`The files cannot be opened: ${e.message}`, 'error')), codes: runCodes, imageName, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)

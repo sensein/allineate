@@ -13,7 +13,7 @@ import { fractionalTransform } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
 import { PYTHON_MAX, pythonValues, withValues } from './python-run.js';
 import {
-  colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, isDark, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
+  colorLook, colorSetOf, contrastPerPart, grayAuto, isColorShader, isColorStack, partVolumes, pixelsIn, openedControls, valueWindow, FILE_CHANNELS_MAX,
   applied, inverse, besideOf, besideName, besideSource, zarrsIn, createViewerCore, waitForViewer, levelFactor, FILE_VOLUME_ID, fileVolumeAddress, imageLevels, apartName, xPerPixel, openParts, partLoading, planeOf, readsImage, sourceProblem, valueWindows, zarrLayerSource, VolumeHost, SegmentationStore, slabProvider, claimRank, registerVolumeWorker, reloadAddress, sourceUrls as coreSourceUrls, sourceUrlsHave,
   assembleLabels, memoryLimits, viewLimits, ViewerMemory, MissingParts, segLayer as coreSegLayer, replaceLayers, viewKey, restampSegSources, imageSource as imageSourceOf, axisIndex, padRange, isHwLayer, PART_OF_VIEW, markPart, CACHE_POLICY, Lru, Behind,
   PAGE_TOKEN, newPageToken, withPageToken, hashWithPageToken, volumeIdOf, volumeSourceUrl, slabVolumeId, layerSourceUrl, splitSegId,
@@ -1053,16 +1053,18 @@ async function pixelsInView(beside, { plane, whole = false, only }) {
   const fits = h.levels.findIndex((L) => area(L) <= LOOK_PIXELS), l = fits < 0 ? h.levels.length - 1 : fits, L = h.levels[l], zl = Math.min(L.shape[0] - 1, Math.floor(z / L.factor[0])), n = area(L); if (n <= 0) return null;
   const data = await h.read(l, [...at(L), zl, zl + 1]); return { im, n, data: only === undefined ? data : data.subarray(only * n, (only + 1) * n) };
 }
+/** the pixels in view and those of the whole plane (`all`); `whole`: the plane alone, read once */
+async function viewAndPlane(beside, q, whole, all = true) {
+  const plane = all && pixelsInView(beside, { ...q, whole: true }); return Promise.all([whole ? plane : pixelsInView(beside, q), plane]);
+}
 /** what suits plane `plane` of a color image on screen, from its pixels in view (or `whole`); null: nothing of it is in view */
 window.__hwNg.colorLook = async ({ plane = planeZ(), gray = 0, whole = false, beside = -1 } = {}) => {
-  const [got, all] = await Promise.all([whole, true].map((w) => pixelsInView(beside, { plane, whole: w }))); if (!got || !all || !got.im.rgb || got.im.apart) return null;
+  const [got, all] = await viewAndPlane(beside, { plane }, whole); if (!got || !all || !got.im.rgb || got.im.apart) return null;
   return colorLook(got.data, got.n, colorMost(got.im), gray, all);
 };
-/** whether almost nothing of a plane of a color image can be seen as stored */
-window.__hwNg.darkPlane = async ({ plane, beside = -1 }) => { const got = await pixelsInView(beside, { plane, whole: true }); return !!got && isDark(got.data, got.n, colorMost(got.im)); };
 /** what suits a gray channel, from its pixels in view; null: nothing of it is in view. `alone`: nothing is added to it. Else it does not have the grays to itself, and nearly all of its values go from black to white */
-window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true } = {}) => {
-  const [got, all] = await Promise.all((alone ? [false, true] : [false]).map((whole) => pixelsInView(beside, { plane, whole, only: channel }))); if (!got) return null;
+window.__hwNg.grayLook = async ({ plane = planeZ(), beside = -1, channel = 0, alone = true, whole = false } = {}) => {
+  const [got, all] = await viewAndPlane(beside, { plane, only: channel }, whole, alone); if (!got) return null;
   if (alone) return all && grayAuto(got.data, all.data); const w = valueWindow(got.data, 0.005, 0.998); return w && { black: w[0], white: w[1], gamma: 1, of: 'view' };
 };
 /** the controls that the layers of an image opened with; undefined: not yet read; null: not known, since a link or a file brought its own: measureOpened() finds out */

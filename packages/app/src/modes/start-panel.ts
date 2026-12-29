@@ -19,7 +19,7 @@ export interface Kept {
 export interface StartDeps {
   main: HTMLElement;
   mode(): ModeName;
-  data(what?: string): unknown;
+  data(what?: string, way?: 'here'): unknown;
   project(file: File): unknown;
   kept(): Promise<Kept[]>;
 }
@@ -63,7 +63,13 @@ export function installStart(d: StartDeps): void {
         'div',
         { className: 'hw-start-top' },
         h('div', {}, title, text, work),
-        waysIn({ title: 'Open something else', id: 'start', data: (v) => d.data(v), folder: () => d.data(), project: (f) => d.project(f) }),
+        waysIn({
+          title: 'Open something else',
+          id: 'start',
+          data: (v) => d.data(v),
+          folder: () => d.data('', 'here'),
+          project: (f) => d.project(f),
+        }),
       ),
       examples,
     );

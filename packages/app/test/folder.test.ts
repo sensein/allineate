@@ -209,6 +209,35 @@ describe('a folder', () => {
       ['DF/s1.tif', 3],
     ]);
   });
+  it('files chosen one by one may have the same name: each keeps its own place and content', async () => {
+    const f = (n: string, t: string) => new File([t], n);
+    const c = new FolderCollection(
+      folderOfFiles([f('image.tif', 'one'), f('image.tif', 'other'), f('b.tif', 'b'), f('my.zip', 'z')]),
+      tools,
+    );
+    const l = await all(c);
+    expect(l.map((i) => [i.name, i.path, i.size])).toEqual([
+      ['image.tif', 'image.tif', 3],
+      ['b.tif', 'b.tif', 1],
+      ['image.tif', 'same name B/image.tif', 5],
+    ]);
+    expect(l.every((i) => i.props.section === undefined)).toBe(true);
+    expect(await Promise.all((await c.resolve(l)).local!.map((x) => x.text()))).toEqual(['one', 'b', 'other']);
+    expect(c.projects).toEqual(['my.zip']);
+  });
+  it('a side file that could belong to either of two files with one name says nothing about them', async () => {
+    const f = (n: string, t: string) => new File([t], n);
+    const pixels = async (...files: File[]) => {
+      const c = new FolderCollection(folderOfFiles(files), tools);
+      return (await c.resolve(await all(c))).planes.map((p) => p.pixel);
+    };
+    const size = '{"PixelSize":[0.5,0.5]}';
+    expect(await pixels(f('scan.ome.tif', 'one'), f('scan.json', size))).toEqual([0.5]);
+    expect(await pixels(f('scan.ome.tif', 'one'), f('scan.ome.tif', 'other'), f('scan.json', size))).toEqual([undefined, undefined]);
+    const png = 'sub-1_sample-2_SEM.png';
+    expect(await pixels(f(png, 'one'), f(png, 'other'), f('sub-1_SEM.json', size))).toEqual([undefined, undefined]);
+    expect(await pixels(f('scan.tif', 'one'), f('scan.json', size), f('scan.json', '{"PixelSize":[2,2]}'))).toEqual([undefined]);
+  });
   it('finds the files of a project again: same place, another folder above or below, never another content', async () => {
     const want = await Promise.all(
       [

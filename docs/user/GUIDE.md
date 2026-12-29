@@ -97,13 +97,20 @@ alone.
 
 ### Open other images
 
-**A link of a dashboard or of Neuroglancer** goes into **Open data** too. A slab of this list opens as a slab, any other image as an
+**A link of a dashboard or of Neuroglancer** goes into **Open**, **From a link or number**, too. A slab of this list opens as a slab, any other image as an
 image. Only the images are used, not the colors or the position, and the page says how many images of the link it does not show.
 
-**Open data** in the top bar opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG and JPEG.
+**Open** in the top bar has three ways to an image, in every mode:
+
+- **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
+  find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
+- **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
+- **From this computer** [reads files or a folder](#open-images-on-your-computer).
+
+For a link or a number:
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
-   examples, and press **Look up**. The list shows the images with small pictures (none for large files and OME-Zarr). Filter it, or put it in another order.
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or put it in another order.
 2. Pick one image, or [several to open them together](#images-together), and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
@@ -116,8 +123,8 @@ JPEG file is loaded as a whole: from 20 MB on, the page says how large it is bef
   **all**: the three planes and 3-D.
 - **Slides**, one file each, open alone or together, also when their pixel sizes differ. Different sections become one stack. You can then [compare them](#compare-stains-and-sections).
 - **Brightness and color.** A gray image opens with the brightness of the data in its middle, a color image as stored. Black and white
-  point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. A very dark
-  color image offers **Brighten it**.
+  point, gamma, color, **Auto** and more are in the [Display panel](CHANNELS.md#opened-images), the same for every image. Auto runs once by itself when
+  an image opens; **Auto for every image** in Display switches that off.
 - OME-Zarr 0.4, 0.5 and 0.6 are read, with whole numbers of up to 32 bits and 32-bit floats. Of a time series, the first time point
   is shown. When a file cannot be opened, the page says why.
 
@@ -131,7 +138,15 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
 
-Pick several OME-Zarrs and press **Open**: volumes, slides, or both. The list **Images** at the upper left of the view has a line for
+Pick several images, and the page asks how you want to see them. For the sections of a dataset the list is under its cards:
+**Choose several to open together**.
+
+- **On each other, to align them**: each image is a layer, also when they are different sections. OME-Zarr only.
+- **One after the other, as a stack**: for different sections. When the page does not know that they are different ones, the button says
+  **Together, as their files say**.
+- **Side by side**: a stack with up to four images next to each other.
+
+Volumes, slides, or both can be open on each other. The list **Images** at the upper left of the view has a line for
 each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
 
 - **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
@@ -150,7 +165,7 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
 ##### Scenes of a dataset
 
 Some datasets hold scene files: views in which their makers put several images together, such as a whole hemisphere and finer scans in it.
-"Open data" lists them above the images, under **Scenes**.
+**From a link or number** lists them above the images, under **Scenes**.
 
 - The images open together, each where the scene puts it, with its brightness. Switch one on or off in the list, and zoom in.
 - The places that the scene names are buttons in the list. One moves the view there.
@@ -195,7 +210,13 @@ Their list has only these images; **Show the other images too** adds the rest, s
 
 ### Open images on your computer
 
-**Open data** also reads a folder on your computer. The files stay there: nothing is uploaded.
+**Open**, then **From this computer**, reads images on your computer. The files stay there: nothing is uploaded. TIFF, PNG, and JPEG open.
+OME-Zarr and NIfTI on your computer do not open yet.
+
+- **A few images**: press **Choose files…**, or drop them anywhere on the page. One image opens at once. Several are picked in the list, and the
+  page asks [how you want to see them](#images-together).
+- **A project file** that you saved opens in the same way, by itself. When it asks where its images are, choose them or drop them on the page.
+- **A folder**: drop it on the page (Chrome and Edge), or follow these steps.
 
 1. Press **Choose a folder…**. The list shows its images with small pictures. In Firefox and Safari the browser may speak of an
    upload. That only lets the page read the files.
@@ -203,7 +224,7 @@ Their list has only these images; **Show the other images too** adds the rest, s
    from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
    shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
    sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
-3. Choose the order (section, position or contrast), pick the images, and press **Open**.
+3. Choose the order (section, position or contrast), pick the images, and press **One after the other, as a stack**.
 
 The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
 the same. Files of other formats, such as CZI, are counted but not shown.
@@ -343,7 +364,7 @@ that you draw in a view of stains shows in all of them. One that you draw on the
 
 ### Compare stains and sections
 
-Open the images that belong together as one stack: pick them in **Open data** and press **Open**. Give their sections and
+Open the images that belong together as one stack: pick them in the list under **Open** and press **One after the other, as a stack**. Give their sections and
 contrasts there, so that the page knows which images show the same section. The bar under the image then compares them, in Explore
 and in Annotate. You can draw in every view.
 
@@ -547,7 +568,7 @@ await ng.segmentation(g > 5, view=v)             # what is True here is outlined
   Python code out. The file of **Export** and a link do not hold it.
 - Code from a link or a file never runs by itself: you read it first ([PYTHON-REVIEW.md](PYTHON-REVIEW.md)).
 
-**•••** in the top bar holds what you need less often: **Open data**, the results of software in the view with a box for each (`M` hides and shows them),
+**•••** in the top bar holds what you need less often: the results of software in the view with a box for each (`M` hides and shows them),
 **Hide results of software (blind)** for labeling a gold set, how new shapes are smoothed and simplified, **Clear all shapes**, **Viewer controls (Neuroglancer)** and **About**. Esc or a press elsewhere closes a menu.
 If the view has lines that were drawn with Neuroglancer's own tool, **Fill lines drawn in Neuroglancer** is there, too: it makes filled shapes of them.
 
@@ -810,7 +831,7 @@ To cite allineate, use [`CITATION.cff`](../../CITATION.cff).
 | Figures from Python | [#19](https://github.com/sensein/allineate/issues/19) |
 | Working together: rooms, presence, merging several people's labels | [#24](https://github.com/sensein/allineate/issues/24), [#25](https://github.com/sensein/allineate/issues/25) |
 | Stepping all views to the next section, copying a shape to another stain, automatic alignment, brightness per stain | [#280](https://github.com/sensein/allineate/issues/280) |
-| OME-Zarr, NIfTI, models and Python for images from **Open data** | [#269](https://github.com/sensein/allineate/issues/269) |
+| OME-Zarr, NIfTI, models and Python for images opened from elsewhere | [#269](https://github.com/sensein/allineate/issues/269) |
 | Models validated against human labels | [#16](https://github.com/sensein/allineate/issues/16) |
 
 ## 13. When something goes wrong

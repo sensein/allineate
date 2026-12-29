@@ -2,7 +2,7 @@
 // small picture is on screen or when it is chosen. Nothing leaves the computer. Two ways in: a directory handle (Chrome, Edge), which the
 // browser can keep for the next visit, and the files of a folder input (Firefox, Safari).
 import type { Collection, CollectionItem, FileRef, PlaneInfo, ResolvedItems } from '@hwseg/core';
-import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { bidsProperties, IMAGE_PROPERTIES, inheritedFrom } from './bids.js';
 import { guessFacts } from './facts.js';
 import { baseName, folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
@@ -68,12 +68,36 @@ export function folderOfHandle(top: DirHandle): Folder {
     },
   };
 }
-/** the files of `<input type="file" webkitdirectory>`: their paths start with the name of the folder */
+/** stands for the folder of files that the person chose or dropped one by one: the browser does not say where they lie */
+export const CHOSEN = 'chosen files';
+/** a file that a project or its labels are in, not an image */
+export const isProject = (name: string) => /\.(json|zip)$/i.test(name);
+/**
+ * Files chosen one by one have no folder, so two of them can have the same name: each further one gets a folder of its own in the list.
+ * Side files that could belong to either of them are left out, since a wrong pixel size would not be noticed.
+ */
+function apart(files: readonly FolderFile[]): FolderFile[] {
+  const count = new Map<string, number>();
+  for (const f of files) count.set(f.path, (count.get(f.path) ?? 0) + 1);
+  const twice = [...count.keys()].filter((p) => count.get(p)! > 1);
+  const unsure = new Set(twice.flatMap((p) => (/\.json$/i.test(p) ? [p] : inheritedFrom(p, [...count.keys()]))));
+  const seen = new Map<string, number>();
+  return files
+    .filter((f) => !unsure.has(f.path))
+    .map((f) => {
+      const n = seen.get(f.path) ?? 0;
+      seen.set(f.path, n + 1);
+      // letters: a number would be read as the number of the section
+      return n ? { ...f, path: `same name ${n < 26 ? String.fromCharCode(65 + n) : 'Z'.repeat(n - 24)}/${f.path}` } : f;
+    });
+}
+/** the files of `<input type="file" webkitdirectory>`: their paths start with the name of the folder; or files chosen one by one */
 export function folderOfFiles(files: readonly File[]): Folder {
-  const name = files[0]?.webkitRelativePath.split('/')[0] ?? 'folder';
-  const all = files
-    .map((f): FolderFile => ({ path: f.webkitRelativePath.split('/').slice(1).join('/') || f.name, size: f.size, file: async () => f }))
+  const name = files[0]?.webkitRelativePath?.split('/')[0] || CHOSEN;
+  const named = files
+    .map((f): FolderFile => ({ path: f.webkitRelativePath?.split('/').slice(1).join('/') || f.name, size: f.size, file: async () => f }))
     .filter((f) => !f.path.split('/').some((p) => skipped(p) || isZarr(p)));
+  const all = name === CHOSEN ? apart(named) : named;
   const depth = (f: FolderFile) => f.path.split('/').length;
   all.sort((a, b) => depth(a) - depth(b));
   const by = new Map(all.map((f) => [f.path, f]));
@@ -129,6 +153,8 @@ export class FolderCollection implements Collection {
   more = false;
   /** images of other formats, by their ending */
   readonly others = new Map<string, number>();
+  /** project files among them, by name: one opens only by itself */
+  readonly projects: string[] = [];
   private walking: AsyncGenerator<FolderFile> | null = null;
   private readonly files = new Map<string, FolderFile>();
   private readonly json = new Map<string, FolderFile[]>();
@@ -166,6 +192,7 @@ export class FolderCollection implements Collection {
         this.json.set(at, [...(this.json.get(at) ?? []), f]);
       } else if (IMAGE.test(f.path)) part.push(this.item(f));
       else {
+        if (/\.zip$/i.test(f.path)) this.projects.push(baseName(f.path));
         const other = OTHER.exec(f.path)?.[1]?.toUpperCase();
         if (other) this.others.set(other, (this.others.get(other) ?? 0) + 1);
       }
