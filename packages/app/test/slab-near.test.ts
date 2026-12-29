@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { besideMatrix, slabBeside, type NearSlab } from '../src/compare/slab-near.js';
 import type { Affine, SlabPlaces } from '../src/compare/slab-mri.js';
 
-const places = JSON.parse(fs.readFileSync(new URL('../../../demo/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
+const places = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/slab-places.json', import.meta.url), 'utf8')) as SlabPlaces;
 const slab = (sample: string, session: string, more: Partial<NearSlab> = {}): NearSlab => ({
   ...{ sub: 'MITU01', sample, stain: 'YO', session, sp: [2, 4, 4], off: [100, 1000, 20000], shape: [101, 5001, 10001], plane: 180 },
   ...more,

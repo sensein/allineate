@@ -7,7 +7,7 @@
 | task | regions |
 | backend | onnx |
 | role | menu |
-| input | stains ABETA, CD31, CR, GFAP, IBA1, LEC, MBP, NN, NPY, PTAU, PV, SMI, SMI312, SST, YO; 1 channel; in-plane voxel 0.34-164.1 um; (log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): hwseg.evaluate.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5 |
+| input | stains ABETA, CD31, CR, GFAP, IBA1, LEC, MBP, NN, NPY, PTAU, PV, SMI, SMI312, SST, YO; 1 channel; in-plane voxel 0.34-164.1 um; (log(I+1) - m) / s, with m the tissue median and s the robust tissue scale of the source's acquisition (the model card's Input section): allineate.evaluate.targets.acquisition_stats ported to the browser, on the source's level 5 (or its coarsest) smoothed at 100 um; training computed it from the acquisition's bank views at levels >= 5 |
 | outputs | semantic: tissue |
 | declared zoom | 0.5-160 um per screen pixel |
 | licence | CC-BY-4.0 (weights; training data DANDI:000108, CC-BY-4.0, with attribution) |

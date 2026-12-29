@@ -2,7 +2,7 @@
 
 > The pictures this page speaks of are no longer in the repository (#646, December 2026).
 
-A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/hwseg/places.py` for Python. Table: `demo/joins.json`.
+A slab of DANDI:000108 is imaged as up to 13 strips that overlap by about 0.8 mm. This page describes where they really lie, how the page shows them (issue #295), and how to convert between the places. Code: `packages/core/src/join.ts`, and `src/allineate/places.py` for Python. Table: `packages/app/site/joins.json`.
 
 ## What is wrong with the stated places
 
@@ -99,8 +99,8 @@ The same in Python, from the strips' stated translation, scale and shape:
 
 ```python
 import json
-from hwseg.places import StripPlaces
-places = StripPlaces(json.load(open("demo/joins.json")), "MITU01/20210717h14m15s57/152", "NN", {1: (translation, scale, shape), 2: ...})
+from allineate.places import StripPlaces
+places = StripPlaces(json.load(open("packages/app/site/joins.json")), "MITU01/20210717h14m15s57/152", "NN", {1: (translation, scale, shape), 2: ...})
 chunk, voxel = places.voxel_at((z, y, x))   # page -> strip and stored voxel
 places.page_of(chunk, voxel)                # and back
 places.to_stated((z, y, x))
@@ -149,9 +149,9 @@ For each acquisition (`subject/session/sample`):
 To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
 ```
-python3 scripts/seams/measure.py demo/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
-python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl demo/joins.json
-python3 scripts/seams/light.py --work out/level5 --write demo/joins.json   # the brightness; needs the cuts
+python3 scripts/seams/measure.py packages/app/site/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
+python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl packages/app/site/joins.json
+python3 scripts/seams/light.py --work out/level5 --write packages/app/site/joins.json   # the brightness; needs the cuts
 ```
 
 ## Limits

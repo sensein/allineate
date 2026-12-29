@@ -1,7 +1,7 @@
 // The small bar over the stack of all slabs of a brain (issue #267), or of all sections in a template: which one is under the pointer or at the
 // cross. A click on it opens it, at the same point and beside its reference; so does the button. Over one slab or section, a button leads back.
-// demo/shell.js says what is on screen and opens things.
-import { besideName, type ViewerCore } from '@hwseg/core';
+// packages/app/site/shell.js says what is on screen and opens things.
+import { besideName, type ViewerCore } from '@allineate/core';
 import { h } from '../modes/dom.js';
 import { inMri, inSlab, known, mriPoint, mriPosition, onBent, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
 import { goTo, pageOf, until, xyz } from './go-to.js';

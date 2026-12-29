@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Where a template of the brain lies in the space of each section -> a table for the page, in the form of demo/slab-places.json, and a cut
+"""Where a template of the brain lies in the space of each section -> a table for the page, in the form of packages/app/site/slab-places.json, and a cut
 through the template for its map. All values of the dataset come from a settings file (part "reference", settings/README.md).
 
-  python scripts/section_places.py --settings settings/001762.json --out demo/section-places.json --picture demo/section-map.webp
+  python scripts/section_places.py --settings settings/001762.json --out packages/app/site/section-places.json --picture packages/app/site/section-map.webp
 
 The dataset stores for each section a map of points: for a point of the section the point of the template. Lining up with a template is
 approximate anyway, so the page uses one flat plane in place of the map: a matrix per section, fitted by least squares. Each matrix says how

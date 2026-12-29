@@ -1,9 +1,9 @@
-"""The credits (demo/credits.json, issue #161) cannot drift from what the site ships.
+"""The credits (packages/app/site/credits.json, issue #161) cannot drift from what the site ships.
 
-The About panel renders demo/credits.json. This test fails when a package the page bundles or vendors (scripts/build.mjs
-VENDOR, the runtimes pinned in demo/vendor/runtime.js with the Pyodide wheels, the Neuroglancer pin in
-scripts/build_neuroglancer.sh), a vendored port's licence file (demo/vendor/) or a model in the registry
-(demo/models/registry.json) has no credits entry, when a pinned version differs from the one credited, or when a licence
+The About panel renders packages/app/site/credits.json. This test fails when a package the page bundles or vendors (scripts/build.mjs
+VENDOR, the runtimes pinned in packages/app/site/vendor/runtime.js with the Pyodide wheels, the Neuroglancer pin in
+scripts/build_neuroglancer.sh), a vendored port's licence file (packages/app/site/vendor/) or a model in the registry
+(packages/app/site/models/registry.json) has no credits entry, when a pinned version differs from the one credited, or when a licence
 file, a model card or a cited publication that the credits link to does not exist. CITATION.cff is checked too.
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-DEMO = ROOT / "demo"
+DEMO = ROOT / "packages" / "app" / "site"
 CREDITS = DEMO / "credits.json"
 GH = "https://github.com/sensein/allineate/blob/main/"
 SECTIONS = ("data", "software_page", "software_build", "models", "publications", "ontologies", "design_references", "ai", "people", "licences")
@@ -45,7 +45,7 @@ def bundled():
 
 def built_licences():
     """The licence files that `npm run build` copies from the packages it vendors, as site paths. They are not in the repository (#646);
-    the build stops when a package has none, and demo/test/about_test.mjs checks that the site serves them."""
+    the build stops when a package has none, and tests/browser/about_test.mjs checks that the site serves them."""
     return {f"vendor/LICENSE-{name}" for name in re.findall(r"\bpkg:\s*'([^']+)'", (ROOT / "scripts/build.mjs").read_text())}
 
 
@@ -92,7 +92,7 @@ def problems(c):
             out.append(f"{f} is served but not listed under licences")
     for f in sorted(linked | served):
         if f not in built_licences() and not (DEMO / f).is_file():
-            out.append(f"the credits link {f}, which does not exist under demo/")
+            out.append(f"the credits link {f}, which does not exist under packages/app/site/")
     for l in c.get("licences", []):
         if not (l.get("file") or l.get("url")):
             out.append(f"licence {l.get('name')}: no file or url")
@@ -137,7 +137,7 @@ def test_the_check_catches_a_missing_entry():
         (lambda c: next(e for e in c["software_page"] if e["id"] == "pyodide").update(version="0.0.1"), "pyodide 314"),
         (lambda c: next(e for e in c["software_page"] if e["id"] == "neuroglancer").update(commit="0" * 40), "neuroglancer is built from"),
         (lambda c: c["models"][0]["ids"].pop(0), "is in the registry but has no credits entry"),
-        (lambda c: c["licences"].append({"name": "x", "licence": "MIT", "file": "vendor/LICENSE-missing"}), "does not exist under demo/"),
+        (lambda c: c["licences"].append({"name": "x", "licence": "MIT", "file": "vendor/LICENSE-missing"}), "does not exist under packages/app/site/"),
         (lambda c: c["licences"].remove(next(l for l in c["licences"] if l.get("file") == "vendor/LICENSE-fzstd")), "not listed under licences"),
         (lambda c: c["publications"].pop(0), "which is not under publications"),
     ]:

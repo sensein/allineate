@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hwseg.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
+from allineate.registry import MODELS_DIR, ROOT, check_registry, load_registry, menu_entries, validate
 
 SCHEMA = json.loads((MODELS_DIR / "registry.schema.json").read_text())
 
@@ -98,7 +98,7 @@ def test_menu_selection(reg):
     assert all(e["status"] != "retired" for e in both)
     assert [e["key"] for e in both if e["status"] == "stable"] == [e["key"] for e in stable]
     assert stable == []                                                     # no model is stable yet: the default menu is empty
-    assert {"unet3d_tissue", "unet3d_nuclei", "synth_det3d", "synth_det2d"} <= {e["key"] for e in both}
+    assert [e["key"] for e in both] == ["unet3d_tissue", "synth_det2d"]     # the two other models for nuclei are no longer offered (#668)
 
 
 def test_no_hand_written_weights_are_offered(reg):
@@ -136,15 +136,15 @@ def test_reports_cards_status_are_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "demo" / "registry.js").exists(),
+@pytest.mark.skipif(shutil.which("node") is None or not (ROOT / "packages" / "app" / "site" / "registry.js").exists(),
                     reason="needs node and a build (npm run build); CI runs the same test in its job for JavaScript")
 def test_node_registry_tests():
-    r = subprocess.run(["node", str(ROOT / "demo/test/registry_test.mjs")], capture_output=True, text=True)
+    r = subprocess.run(["node", str(ROOT / "tests/browser/registry_test.mjs")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_validator_parity_edge_cases(reg):
-    """Same answers as demo/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
+    """Same answers as packages/app/site/registry.js: 1.0 is an integer and equals enum 1; an empty path counts as missing."""
     assert validate({"type": "integer", "enum": [1]}, 1.0) == []
     assert validate({"enum": [1]}, True)
     r = copy.deepcopy(reg)

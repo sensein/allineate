@@ -33,7 +33,7 @@ const run = (name: string) => read(`../../runtime/test/fixtures/run-params/${nam
 const O = run('onnx');
 const RETIRED = run('retired');
 const ONNX_ENTRIES = (read('fixtures/registry-onnx.json') as { models: RunModelEntry[] }).models;
-const SITE_REG = (read('../../../demo/models/registry.json') as { models: RunModelEntry[] }).models;
+const SITE_REG = (read('../../../packages/app/site/models/registry.json') as { models: RunModelEntry[] }).models;
 /** the site's registry, with the two entries of the fixture in place of its own */
 const REGISTRY = registryMap([...SITE_REG, ...ONNX_ENTRIES]);
 const ZARR = O.src.ids[0]!;

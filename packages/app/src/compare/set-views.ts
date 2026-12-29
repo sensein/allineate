@@ -4,9 +4,9 @@
 // which it always has there. So the person's layers, links, exports and what models read stay as they are.
 import {
   cameraOf,
-  colorLook,
   grayAuto,
   type Auto,
+  type ColorLook,
   imageReady,
   lookFrom,
   slicePanels,
@@ -15,11 +15,11 @@ import {
   type NavigationLike,
   type SlicePanelLike,
   type ViewerCore,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
 import { MAX_VIEWS, scaleBar, type Place } from './arrangement.js';
-import { changedLook, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
+import { changedLook, photoAuto, pictureKind, pictureLook, pictureTrack, withLook, type Look, type PictureKind } from './picture-look.js';
 import { closeMenu, openMenu, type MenuRow } from './popup.js';
 import type { Beside } from './slab-mri.js';
 import {
@@ -120,7 +120,7 @@ const ANSWER = 2500;
 const NARROW = 330;
 /** what decides the layers of a view */
 type Drawn = Pick<SetView, 'show' | 'color'>;
-/** outlines on a picture beside the stains, as links keep them (demo/trace-ui.js) */
+/** outlines on a picture beside the stains, as links keep them (packages/app/site/trace-ui.js) */
 const BESIDE = 'trace outlines: ';
 const alone = (stain: string) => `view: ${stain}`;
 const inColor = (stain: string) => `view: ${stain} in color`;
@@ -331,7 +331,7 @@ export function installSetViews(o: SetViewsOptions) {
     const v = set!.views[i]!;
     if (l.name.startsWith(BESIDE)) return false; // made anew over its picture (shapes)
     if (v.show.some(isNear)) return false;
-    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (demo/trace-ui.js, #461)
+    if (isLabel(l) && besideIn(v.show)) return false; // the shapes of the stains are dashed there (packages/app/site/trace-ui.js, #461)
     if (!v.over || (!isResultLayer(l) && !isLabel(l))) return true;
     if (isLabel(l) && !quick) return true; // in Annotate one sees what one draws, in every view
     return v.over.includes(isLabel(l) ? LABELS : resultOver(l.name));
@@ -612,7 +612,7 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     if (set) changed();
   }
-  function ready(i: number): boolean {
+  function ready(i: number, coarse = false): boolean {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
     const names = new Set(namesOf(set.views[i]!));
@@ -621,7 +621,7 @@ export function installSetViews(o: SetViewsOptions) {
       managedLayers: { name: string; layer: { renderLayers: readonly unknown[] } | null }[];
     };
     const drawn = new Set(managedLayers.filter((m) => names.has(m.name)).flatMap((m) => m.layer?.renderLayers ?? []));
-    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l));
+    return drawn.size > 0 && imageReady(p.panel.sliceView, (l) => drawn.has(l), coarse);
   }
   /** the person looks at stains in the colors that they have beside others */
   function colored(): boolean {
@@ -743,9 +743,7 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** what is drawn over an image, when it is not everything */
   const overText = (over: readonly string[]) =>
-    over.length
-      ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^(allineate|hwseg) /, ''))).join(', ')}`
-      : 'image only';
+    over.length ? `with ${over.map((o) => (o === LABELS ? 'labels' : o.slice(7).replace(/^allineate /, ''))).join(', ')}` : 'image only';
   /** what view `v` draws over its image, as its name says it */
   const overOf = (v: { over?: string[] }) =>
     v.over && !quick && !v.over.includes(LABELS) && (core.layers() as LayerLike[]).some(isLabel) ? [LABELS, ...v.over] : v.over;
@@ -781,7 +779,7 @@ export function installSetViews(o: SetViewsOptions) {
       const layers = core.layers() as LayerLike[];
       const over: [string, string][] = [
         ...(layers.some(isLabel) ? [[LABELS, 'Labels']] : []),
-        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^(allineate|hwseg) /, '')]),
+        ...layers.filter(isResultLayer).map((l) => [resultOver(l.name), l.name.replace(/^allineate /, '')]),
       ] as [string, string][];
       const drawn = () => set?.views[i]?.over ?? over.map(([k]) => k);
       const put = (next: string[]) => {
@@ -1207,29 +1205,47 @@ export function installSetViews(o: SetViewsOptions) {
       const now = withLook(l, set!.looks?.[b.role]);
       return { role: b.role, name, kind, look: pictureLook(now), opened: pictureLook(l), track: pictureTrack(now) };
     },
-    /** changes how a picture beside the stains is shown; null: as it opened */
-    setLook(role: Role, change: Look | null): void {
+    /** changes how a picture beside the stains is shown; null: as it opened. Gives all that is changed in it now */
+    setLook(role: Role, change: Look | null): Look | undefined {
       const b = beside.find((q) => q.role === role);
-      if (!set || !b?.layer) return;
+      if (!set || !b?.layer) return undefined;
       const looks = { ...set.looks, [role]: changedLook(b.layer, set.looks?.[role], change) };
       if (!looks[role]) delete looks[role];
       if (Object.keys(looks).length) set.looks = looks;
       else delete set.looks;
       core.refreshViews();
       told();
+      return looks[role];
     },
-    /** black and white point (and gamma) that suit a picture, from its part in the chosen view; null: nothing of it is there */
-    autoLook(role: Role): Auto | null {
+    /** another slab stands beside this one */
+    slabs: (): boolean => !!set?.views.some((v) => v.show.some(isNear)),
+    /** For Auto as an image opens: what stands alone in a view on screen, and is there at a coarse level.
+     * Stains by their layers, pictures by their roles with what was changed in them. */
+    lone(): { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } {
+      const out: { stains: string[]; pictures: { role: Role; look: Look | undefined }[] } = { stains: [], pictures: [] };
+      if (this.slabs()) return out; // slabs beside each other open with the same range, so that one can compare how bright they are
+      for (const i of set ? seen() : []) {
+        const v = set!.views[i]!;
+        const b = besideIn(v.show);
+        const of = b ? [] : stainsIn(v.show, has());
+        if (!(b ? b.layer && !asks(v.show) : of.length === 1 && !v.color) || !ready(i, true)) continue;
+        if (b) out.pictures.push({ role: b.role, look: set!.looks?.[b.role] });
+        else out.stains.push(...stains.filter((s) => s.stain === of[0]).map((s) => s.layer));
+      }
+      return out;
+    },
+    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
+    autoLook(role: Role): Auto | ColorLook | null {
       const b = beside.find((q) => q.role === role);
-      const k = set ? seen().indexOf(set.active) : -1;
+      const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
+      const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
       if (!b?.layer || k < 0) return null;
       const kind = pictureKind(b.layer);
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;
       if (kind === 'color') {
-        const l = colorLook(v.flat(), n, 255, set!.looks?.[role]?.gray ?? 0);
-        return l;
+        return photoAuto(v.flat(), n, set!.looks?.[role]?.gray ?? 0);
       }
       if (kind === 'stain') {
         const w = autoWindow(v[0]!.map((x) => Math.log(x + 1)));

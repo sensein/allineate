@@ -350,7 +350,13 @@ describe('displayName', () => {
     expect(displayName('x'.repeat(130))).toBe('x'.repeat(120) + '...');
   });
   it("gives what the page's other prompts give for a name (shownText), and is no less strict", () => {
-    for (const n of ['allineate detections', 'hwseg python: blobs', 'py: a\u202eb\u200bc\nd', 'p\u2066y\u2069 \u00ad x', 'y'.repeat(200)])
+    for (const n of [
+      'allineate detections',
+      'allineate python: blobs',
+      'py: a\u202eb\u200bc\nd',
+      'p\u2066y\u2069 \u00ad x',
+      'y'.repeat(200),
+    ])
       expect(displayName(n, 80)).toBe(shownText(n));
     // a variation selector and a private-use character are not format characters: shownText keeps them, the panel does not
     expect(shownText('py: a\ufe0fb\ue000c')).toBe('py: a\ufe0fb\ue000c');

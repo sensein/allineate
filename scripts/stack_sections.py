@@ -1,6 +1,8 @@
-"""Where each section lies in the stacked volumes of a brain: demo/stack-sections.json, for the page to name the section under the pointer.
+"""Where each section lies in the stacked volumes of a brain: packages/app/site/stack-sections.json,
+for the page to name the section under the pointer.
 
-    python scripts/stack_sections.py <folder with the stacked volumes> [--places demo/section-places.json] [--out demo/stack-sections.json] [--check]
+    python scripts/stack_sections.py <folder with the stacked volumes> [--places packages/app/site/section-places.json]
+        [--out packages/app/site/stack-sections.json] [--check]
 
 The matrix of a section is that of the places file: um in the reference -> um in the section, z across it. A section is bent in the
 reference, so `bend` says how far it lies from that flat plane: a polynomial of the fourth degree in x and y, fitted to the voxels
@@ -94,8 +96,8 @@ def series(path: pathlib.Path, stain: str, places: dict, check: bool, rng: np.ra
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("folder", type=pathlib.Path)
-    p.add_argument("--places", type=pathlib.Path, default=pathlib.Path("demo/section-places.json"))
-    p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("demo/stack-sections.json"))
+    p.add_argument("--places", type=pathlib.Path, default=pathlib.Path("packages/app/site/section-places.json"))
+    p.add_argument("--out", type=pathlib.Path, default=pathlib.Path("packages/app/site/stack-sections.json"))
     p.add_argument("--check", action="store_true", help="compare degrees of the polynomial")
     o = p.parse_args()
     places, rng, slabs, checked = json.loads(o.places.read_text()), np.random.default_rng(1), {}, {}
@@ -106,7 +108,7 @@ def main() -> None:
     out = {
         "about": "Where each section lies in the stacked volumes of MR243: um in the template (x right, y front, z up) -> um in the section, z across it, how far it is bent from that plane, and the box of its tissue. For naming the section at a point. Placed by software, not checked by a person.",
         "made_by": "scripts/stack_sections.py",
-        "made_from": "labels/sections of the stacked volumes, and demo/section-places.json",
+        "made_from": "labels/sections of the stacked volumes, and packages/app/site/section-places.json",
         "date": datetime.date.today().isoformat(),
         "license": "CC-BY-4.0",
         "subject": "MR243",

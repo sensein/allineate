@@ -1,5 +1,5 @@
 // Messages between a page and its reader worker.
-import type { Box3, FileRef, ValueWindow, VolumeLevel } from '@hwseg/core';
+import type { Box3, FileRef, ValueWindow, VolumeLevel } from '@allineate/core';
 import type { OpenedInfo, OpenOptions } from './image.js';
 import type { Pixels } from './slab-picture.js';
 import type { Input, Samples } from './types.js';

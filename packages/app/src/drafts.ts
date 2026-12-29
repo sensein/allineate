@@ -29,7 +29,7 @@ export interface Draft<S = unknown> {
   count: number;
   /** up to which change of the page it goes (Note) */
   n?: number;
-  /** how to open the image again (demo/shell.js); not there for files of the person's computer, and in entries from before this was kept */
+  /** how to open the image again (packages/app/site/shell.js); not there for files of the person's computer, and in entries from before this was kept */
   open?: unknown;
   state: S;
 }

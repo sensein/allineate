@@ -1,4 +1,4 @@
-"""Entries of a featured dataset for Explore: demo/collections/<dataset>.json and its small pictures (issues #289, #269).
+"""Entries of a featured dataset for Explore: datasets/collections/<dataset>.json and its small pictures (issues #289, #269).
 
 Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes one entry per volume, which the app opens by its
 asset. Only metadata and the coarsest level are read. A volume that holds nothing in its middle plane is left out: it would open
@@ -111,7 +111,7 @@ def main() -> None:
         help="each contrast of a sample is a card of its own",
     )
     p.add_argument(
-        "--out", type=Path, default=Path(__file__).parents[1] / "demo" / "collections"
+        "--out", type=Path, default=Path(__file__).parents[1] / "datasets" / "collections"
     )
     o = p.parse_args()
     source, entries = o.source or o.dataset, []

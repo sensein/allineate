@@ -1,6 +1,6 @@
 // The one place that touches Neuroglancer internals. Everything else (ng-hook.js, the shell, later the app) reads the
 // view and changes layers through ViewerCore. The viewer is typed structurally (NgViewerLike), so the adapter is tested
-// in node with a fake viewer; the Playwright tests (demo/test/viewer_core_test.mjs) run it against the real build.
+// in node with a fake viewer; the Playwright tests (tests/browser/viewer_core_test.mjs) run it against the real build.
 import { fovFromProbes, fovFromState, type Fov, type PanelSize } from './fov.js';
 import {
   inViewerSpace,

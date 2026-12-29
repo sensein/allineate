@@ -17,7 +17,7 @@ import lib  # noqa: E402
 import strips as ST  # noqa: E402
 
 sys.path.insert(0, str(lib.ROOT / "src"))
-from hwseg import illumination as IL  # noqa: E402
+from allineate import illumination as IL  # noqa: E402
 
 RIM = 60.0             # um beyond the half distance between two sections: fills the voxels between two slabs that neither would claim
 ODD = 0.2              # log: a seam this far from the usual brightness ratio means that one strip is dimmer as a whole
@@ -263,7 +263,7 @@ def main():
         sys.exit(1 if any(kinds.values()) else 0)
     out = a.work / "pieces"
     out.mkdir(parents=True, exist_ok=True)
-    files = [*sorted(Path(__file__).parent.glob("*.py")), lib.ROOT / "src/hwseg/illumination.py", a.settings, *filter(None, (a.runs, a.decisions))]
+    files = [*sorted(Path(__file__).parent.glob("*.py")), lib.ROOT / "src/allineate/illumination.py", a.settings, *filter(None, (a.runs, a.decisions))]
     code = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     drop_old(inputs, out)
     i, n = map(int, a.part.split("/"))

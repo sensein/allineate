@@ -11,7 +11,7 @@ import {
   type FileRef,
   type PlaneInfo,
   type ResolvedItems,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
 import { decoded } from './pasted-link.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';

@@ -1,4 +1,4 @@
-// demo/ng-state.js moved to packages/core/src/ng-state.ts: same states as the pilot module (golden recorded from it).
+// packages/app/site/ng-state.js moved to packages/core/src/ng-state.ts: same states as the pilot module (golden recorded from it).
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { fileNgState, NG_SHADER, ZARR_URL, ngState, ngStateVirtual, virtualUrl, volumeIdOf, xPerPixel } from '../src/index.js';

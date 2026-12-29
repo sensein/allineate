@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from test_illumination import SP, phantom
 
-from hwseg import illumination as IL
+from allineate import illumination as IL
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = ("lib", "strips", "pieces")

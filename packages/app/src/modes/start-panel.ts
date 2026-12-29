@@ -1,6 +1,6 @@
 // What the page shows in place of the viewer while no image is open: how to open something, unsaved work that this browser kept, and the
-// featured datasets as on the front page (front/cards.ts, demo/collections/index.json). Nothing here reads image data. The shell says when
-// (`data-hw-start` on the body, demo/shell.js); the panel is made the first time it is needed.
+// featured datasets as on the front page (front/cards.ts, datasets/collections/index.json). Nothing here reads image data. The shell says when
+// (`data-hw-start` on the body, packages/app/site/shell.js); the panel is made the first time it is needed.
 import { card, waysIn } from '../front/cards.js';
 import { readFeatured } from '../front/featured.js';
 import { draftTime } from '../draft-time.js';
@@ -19,7 +19,7 @@ export interface Kept {
 export interface StartDeps {
   main: HTMLElement;
   mode(): ModeName;
-  data(what?: string): unknown;
+  data(what?: string, way?: 'here'): unknown;
   project(file: File): unknown;
   kept(): Promise<Kept[]>;
 }
@@ -28,13 +28,11 @@ const TITLE: Record<ModeName, string> = {
   explore: 'Choose what to open',
   annotate: 'Nothing to annotate yet',
   review: 'Nothing to review yet',
-  workbench: 'Nothing is open yet',
 };
 const TEXT: Record<ModeName, string> = {
   explore: 'Take a sample from the list, one of the examples below, or data of your own.',
   annotate: 'Open an image first: one of the examples below, or data of your own. All samples are in Explore.',
   review: 'Open a project with annotations, or an image. All samples are in Explore.',
-  workbench: 'Models and Python work on the image on screen. Open one first. All samples are in Explore.',
 };
 
 export function installStart(d: StartDeps): void {
@@ -65,7 +63,13 @@ export function installStart(d: StartDeps): void {
         'div',
         { className: 'hw-start-top' },
         h('div', {}, title, text, work),
-        waysIn({ title: 'Open something else', id: 'start', data: (v) => d.data(v), folder: () => d.data(), project: (f) => d.project(f) }),
+        waysIn({
+          title: 'Open something else',
+          id: 'start',
+          data: (v) => d.data(v),
+          folder: () => d.data('', 'here'),
+          project: (f) => d.project(f),
+        }),
       ),
       examples,
     );

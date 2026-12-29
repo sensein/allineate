@@ -54,7 +54,7 @@
       "url": "https://dandiarchive.org/dandiset/001762/draft/files?location=derivatives"
     },
     "facts_from": {
-      "text": "Metadata of the three volumes: 66 tracer and 72 Nissl sections. 135 of them can be opened: demo/stack-sections.json",
+      "text": "Metadata of the three volumes: 66 tracer and 72 Nissl sections. 135 of them can be opened: packages/app/site/stack-sections.json",
       "samples": "derivatives/allineate, sub-MR243",
       "bytes": "Size of the three volumes, DANDI API, 2026-12-28",
       "voxel": "OME-Zarr metadata of the volumes",

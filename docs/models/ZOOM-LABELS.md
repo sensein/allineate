@@ -9,9 +9,9 @@ sign is demoted to a reported check; the decision is made on **cell density**, w
 white matter whatever the stain makes bright. This stage makes and validates the labels; it trains nothing. A
 general multiscale model is out of scope (#206).
 
-Code: `src/hwseg/levelsets/density.py` (blob detector, density maps, profile segmentation), `zoomlabels.py`
+Code: `src/allineate/levelsets/density.py` (blob detector, density maps, profile segmentation), `zoomlabels.py`
 (coarse labels, fine context, depth bands, per-view labels and masks, provenance), `zoomlabels_eval.py` (phantom,
-myelin and bank-stack runs, figures, report), `phantom.density_phantom`; CLI `python -m hwseg.levelsets
+myelin and bank-stack runs, figures, report), `phantom.density_phantom`; CLI `python -m allineate.levelsets
 zoom-phantom | zoom-views | zoom-myelin | zoom-report`; tests in `tests/test_levelsets_zoomlabels.py`. NumPy and
 SciPy only.
 
@@ -762,10 +762,10 @@ the ledger of the runs, which is kept outside the repository ([runs/README.md](r
 
 ```bash
 # on ORCD, in sbatch (about 15 min and up to 96 GB per stack); M = bank manifest.csv.gz, B = bank directory
-python -m hwseg.levelsets zoom-phantom --out $OUT/phantom    # 34 + 68 no-white-matter phantoms (--sets to split)
-python -m hwseg.levelsets zoom-myelin --out $OUT/myelin                      # streams YO / MBP / SMI312 from DANDI
-python -m hwseg.levelsets zoom-views --manifest $M --bank $B --out $OUT/views --index $I --of 6   # select_stacks
-python -m hwseg.levelsets zoom-report --phantom $OUT/phantom/zoom_phantom.json --myelin $OUT/myelin \
+python -m allineate.levelsets zoom-phantom --out $OUT/phantom    # 34 + 68 no-white-matter phantoms (--sets to split)
+python -m allineate.levelsets zoom-myelin --out $OUT/myelin                      # streams YO / MBP / SMI312 from DANDI
+python -m allineate.levelsets zoom-views --manifest $M --bank $B --out $OUT/views --index $I --of 6   # select_stacks
+python -m allineate.levelsets zoom-report --phantom $OUT/phantom/zoom_phantom.json --myelin $OUT/myelin \
     --views $OUT/views
 pytest tests/test_levelsets_zoomlabels.py
 ```

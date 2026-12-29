@@ -145,24 +145,21 @@ describe('sanitizeState: what loads as is', () => {
     expect(sanitizeState(state(image(`precomputed://${SITE}virtual/slab/${A}+${OTHER}~j`)), ctx).refused).toHaveLength(1);
   });
 
-  // #220: result layers are named `allineate ...`; links and project files made before it name them `hwseg ...`. The checks read
-  // sources, run parameters and shaders, never the name, so both load alike.
-  it('checks result layers named allineate ... and, from older links, hwseg ... alike', () => {
+  // The checks read sources, run parameters and shaders, never the name of a layer, so another name loads alike
+  it('checks result layers by what they hold, not by their names', () => {
     const at = (prefix: string) =>
       sanitizeState(state(image(), seg(`${prefix} tissue segmentation`, P.onnx), seg(`${prefix} python: blobs`, P.py)), ctx);
-    const now = at('allineate'),
-      old = at('hwseg');
-    for (const r of [now, old]) {
+    const own = at('allineate'),
+      other = at('something else');
+    for (const r of [own, other]) {
       expect(r.refused).toEqual([]);
       expect(r.ask).toEqual([]);
       expect(r.runs.map((x) => x.kind)).toEqual(['onnx', 'py']);
     }
-    expect(names(now)).toEqual(['slab', 'allineate tissue segmentation', 'allineate python: blobs']);
-    expect(names(old)).toEqual(['slab', 'hwseg tissue segmentation', 'hwseg python: blobs']);
-    const sources = (r: typeof now) => (r.state.layers ?? []).map((l) => l.source);
-    expect(sources(old)).toEqual(sources(now));
-    // and the budget counts them alike: a link's runs are the same whatever the layers are called
-    expect(old.runs.map((x) => x.id)).toEqual(now.runs.map((x) => x.id));
+    expect(names(own)).toEqual(['slab', 'allineate tissue segmentation', 'allineate python: blobs']);
+    const sources = (r: typeof own) => (r.state.layers ?? []).map((l) => l.source);
+    expect(sources(other)).toEqual(sources(own));
+    expect(other.runs.map((x) => x.id)).toEqual(own.runs.map((x) => x.id));
   });
 
   it('accepts a stamped segmentation URL and a source object with a transform', () => {
@@ -514,7 +511,7 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
 
 describe('sanitizeState: shaders', () => {
   it("the tracing module's outline shader is the app's own: a link with traced outlines loads them without asking (#69, #145, #149)", () => {
-    const ui = fs.readFileSync(new URL('../../../demo/trace-ui.js', import.meta.url), 'utf8');
+    const ui = fs.readFileSync(new URL('../../../packages/app/site/trace-ui.js', import.meta.url), 'utf8');
     const written = /const LINE_SHADER = `([^`]*)`;/.exec(ui)?.[1];
     expect(written).toBe(TRACE_OUTLINE_SHADER);
     const r = sanitizeState(state(image(), ann(3, { name: 'trace outlines', shader: written })), ctx);
@@ -609,7 +606,7 @@ describe('sanitizeState: Neuroglancer keys only, render settings within limits',
   const fixture = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/project/ng-state.json', import.meta.url), 'utf8')) as {
     layers: { name: string }[];
   };
-  fixture.layers = fixture.layers.filter((l) => !l.name.startsWith('hwseg regions')); // of a model that is gone: refused, as above
+  fixture.layers = fixture.layers.filter((l) => !l.name.startsWith('allineate regions')); // of a model that is gone: refused, as above
   it('the states the app and Neuroglancer write keep every key (no notes beyond pointing volumes at this site)', () => {
     const g = golden as Record<string, unknown>;
     for (const st of [

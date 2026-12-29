@@ -1,17 +1,17 @@
-"""hwseg.places against packages/core/src/join.ts (same fixture), the table of the page, and volume.places of label files (issue #295)."""
+"""allineate.places against packages/core/src/join.ts (same fixture), the table of the page, and volume.places of label files (issue #295)."""
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from hwseg.labels import VolumeRef, validate
-from hwseg.merge import MergeError, common_grid
-from hwseg.places import StripPlaces, slab_scale
+from allineate.labels import VolumeRef, validate
+from allineate.merge import MergeError, common_grid
+from allineate.places import StripPlaces, slab_scale
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((ROOT / "packages/core/test/fixtures/strip-places.json").read_text())["slabs"]
-TABLE = json.loads((ROOT / "demo/joins.json").read_text())
+TABLE = json.loads((ROOT / "packages/app/site/joins.json").read_text())
 
 
 @pytest.mark.parametrize("s", FIXTURE, ids=lambda s: s["slab"] + " " + s["stain"])
@@ -114,7 +114,7 @@ def test_the_size_is_not_guessed():
 
 
 def test_the_stain_whose_places_the_page_keeps():
-    slabs = json.loads((ROOT / "demo/joins.json").read_text())["slabs"]
+    slabs = json.loads((ROOT / "packages/app/site/joins.json").read_text())["slabs"]
     for name, e in slabs.items():
         assert e.get("from") in e["stains"] or ("from" not in e and len(e["knots"]) == 1), name
         assert e.get("down", 1) > 0, name

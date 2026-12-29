@@ -1,6 +1,6 @@
 // Content Security Policy, framing protection and referrer policy (issue #71): the policies, the <meta> elements in both
 // documents, the headers the service worker adds, and the frame check. The browser side is tested end to end in
-// demo/test/csp_test.mjs; here the pure parts (packages/core/src/csp.ts and its generated builds).
+// tests/browser/csp_test.mjs; here the pure parts (packages/core/src/csp.ts and its generated builds).
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
@@ -110,8 +110,8 @@ describe('the <meta> elements', () => {
       'content="default-src \'none\'; img-src https://a.example/?x=&quot;y&quot;&amp;z"',
     );
   });
-  it('come first in the <head> of demo/index.html, with the charset still in the first 1024 bytes', () => {
-    const html = read('demo/index.html');
+  it('come first in the <head> of packages/app/site/index.html, with the charset still in the first 1024 bytes', () => {
+    const html = read('packages/app/site/index.html');
     const head = html.indexOf('<head>') + '<head>'.length;
     expect(html.slice(head).trimStart().startsWith(metaTags(SHELL))).toBe(true);
     expect(Buffer.from(html).indexOf('<meta charset="utf-8">')).toBeLessThan(1024 - 22);
@@ -232,7 +232,7 @@ describe('crossOriginFramed', () => {
     expect(crossOriginFramed(win({ location: { origin: 'http://localhost:8001' } }))).toBe(true);
   });
   it('guards running code from a link in the hook and in the shell', () => {
-    const hook = read('demo/ng-hook.js');
+    const hook = read('packages/app/site/ng-hook.js');
     expect(hook).toContain("import { crossOriginFramed } from './csp.js';");
     expect(hook).toMatch(/window\.__hwNg\.approvePy = async \(id\) => \{[^\n]*\n {2}if \(FRAMED\) \{ say\('refused:/);
     // the review panel (#67) refuses approval, in the hook and in the shell, when either check sees a page of another site
@@ -241,16 +241,16 @@ describe('crossOriginFramed', () => {
     expect(hook).toMatch(
       /window\.__hwNg\.approvePyCode = async \(keys\) => \{[^\n]*\n {2}const f = framedBy\(\);\n {2}if \(f\.length\) \{ say\(`refused/,
     );
-    const shell = read('demo/shell.js');
+    const shell = read('packages/app/site/shell.js');
     expect(shell).toContain('const FRAMED = crossOriginFramed(window);');
     expect(shell).toContain(framed);
     expect(shell).toMatch(/framedBy: \(\) => framedBy\(\),/);
   });
 });
 
-describe('the service worker (demo/sw.js, built from sw.ts)', () => {
+describe('the service worker (packages/app/site/sw.js, built from sw.ts)', () => {
   type Handler = (e: unknown) => void;
-  /** Run the generated demo/sw.js in a context of its own, with a fake worker scope and a fake network; return its fetch handler. */
+  /** Run the generated packages/app/site/sw.js in a context of its own, with a fake worker scope and a fake network; return its fetch handler. */
   function loadWorker(network: (req: Request) => Response) {
     const handlers: Record<string, Handler[]> = {};
     const scope = {
@@ -265,7 +265,7 @@ describe('the service worker (demo/sw.js, built from sw.ts)', () => {
       return network(req);
     };
     const box = { self: scope, fetch: fetchImpl, URL, Response, Headers, Request, MessageChannel, setTimeout, clearTimeout, console };
-    vm.runInNewContext(read('demo/sw.js'), box);
+    vm.runInNewContext(read('packages/app/site/sw.js'), box);
     expect(handlers.fetch, 'one fetch handler').toHaveLength(1);
     const dispatch = (url: string, init: { mode?: string; destination?: string } = {}) => {
       const request = {
@@ -328,9 +328,9 @@ describe('the service worker (demo/sw.js, built from sw.ts)', () => {
   });
 
   it('has no importScripts or global hand-off any more: sw.ts imports csp.ts and the bundle holds both', () => {
-    const sw = read('demo/sw.js');
+    const sw = read('packages/app/site/sw.js');
     expect(sw).not.toMatch(/importScripts|hwCsp/);
-    expect(fs.existsSync(new URL('../../../demo/sw-csp.js', import.meta.url))).toBe(false);
+    expect(fs.existsSync(new URL('../../../packages/app/site/sw-csp.js', import.meta.url))).toBe(false);
     expect(read('packages/core/src/sw.ts')).toContain("import { headersFor, withHeaders } from './csp.js';");
   });
 });

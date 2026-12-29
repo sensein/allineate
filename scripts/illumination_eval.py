@@ -16,8 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from scipy import ndimage as ndi
 
-from hwseg import illumination as IL
-from hwseg.levelsets import normalize as N
+from allineate import illumination as IL
+from allineate.levelsets import normalize as N
 
 HELD = re.compile(r"SChmi53|sub-MITU01_.*_sample-(155|156|157)(_|R)")
 API = "https://api.dandiarchive.org/api/dandisets/000108/versions/draft/assets/?page_size=1000&path="

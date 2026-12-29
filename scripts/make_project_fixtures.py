@@ -3,7 +3,7 @@
     PYTHONPATH=src python scripts/make_project_fixtures.py
 
 Fixtures (small, committed): a label document (painted sets, erase outlines, traced vector shapes), a viewer state with every kind of layer the project file treats specially,
-a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
+a 0.1 draft project (allineate.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
 TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
 ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
 Python tests read (tests/test_project.py).
@@ -18,8 +18,8 @@ import zipfile
 
 import numpy as np
 
-from hwseg import labels as L
-from hwseg import project as P
+from allineate import labels as L
+from allineate import project as P
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "project"
 CREATED = "2026-12-16T12:00:00Z"
@@ -91,14 +91,14 @@ def viewer_state() -> dict:
         "layers": [
             {"type": "image", "name": "YO slab (2 strips, stitched)", "source": f"precomputed://{SITE}virtual/slab/{'+'.join(IDS)}",
              "shaderControls": {"lo": 4.2, "hi": 9.1, "gamma": 0.8}},
-            {"type": "segmentation", "name": "hwseg regions (hierarchical): depth bands / white matter", "source": seg_url(hreg, "m1"),
+            {"type": "segmentation", "name": "allineate regions (hierarchical): depth bands / white matter", "source": seg_url(hreg, "m1"),
              "selectedAlpha": 0.55, "segmentColors": {"1": "#fde725"}},
             {"type": "segmentation", "name": "py: probe", "source": {"url": seg_url(py, "m2"), "transform": tf}, "selectedAlpha": 0.55},
             {"type": "segmentation", "name": "trace: regions", "source": seg_url(trace, "x9"), "selectedAlpha": 0.55},
             {"type": "annotation", "name": "trace outlines", "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
              "annotations": [{"type": "polyline", "id": "trace-1", "points": [[0, 0, 12], [10, 0, 12], [10, 10, 12]], "description": "{\"trace\":1}"},
                              {"type": "polyline", "id": "userpoly1", "points": [[50, 50, 12], [60, 50, 12], [60, 60, 12]]}]},
-            {"type": "annotation", "name": "hwseg detections", "visible": False, "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
+            {"type": "annotation", "name": "allineate detections", "visible": False, "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
              "annotations": [{"type": "ellipsoid", "id": "d0", "center": [100, 100, 12], "radii": [3, 3, 2]}]},
         ],
         "selectedLayer": {"visible": True, "layer": "YO slab (2 strips, stitched)"},
@@ -115,7 +115,7 @@ UI = {"sub": "MITU01", "stain": "YO", "sample": "90", "session": "20210919h18m20
 
 
 def copy_merged_names() -> None:
-    """merged-names.json is a copy of hwseg.merge's seeded merge (tests/fixtures/merge/merged-names.json, #63): names in
+    """merged-names.json is a copy of allineate.merge's seeded merge (tests/fixtures/merge/merged-names.json, #63): names in
     every field that can hold one, and two commits of one content. Its versions hold as written, and still do under a later
     label schema, where reading it records the change as a version (issue #261), so it is copied as it is."""
     shutil.copyfile(OUT.parent / "merge" / "merged-names.json", OUT / "merged-names.json")

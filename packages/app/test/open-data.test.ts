@@ -2,7 +2,7 @@
 // project files name it.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { VolumeInfo } from '@hwseg/core';
+import type { VolumeInfo } from '@allineate/core';
 import { bidsProperties, inheritedFrom, ordered, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
 import { inKnownSpace, knownPixel, readKnown } from '../src/known.js';
@@ -349,7 +349,7 @@ describe('facts beside the archive', () => {
     expect(knownPixel(k, [undefined], undefined)).toBeNull();
   });
   it('the file of the site is read, and its examples are places the dialog understands', () => {
-    const f = readKnown(JSON.parse(fs.readFileSync(new URL('../../../demo/open-data.json', import.meta.url), 'utf8')));
+    const f = readKnown(JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/open-data.json', import.meta.url), 'utf8')));
     expect(f.pixels.size).toBeGreaterThan(50);
     expect(f.examples.length).toBeGreaterThan(2);
     for (const e of f.examples) expect(parseTarget(e.open)).not.toBeNull();

@@ -3,9 +3,9 @@
 // outlines), the layer list a link is copied with (with or without its Python layers, code and points; layers whose code this page
 // may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
 // provenance).
-// The dialogs are share-dialog.ts; both build into demo/share.js.
+// The dialogs are share-dialog.ts; both build into packages/app/site/share.js.
 import { commentsIn, commentsText, earlierIn, earlierText, NO_NAME, type News } from '../../annotate/src/comments.js';
-import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
+import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@allineate/core';
 
 /** Characters that could reorder or hide the text around a name: bidirectional and other format characters, controls, private-use
  * characters, line and paragraph separators. */
@@ -221,7 +221,7 @@ export interface LabelDocLike {
     tool?: string;
     /** free text (a person can write a name here) */
     notes?: string;
-    /** hwseg.merge (#63) writes params.identity {display_name, annotator}; earlier drafts params.exported_annotator */
+    /** allineate.merge (#63) writes params.identity {display_name, annotator}; earlier drafts params.exported_annotator */
     params?: { identity?: unknown; exported_annotator?: unknown; [k: string]: unknown };
     [k: string]: unknown;
   }[];
@@ -277,7 +277,7 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
 
 /**
  * The fields of a label document that hold names, as paths: the fields a project saved without names changes (#59,
- * docs/project/SCHEMA.md "Names"), with `identity.<key>` for each text in the `params.identity` that hwseg.merge (#63) writes
+ * docs/project/SCHEMA.md "Names"), with `identity.<key>` for each text in the `params.identity` that allineate.merge (#63) writes
  * (display_name, the input record's own annotator). Provenance `notes` is free text: a person can write a name there, so its
  * text is listed too (NOTES_FIELD).
  */

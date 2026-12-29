@@ -1,5 +1,5 @@
 // The row above a slab that says which images stand in which view (view-set.ts, issue #306), in the app page. createElement and textContent
-// only. Built into demo/view-sets.js. The names, menus and arrows on each view are drawn in the Neuroglancer page (set-views.ts).
+// only. Built into packages/app/site/view-sets.js. The names, menus and arrows on each view are drawn in the Neuroglancer page (set-views.ts).
 import { h, isTyping } from '../modes/dom.js';
 import { MAX_VIEWS } from './arrangement.js';
 import { openMenu, type MenuRow } from './popup.js';

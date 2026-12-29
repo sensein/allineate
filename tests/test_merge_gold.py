@@ -6,8 +6,8 @@ Signature verification (ECDSA P-256, design step M5) is not implemented, so ``go
 unless a verifier is passed. The positive control passes ``TEST_VERIFIER``, which only stands in for that check."""
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 DATE = "2026-12-19"
 VOL = L.VolumeRef(shape=(1, 1, 2), voxel_size_um=(1.0, 1.0, 1.0), dandiset="000108", asset="sub-X/x.ome.zarr")

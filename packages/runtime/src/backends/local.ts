@@ -1,7 +1,7 @@
 // The backends that run in this JavaScript context: the runtime's worker (worker.ts), or the page when no worker can be used.
 // Browser-only (WebGPU, fetch, the zarr reader); the pure logic they use is unit-tested in node.
 import { Slab, Zarr } from '@legacy/zarr.js';
-import { Joins, type JoinAsset } from '@hwseg/core';
+import { Joins, type JoinAsset } from '@allineate/core';
 import type { Backend } from '../backend.js';
 import { ByteLru } from '../cache.js';
 import type { JobSource } from '../job.js';

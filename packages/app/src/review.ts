@@ -1,7 +1,7 @@
 // Review of Python code the person did not type (issue #67, security review M1): what the review panel shows and decides.
 // Pure logic, no DOM: the code's lines as Python reads them, visible markers for invisible, bidirectional and control
 // characters, its size and SHA-256, the approval record keyed by that hash, and whether the page is framed by another
-// origin. The panel itself is review-panel.ts; the viewer hook (demo/ng-hook.js) keeps an ApprovalRecord per page load.
+// origin. The panel itself is review-panel.ts; the viewer hook (packages/app/site/ng-hook.js) keeps an ApprovalRecord per page load.
 import { shownText } from '../../annotate/src/project.js';
 
 // ---------------------------------------------------------------------------------------------------------- SHA-256
@@ -320,7 +320,7 @@ export type Decision = 'pending' | 'approved' | 'declined';
 
 /**
  * The image data a Python layer asks the page to read when it runs: its image source and the crop of its saved view (pyramid
- * level, box, planes). When the page regenerates the layer, `ng.read()` returns exactly this crop (demo/ng-hook.js, `forced`), so
+ * level, box, planes). When the page regenerates the layer, `ng.read()` returns exactly this crop (packages/app/site/ng-hook.js, `forced`), so
  * an approval is given for this code on this data. It is the data the layer requests: the approved code still runs with the
  * page's access (it could fetch other data itself), which only the sandbox of issue #66 takes away.
  */

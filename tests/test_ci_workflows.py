@@ -584,7 +584,7 @@ if path.endswith("/zip"):
 head = {{"ref": "a", "sha": "a" * 40, "repo": {{"full_name": "o/r"}}}}
 run = {{"id": 11, "head_branch": "a", "head_sha": "a" * 40, "head_repository": {{"full_name": "o/r"}}, "updated_at": "2026-12-25T00:00:00Z"}}
 art = {{"id": 1, "name": "site", "expired": False}}
-out = [[{{"number": 7, "head": head, "user": {{"type": "User"}}}}]] if "/pulls?" in path else [[{{"filename": "demo/shell.js"}}]] if "/files?" in path \
+out = [[{{"number": 7, "head": head, "user": {{"type": "User"}}}}]] if "/pulls?" in path else [[{{"filename": "packages/app/site/shell.js"}}]] if "/files?" in path \
     else [] if "/matching-refs/" in path else {{"artifacts": [art]}} if "/artifacts?" in path else {{"workflow_runs": [run]}}
 print(json.dumps(out))
 """
@@ -646,7 +646,7 @@ def test_deploy_doc_explains_the_previews():
 # ---- sharded e2e and skipping a tree that already passed on its pull request (issue #182)
 
 AGGREGATE = "End-to-end (Playwright, software WebGPU)"   # the check name branch status and the docs use
-TEST_RUN = re.compile(r"node demo/test/([A-Za-z0-9_-]+)_test\.mjs")
+TEST_RUN = re.compile(r"node tests/browser/([A-Za-z0-9_-]+)_test\.mjs")
 RESULTS = ("success", "failure", "cancelled", "skipped")
 SKIP_IF_TESTED = "needs.tree.outputs.tested != 'true'"
 
@@ -686,8 +686,8 @@ def _shard_of(step):
 
 def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     """Each browser test CI runs is one step of e2e_shards whose `if` names exactly one shard of the matrix; every shard has
-    tests; no test runs in two steps of the workflow; and the set equals every demo/test/*_test.mjs that is neither listed
-    in demo/test/slurm-only.txt nor a node-only check of the js job."""
+    tests; no test runs in two steps of the workflow; and the set equals every tests/browser/*_test.mjs that is neither listed
+    in tests/browser/slurm-only.txt nor a node-only check of the js job."""
     jobs = _jobs()
     shards = _shard_job()["strategy"]["matrix"]["shard"]
     assert shards == list(range(1, len(shards) + 1)) and 4 <= len(shards) <= 12, shards
@@ -710,8 +710,8 @@ def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     assert all(per_shard.values()), per_shard
     in_shards = [n for v in per_shard.values() for n in v]
     js_only = {n for n, j in seen.items() if j == "js"}
-    slurm = {line.split()[0] for line in (ROOT / "demo/test/slurm-only.txt").read_text().splitlines() if line.strip() and not line.startswith("#")}
-    every = {p.name[: -len("_test.mjs")] for p in (ROOT / "demo/test").glob("*_test.mjs")}
+    slurm = {line.split()[0] for line in (ROOT / "tests/browser/slurm-only.txt").read_text().splitlines() if line.strip() and not line.startswith("#")}
+    every = {p.name[: -len("_test.mjs")] for p in (ROOT / "tests/browser").glob("*_test.mjs")}
     assert sorted(in_shards) == sorted(every - slurm - js_only), set(in_shards) ^ (every - slurm - js_only)
     assert per_shard[shards[0]][0] == "smoke", "smoke runs first in shard 1"
 
@@ -725,12 +725,12 @@ def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
     uploads = _steps_using(job, "actions/upload-artifact")
     assert len(uploads) == 1 and uploads[0]["if"] == "always()", uploads
     assert uploads[0]["with"]["name"] == "e2e-screenshots-${{ matrix.shard }}", "artifact names must differ per shard"
-    assert job["env"]["NODE_OPTIONS"].endswith("demo/test/watchdog.mjs"), "the per-test time limit applies in every shard"
+    assert job["env"]["NODE_OPTIONS"].endswith("tests/browser/watchdog.mjs"), "the per-test time limit applies in every shard"
 
 
 def test_a_test_that_hangs_is_named_before_the_job_ends_in_every_shard():
     """The job's own time limit would stop a shard without saying which test hung. So each shard says at its start when it has to
-    end, with time left for the report and the screenshots, and demo/test/watchdog.mjs stops a test by then (issue #414)."""
+    end, with time left for the report and the screenshots, and tests/browser/watchdog.mjs stops a test by then (issue #414)."""
     job = _shard_job()
     says = [i for i, s in enumerate(job["steps"]) if "E2E_JOB_ENDS" in str(s)]
     assert says == [0] and "if" not in job["steps"][0], "the first step of every shard, and no other"
@@ -738,7 +738,7 @@ def test_a_test_that_hangs_is_named_before_the_job_ends_in_every_shard():
     assert ends + 2 <= job["timeout-minutes"], (ends, job["timeout-minutes"])
     limits = {TEST_RUN.findall(s["run"])[0]: s.get("env", {}).get("E2E_TEST_MINUTES") for s in job["steps"] if TEST_RUN.search(str(s.get("run", "")))}
     assert {n: v for n, v in limits.items() if v is not None} == {"runtime": "12"} and "E2E_TEST_MINUTES" not in job["env"], limits
-    assert "E2E_JOB_ENDS" in (ROOT / "demo/test/watchdog.mjs").read_text()
+    assert "E2E_JOB_ENDS" in (ROOT / "tests/browser/watchdog.mjs").read_text()
 
 
 def test_the_aggregate_job_keeps_the_check_name_and_fails_unless_every_shard_passed(tmp_path):

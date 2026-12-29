@@ -1,6 +1,6 @@
 // Another slab beside the one on screen (issue #306): laid so that both show the same place of the brain, as far as their places in the MRI
-// (demo/slab-places.json) tell; else middle on middle. Only turned and moved: its shape and its scale stay true. Pure.
-import type { LayerSpec } from '@hwseg/core';
+// (packages/app/site/slab-places.json) tell; else middle on middle. Only turned and moved: its shape and its scale stay true. Pure.
+import type { LayerSpec } from '@allineate/core';
 import { apply, inverse, placeOf, sourceTransform, type Affine, type Beside, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 export interface NearSlab extends SlabGrid {

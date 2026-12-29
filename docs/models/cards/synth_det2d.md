@@ -7,7 +7,7 @@
 | task | cells |
 | backend | onnx |
 | role | menu |
-| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; hwseg.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
+| input | stains YO, NN; 1 channel; in-plane voxel 0.34-5.25 um; (log(I+1) - p01) / max(p99 - p01, 0.5), with p01 / p99 of the voxels with data in the job's own box and slab (onnx.norm 'view'; allineate.evaluate.normalize, which training applied to each 16 x 128 x 128 synthetic view) |
 | outputs | instance: nucleus |
 | declared zoom | 0.5-1.5 um per screen pixel |
 | licence | CC-BY-4.0 (weights; trained on synthetic data, priors from DANDI:000108, CC-BY-4.0) |
@@ -18,6 +18,7 @@
 
 ## Limits
 
+- tried by eye at two places in the cortex of slab 99 (NN, level 0, voxels of 2.6 x 3.6 um, a size that it was trained for): it marks most of the bright cells; the marks are smaller than the cells, and some lie on noise. In white matter, where hardly a cell is seen, most of its marks look like noise
 - synthetic-data detector: accuracy was measured on synthetic held-out volumes (known truth; instance F1 0.62 on single planes for synth_det2d, by stain YO 0.67, NN 0.36, 21 volumes per stain, indicative; YO and NN only, re-scored in issue #225: LEC is a vessel stain, not a nuclear one) and on one public labeled light-sheet set (CellSeg3D mesoSPIM, mouse, browser tiling and normalization: centroid-matched F1 0.74-0.85, but F1 at IoU 0.5 under 0.07 because the predicted objects are 4-5 x smaller than the labels); read the output as detections, not masks
 - full card of the networks, with the training data, evaluation and citations: docs/models/cards/synth_detect.md (design note docs/models/SYNTH-DETECT.md, issue #157)
 - no human annotation of DANDI 000108 nuclei exists: on 000108 only consistency with the rule-made labels was measured (instance F1 0.29, the same as the pseudo-label baseline), not accuracy

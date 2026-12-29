@@ -1,5 +1,6 @@
-// From the stack of all slabs over the MRI to one slab, and back (issue #267); the same for sections in a template. demo/stack-slabs.json and
-// demo/stack-sections.json say where each piece lies in the stack, demo/slab-places.json and demo/section-places.json how its files lie there. Pure.
+// From the stack of all slabs over the MRI to one slab, and back (issue #267); the same for sections in a template. In packages/app/site/,
+// stack-slabs.json and stack-sections.json say where each piece lies in the stack, slab-places.json and section-places.json how its files lie
+// there. Pure.
 import { apply, inverse, isPlaced, placeOf, type Affine, type SlabGrid, type SlabPlaces } from './slab-mri.js';
 
 export interface StackSlabs {

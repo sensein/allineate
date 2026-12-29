@@ -1,4 +1,4 @@
-// Which chunk is read first (demo/zarr.js LINE): the coarsest level, then who came first; and a chunk that nobody waits for any more
+// Which chunk is read first (packages/app/site/zarr.js LINE): the coarsest level, then who came first; and a chunk that nobody waits for any more
 // is not read at all, from Neuroglancer's request through the service worker to the archive.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LINE, Line, Slab, Zarr } from '@legacy/zarr.js';

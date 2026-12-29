@@ -1,6 +1,6 @@
 // A file of the DANDI archive read by range requests, with the parts of Blob the readers use. Blocks of 1 MB are kept while the file is
 // open, and neighboring blocks are asked for together. Only the archive's own storage is read (the page's policy says the same).
-import { STALLED, timeLimit } from '@hwseg/core';
+import { STALLED, timeLimit } from '@allineate/core';
 import { ReadError, type Readable, type RemoteRef } from './types.js';
 
 const BLOCK = 1 << 20;

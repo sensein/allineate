@@ -1,5 +1,5 @@
 {
-  "about": "The two exported-network entries of PR #58 (demo/models/registry.json at e7c2d6e), with the fields run parameters are checked against (#133). Test data: not loaded by the page.",
+  "about": "The two exported-network entries of PR #58 (packages/app/site/models/registry.json at e7c2d6e), with the fields run parameters are checked against (#133). Test data: not loaded by the page.",
   "models": [
     {
       "id": "unet3d_tissue",
