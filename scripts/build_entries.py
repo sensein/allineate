@@ -1,13 +1,12 @@
-"""Entries of a featured dataset for Explore: demo/collections/<dataset>.json and its small pictures (issues #289, #269).
+"""Entries of a featured dataset for Explore: datasets/collections/<dataset>.json and its small pictures (issues #289, #269).
 
 Lists the OME-Zarr volumes of a public dandiset that match a pattern and writes one entry per volume, which the app opens by its
 asset. Only metadata and the coarsest level are read. A volume that holds nothing in its middle plane is left out: it would open
 black. The form of the files: packages/app/src/entries.ts. Needs Python >= 3.11, zarr >= 3, numpy, Pillow, aiohttp.
 
-  python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'sourcedata/raw/*_XPCT.ome.zarr' \
-      --glob 'derivatives/*Hemi_acq-overview_desc-masked_XPCT.ome.zarr'
-  python scripts/build_entries.py 000026 --from 000108 --contrast MRI --split --glob 'derivatives/*_VFA.ome.zarr' \
-      --glob 'derivatives/allineate/*_SPIM.ome.zarr'
+  python scripts/build_entries.py 001278 --contrast HiP-CT --glob 'derivatives/sub-Hb2/*_XPCT.ome.zarr'
+
+Every image that matches is opened. Name the subjects in the pattern, so that it cannot match a held-out one.
 """
 
 import argparse
@@ -112,7 +111,7 @@ def main() -> None:
         help="each contrast of a sample is a card of its own",
     )
     p.add_argument(
-        "--out", type=Path, default=Path(__file__).parents[1] / "demo" / "collections"
+        "--out", type=Path, default=Path(__file__).parents[1] / "datasets" / "collections"
     )
     o = p.parse_args()
     source, entries = o.source or o.dataset, []

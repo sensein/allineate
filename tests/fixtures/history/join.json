@@ -1,0 +1,254 @@
+{
+ "about": "records of shapes joined from several copies: the same in allineate.labels join_records and in records.ts sameRec / joinRecs (#451)",
+ "cases": [
+  {
+   "what": "a name goes before anonymous in by, author and from.annotator, whatever the order",
+   "copies": [
+    [
+     {
+      "id": "join-0001",
+      "shape": "s1",
+      "by": "anonymous",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.outline",
+      "from": {
+       "source": "human",
+       "annotator": "Ana",
+       "tool": "allineate.trace",
+       "date": "2026-12-26T08:00:00Z"
+      }
+     },
+     {
+      "id": "join-0002",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.delete",
+      "of": "s1",
+      "author": "Ana",
+      "created": "2026-12-26T09:00:00.000Z",
+      "from": {
+       "source": "human",
+       "annotator": "anonymous",
+       "tool": "allineate.trace",
+       "date": "2026-12-26T08:00:00Z"
+      }
+     }
+    ],
+    [
+     {
+      "id": "join-0001",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.outline",
+      "from": {
+       "source": "human",
+       "annotator": "Ana",
+       "tool": "allineate.trace",
+       "date": "2026-12-26T08:00:00Z"
+      }
+     },
+     {
+      "id": "join-0002",
+      "shape": "s1",
+      "by": "anonymous",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.delete",
+      "of": "s1",
+      "author": "anonymous",
+      "created": "2026-12-26T09:00:00.000Z",
+      "from": {
+       "source": "human",
+       "annotator": "Ana",
+       "tool": "allineate.trace",
+       "date": "2026-12-26T08:00:00Z"
+      }
+     }
+    ]
+   ],
+   "joined": [
+    {
+     "id": "join-0001",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.outline",
+     "from": {
+      "source": "human",
+      "annotator": "Ana",
+      "tool": "allineate.trace",
+      "date": "2026-12-26T08:00:00Z"
+     }
+    },
+    {
+     "id": "join-0002",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.delete",
+     "of": "s1",
+     "author": "Ana",
+     "created": "2026-12-26T09:00:00.000Z",
+     "from": {
+      "source": "human",
+      "annotator": "Ana",
+      "tool": "allineate.trace",
+      "date": "2026-12-26T08:00:00Z"
+     }
+    }
+   ]
+  },
+  {
+   "what": "copies of other times: the earlier one whole",
+   "copies": [
+    [
+     {
+      "id": "join-0003",
+      "shape": "s1",
+      "by": "Cy",
+      "at": "2026-12-26T10:00:00.000Z",
+      "kind": "shape.outline"
+     }
+    ],
+    [
+     {
+      "id": "join-0003",
+      "shape": "s1",
+      "by": "anonymous",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.outline"
+     }
+    ]
+   ],
+   "joined": [
+    {
+     "id": "join-0003",
+     "shape": "s1",
+     "by": "anonymous",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.outline"
+    }
+   ]
+  },
+  {
+   "what": "the same time, another value: the larger one; a value before none",
+   "copies": [
+    [
+     {
+      "id": "join-0004",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.name"
+     }
+    ],
+    [
+     {
+      "id": "join-0004",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.name",
+      "note": "x"
+     }
+    ],
+    [
+     {
+      "id": "join-0004",
+      "shape": "s1",
+      "by": "Bea",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.name"
+     }
+    ]
+   ],
+   "joined": [
+    {
+     "id": "join-0004",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.name",
+     "note": "x"
+    }
+   ]
+  },
+  {
+   "what": "the same id of another kind is another record",
+   "copies": [
+    [
+     {
+      "id": "join-0005",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.outline"
+     }
+    ],
+    [
+     {
+      "id": "join-0005",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.name"
+     }
+    ]
+   ],
+   "joined": [
+    {
+     "id": "join-0005",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.name"
+    },
+    {
+     "id": "join-0005",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.outline"
+    }
+   ]
+  },
+  {
+   "what": "what is not a record is not read",
+   "copies": [
+    [
+     {
+      "id": "join-0006",
+      "shape": "s1",
+      "by": "Ben",
+      "at": "2026-12-26T09:00:00.000Z",
+      "kind": "shape.outline"
+     },
+     "a text",
+     {
+      "id": "short",
+      "kind": "shape.delete"
+     },
+     {
+      "note": "no id"
+     }
+    ],
+    [
+     {
+      "note": "no id either"
+     },
+     7
+    ]
+   ],
+   "joined": [
+    {
+     "id": "join-0006",
+     "shape": "s1",
+     "by": "Ben",
+     "at": "2026-12-26T09:00:00.000Z",
+     "kind": "shape.outline"
+    }
+   ]
+  }
+ ]
+}

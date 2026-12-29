@@ -3,7 +3,7 @@
     PYTHONPATH=src python scripts/make_project_fixtures.py
 
 Fixtures (small, committed): a label document (painted sets, erase outlines, traced vector shapes), a viewer state with every kind of layer the project file treats specially,
-Review's queue with its slab (review.json), a 0.1 draft project (hwseg.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
+Review's queue with its slab (review.json), a 0.1 draft project (allineate.labels.to_project), a project ZIP written by Python and the same re-zipped with deflate. The
 TypeScript tests read them (packages/annotate/test/project.test.ts) and write ts-v1.allineate.zip and
 ts-anon-v1.allineate.zip, saved without names (UPDATE_PROJECT_FIXTURES=1 npx vitest run packages/annotate), which the
 Python tests read (tests/test_project.py).
@@ -13,12 +13,13 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import shutil
 import zipfile
 
 import numpy as np
 
-from hwseg import labels as L
-from hwseg import project as P
+from allineate import labels as L
+from allineate import project as P
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "project"
 CREATED = "2026-12-16T12:00:00Z"
@@ -90,14 +91,14 @@ def viewer_state() -> dict:
         "layers": [
             {"type": "image", "name": "YO slab (2 strips, stitched)", "source": f"precomputed://{SITE}virtual/slab/{'+'.join(IDS)}",
              "shaderControls": {"lo": 4.2, "hi": 9.1, "gamma": 0.8}},
-            {"type": "segmentation", "name": "hwseg regions (hierarchical): depth bands / white matter", "source": seg_url(hreg, "m1"),
+            {"type": "segmentation", "name": "allineate regions (hierarchical): depth bands / white matter", "source": seg_url(hreg, "m1"),
              "selectedAlpha": 0.55, "segmentColors": {"1": "#fde725"}},
             {"type": "segmentation", "name": "py: probe", "source": {"url": seg_url(py, "m2"), "transform": tf}, "selectedAlpha": 0.55},
             {"type": "segmentation", "name": "trace: regions", "source": seg_url(trace, "x9"), "selectedAlpha": 0.55},
             {"type": "annotation", "name": "trace outlines", "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
              "annotations": [{"type": "polyline", "id": "trace-1", "points": [[0, 0, 12], [10, 0, 12], [10, 10, 12]], "description": "{\"trace\":1}"},
                              {"type": "polyline", "id": "userpoly1", "points": [[50, 50, 12], [60, 50, 12], [60, 60, 12]]}]},
-            {"type": "annotation", "name": "hwseg detections", "visible": False, "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
+            {"type": "annotation", "name": "allineate detections", "visible": False, "source": {"url": "local://annotations", "transform": {"outputDimensions": dims}},
              "annotations": [{"type": "ellipsoid", "id": "d0", "center": [100, 100, 12], "radii": [3, 3, 2]}]},
         ],
         "selectedLayer": {"visible": True, "layer": "YO slab (2 strips, stitched)"},
@@ -121,24 +122,15 @@ REVIEW = {"schema": "allineate.review/1", "note": "Reviewer names are self-asser
                     {"id": "v2", "position": [610.5, 455.5, 12.5], "crossSectionScale": 2, "question": "Is the result on this view right?"}],
           "records": [{"reasons": ["boundary off"], "note": "the pial boundary drifts here", "reviewer": "reviewer-r",
                        "time": "2026-12-16T11:30:00.000Z", "view": {"position": [415.5, 301.5, 12.5], "crossSectionScale": 2},
-                       "layers": ["YO slab (2 strips, stitched)", "hwseg regions (hierarchical): depth bands / white matter"],
+                       "layers": ["YO slab (2 strips, stitched)", "allineate regions (hierarchical): depth bands / white matter"],
                        "decision": "reject", "item": "v1"}]}
 
 
-def upgrade_merged_names() -> None:
-    """merged-names.json is a copy of hwseg.merge's seeded merge (#63), which has two commits of one content. Rewrite it in
-    this hwseg.labels version's form (its schema_version is part of the content hash), with the hashes of that content, so
-    verify_version holds here and in the TypeScript tests. Idempotent."""
-    f = OUT / "merged-names.json"
-    d = json.loads(f.read_text())
-    doc = L.LabelDocument.from_dict(d)
-    chain = doc.history + [doc.version]
-    assert len({v["content_hash"] for v in chain}) == 1, "the chain must hold one content"
-    h = doc.content_hash()
-    for i, v in enumerate(chain):
-        v["content_hash"], v["parent"] = h, (h if i else None)
-    assert L.verify_version(doc)
-    f.write_text(L.canonical_json(doc.to_dict()))
+def copy_merged_names() -> None:
+    """merged-names.json is a copy of allineate.merge's seeded merge (tests/fixtures/merge/merged-names.json, #63): names in
+    every field that can hold one, and two commits of one content. Its versions hold as written, and still do under a later
+    label schema, where reading it records the change as a version (issue #261), so it is copied as it is."""
+    shutil.copyfile(OUT.parent / "merge" / "merged-names.json", OUT / "merged-names.json")
 
 
 def main() -> None:
@@ -160,7 +152,7 @@ def main() -> None:
         for i in src.infolist():
             dst.writestr(i.filename, src.read(i), compress_type=zipfile.ZIP_DEFLATED)
     (OUT / "deflated.allineate.zip").write_bytes(buf.getvalue())
-    upgrade_merged_names()
+    copy_merged_names()
     print("\n".join(sorted(f"{p.name} {p.stat().st_size}" for p in OUT.iterdir())))
 
 

@@ -302,13 +302,13 @@ describe('layer list: never resets the view, survives an active mouse', () => {
   it('patchLayer edits the live layer: no layer-list restore, the view untouched', () => {
     const f = fakeViewer(initial());
     const core = createViewerCore(f.viewer);
-    core.setLayers([...initial().layers, segLayer('hwseg a', 'precomputed://a', 0.5)]);
+    core.setLayers([...initial().layers, segLayer('allineate a', 'precomputed://a', 0.5)]);
     const restores = f.viewer.layerSpecification.restoreState.mock.calls.length;
     const name = initial().layers[0]!.name;
     const before = f.viewer.layerManager.managedLayers[0];
     const r = core.patchLayer(name, { opacity: 1.5, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
     expect(r).toBe('live');
-    expect(core.patchLayer('hwseg a', { selectedAlpha: 0.25, visible: false })).toBe('live');
+    expect(core.patchLayer('allineate a', { selectedAlpha: 0.25, visible: false })).toBe('live');
     expect(f.viewer.layerSpecification.restoreState.mock.calls.length).toBe(restores);
     expect(f.viewer.layerManager.managedLayers[0]).toBe(before);
     expect(core.layers()[0]).toMatchObject({ name, opacity: 1, blend: 'additive', shader: 'S', shaderControls: { lo: 2 }, visible: false });
@@ -591,6 +591,29 @@ describe('layer list: keeps a reordered global coordinate space', () => {
     return { f, cs, pos, changed, outlines };
   }
 
+  it('restoreView keeps the order of the axes and the place by name, when the space comes back in the order of the image', () => {
+    const { f, cs, pos } = rebuilding([]);
+    const st = structuredClone(f.st);
+    (f.viewer as unknown as { state: { restoreState: (s: unknown) => void } }).state.restoreState = () => {
+      cs.value = space([]);
+      cs.changed.dispatch();
+      setTimeout(() => {
+        cs.value = space(['y', 'x', 'z']);
+        cs.changed.dispatch();
+      }, 10);
+    };
+    vi.useFakeTimers();
+    try {
+      createViewerCore(f.viewer).restoreView(st);
+      vi.advanceTimersByTime(20);
+      expect(cs.value.names).toEqual(['z', 'x', 'y']);
+      expect(Array.from(pos.value)).toEqual([30, 5000, 4000]);
+      expect(f.st.displayDimensions).toEqual(['x', 'y', 'z']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('setLayers keeps the first pending view when a second one comes with the space half rebuilt', () => {
     const { f, cs, pos, outlines } = rebuilding([
       ['x', 'y'],
@@ -723,10 +746,11 @@ describe('guardStateRestore and the hash gate (issue #69)', () => {
   });
   it('ng-early.js keeps hash changes from Neuroglancer, whose listener comes later, and hands them to the hook', () => {
     type Gate = { hash: string | null; onHash: ((h: string) => void) | null };
-    const win = new EventTarget() as EventTarget & { location: { hash: string }; __hwHashGate?: Gate };
-    win.location = { hash: '' };
-    const src = fs.readFileSync(new URL('../../../demo/ng-early.js', import.meta.url), 'utf8');
-    vm.runInNewContext(src, { window: win }); // a plain script that reads only `window`
+    const location = { hash: '', href: 'https://site.example/ng/' };
+    // opened without a link (hash-gate.test.ts: with one)
+    const win = Object.assign(new EventTarget() as EventTarget & { __hwHashGate?: Gate }, { location, history: { state: null } });
+    const src = fs.readFileSync(new URL('../../../packages/app/site/ng-early.js', import.meta.url), 'utf8');
+    vm.runInNewContext(src, { window: win, URL, URLSearchParams, location }); // a plain script
     const ng = vi.fn(); // Neuroglancer's listener, added after the gate (window listeners run in the order they were added)
     win.addEventListener('hashchange', ng);
     const gate = win.__hwHashGate!;
@@ -779,6 +803,22 @@ describe('layers for the views (issue #306)', () => {
     ]);
     expect(core.layers()).toEqual(before);
   });
+  it('a layer of the page: over the images, seen by nobody else, its opacity in place, and left out while views are shown', () => {
+    const { core, viewer, before, inViewer } = start();
+    core.viewLayers = null;
+    core.refreshViews();
+    const areas = (selectedAlpha: number): LayerSpec => ({ ...cells('areas'), selectedAlpha });
+    core.setPageLayer(areas(0.3));
+    expect(inViewer().map(([n]) => n)).toEqual(['YO', 'NN', 'areas', 'cells']);
+    expect(core.layers()).toEqual(before);
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    core.setPageLayer(areas(0.3));
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
+    core.addLayer(cells('more'));
+    expect(inViewer().map(([q]) => q)).toEqual(['YO', 'NN', 'areas', 'cells', 'more']);
+    core.setPageLayer(null);
+    expect(inViewer().map(([q]) => q)).toEqual(['YO', 'NN', 'cells', 'more']);
+  });
   it('are made again with the list, and go with the views', () => {
     const { core, before, inViewer } = start();
     core.addLayer(cells('more'));
@@ -812,5 +852,25 @@ describe('layers for the views (issue #306)', () => {
     core.viewLayers = null;
     core.refreshViews();
     expect(originals()).toEqual([false, true]);
+  });
+  it('hide what no view draws over the images, in place, and give it back', () => {
+    const { core, viewer, before, inViewer } = start();
+    let none: string[] = [];
+    core.viewLayers = { ...core.viewLayers!, hides: () => none };
+    const n = viewer.layerSpecification.restoreState.mock.calls.length;
+    const cellsShown = () => inViewer().at(-1);
+    none = ['cells'];
+    core.refreshViews();
+    expect([cellsShown(), core.layers()]).toEqual([['cells', false], before]);
+    none = [];
+    core.refreshViews();
+    expect(cellsShown()).toEqual(['cells', true]);
+    none = ['cells'];
+    core.refreshViews();
+    core.patchLayer('cells', { visible: false });
+    none = [];
+    core.refreshViews();
+    expect(cellsShown()).toEqual(['cells', false]);
+    expect(viewer.layerSpecification.restoreState.mock.calls.length).toBe(n);
   });
 });

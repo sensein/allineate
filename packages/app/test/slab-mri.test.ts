@@ -4,10 +4,11 @@ import { mriFor, sourceTransform, type Affine, type Beside, type SlabPlaces } fr
 import { defaultSets, fitTo, nextImage, readViewSet } from '../src/compare/view-set.js';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as unknown;
-const places = read('demo/slab-places.json') as SlabPlaces;
+const places = read('packages/app/site/slab-places.json') as SlabPlaces;
 const fit = read('docs/models/runs/stack/slabs.json') as {
   slabs: Record<string, { session: string; stains: Record<string, { scanner_um_from_file_um: Affine }> }>;
 };
+const moves = (read('docs/models/runs/stack/moves.json') as { slabs: Record<string, Affine> }).slabs;
 const grid = { sp: [2.564, 3.625, 2.564], off: [-228.13, 1000, 20000] };
 /** a slab as the page draws it: with the voxel height that its files state */
 const at = (sample: string, stain: string, session = fit.slabs[sample]!.session) => {
@@ -30,10 +31,11 @@ describe('the MRI in the space of a slab', () => {
       ['99', 'NN'],
       ['60', 'YO'],
       ['128', 'LEC'],
+      ['120', 'NN'],
     ] as const) {
       const g = at(sample, stain);
       const b = mriFor(places, g) as Beside;
-      const t = (b.layer.source as unknown as { transform: ReturnType<typeof sourceTransform> }).transform;
+      const t = (b.layer!.source as unknown as { transform: ReturnType<typeof sourceTransform> }).transform;
       const A = fit.slabs[sample]!.stains[stain]!.scanner_um_from_file_um;
       const o = places.mri.origin_um;
       for (const v of [
@@ -48,7 +50,9 @@ describe('the MRI in the space of a slab', () => {
         ];
         // back from the position in the viewer (the middle of a slab voxel is half a voxel further) to um of the file, then with the fit's own matrix
         const um = [(x - 0.5) * 2.564 + 20000, (y - 0.5) * g.sp[1]! + 1000, (z - 0.5) * 2.564 - 228.13];
-        const scanner = A.map((r) => r[0] * um[0]! + r[1] * um[1]! + r[2] * um[2]! + r[3]);
+        const fitted = A.map((r) => r[0] * um[0]! + r[1] * um[1]! + r[2] * um[2]! + r[3]);
+        const move = moves[`${sample} ${g.session}`];
+        const scanner = move ? move.map((r) => r[0] * fitted[0]! + r[1] * fitted[1]! + r[2] * fitted[2]! + r[3]) : fitted;
         [o.x + 120 * v[0], o.y + 120 * v[1], o.z + 120 * v[2]].forEach((q, i) => expect(Math.abs(scanner[i]! - q)).toBeLessThan(2));
       }
     }
@@ -92,15 +96,17 @@ describe('the MRI in the space of a slab', () => {
       by: 'LEC',
       down_um: 250,
     };
-    const matrix = (b: unknown) => ((b as Beside).layer.source as unknown as { transform: { matrix: number[][] } }).transform.matrix;
+    const matrix = (b: unknown) => ((b as Beside).layer!.source as unknown as { transform: { matrix: number[][] } }).transform.matrix;
     const nn = mriFor(p, { ...at('110', 'NN'), corrected: true }) as Beside;
     const lec = matrix(mriFor(p, at('110', 'LEC')));
     matrix(nn).forEach((row, i) => row.forEach((v, k) => expect(v).toBeCloseTo(lec[i]![k]! + (i === 1 && k === 5 ? 250 / 3.625 : 0), 9)));
     expect(nn.text).toMatch(/fitted by software for LEC, about [\d.]+ mm off(?: in NN)?, not checked/);
     expect(nn.text).not.toMatch(/wrong|elsewhere/);
-    expect(mriFor(p, at('110', 'NN'))).toEqual({ no: expect.stringMatching(/With even illumination on/) });
+    expect(mriFor(p, at('110', 'NN'))).toEqual({ no: expect.stringMatching(/With “Strips where the files put them” off/) });
     delete p.slabs[key]!.page;
-    expect(mriFor(p, { ...at('110', 'LEC'), corrected: true })).toEqual({ no: expect.stringMatching(/With even illumination off/) });
+    expect(mriFor(p, { ...at('110', 'LEC'), corrected: true })).toEqual({
+      no: expect.stringMatching(/With “Strips where the files put them” on/),
+    });
   });
   it('names the strips that the files put at wrong places, with the size of the shift, unless they are corrected', () => {
     const p = structuredClone(places);
@@ -115,10 +121,10 @@ describe('the MRI in the space of a slab', () => {
         [7, 8.4],
       ]),
     ).toMatch(
-      /The files put strips 6 and 7 at wrong places, 4\.5 to 8\.4 mm off\. With even illumination on, they stand at their corrected places\.$/,
+      /The files put strips 6 and 7 at wrong places, 4\.5 to 8\.4 mm off\. With “Strips where the files put them” off, they stand at their corrected places\.$/,
     );
     expect(said([[6, 1]])).toMatch(
-      /The files put strip 6 at a wrong place, 1 mm off\. With even illumination on, it stands at its corrected place\.$/,
+      /The files put strip 6 at a wrong place, 1 mm off\. With “Strips where the files put them” off, it stands at its corrected place\.$/,
     );
     expect(said([[6, 4.5]], true)).not.toMatch(/wrong/);
     expect((mriFor(p, at('162', 'NN')) as Beside).trust).toMatch(/placed automatically.*more than 4 mm/);
@@ -175,7 +181,7 @@ describe('a set with the MRI', () => {
     const chosen = defaultSets(has).at(-1)!;
     const f = fitTo(chosen, { stains: ['YO', 'NN'], missing: { mri: 'Turned over.' } });
     expect(f.set).toBeNull();
-    expect(f.note).toBe('Turned over. MRI comes back with the next slab that has it.');
+    expect(f.note).toBe('Turned over. The set comes back with the next slab that has one of them.');
     expect(fitTo(chosen, has).set).toBe(chosen);
     const mixed = { ...chosen, set: 'stains' as const, changed: true as const };
     expect(fitTo(mixed, { stains: ['YO', 'NN'] })).toMatchObject({

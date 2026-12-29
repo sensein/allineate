@@ -52,7 +52,7 @@
    },
    "layers": [
     "YO slab (2 strips, stitched)",
-    "hwseg regions (hierarchical): depth bands / white matter"
+    "allineate regions (hierarchical): depth bands / white matter"
    ],
    "decision": "reject",
    "item": "v1"

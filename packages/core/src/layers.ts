@@ -43,19 +43,22 @@ export interface AnnotationLayerSpec extends LayerSpec {
 
 /** The app's own result layers are named `allineate ...`; everything else belongs to the person (image, their annotations). */
 export const HW_PREFIX = 'allineate ';
-/** The prefix of result layers in links and project files made before the rename (#177): still recognized, never written. */
-export const LEGACY_HW_PREFIX = 'hwseg ';
-export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX) || name.startsWith(LEGACY_HW_PREFIX);
+export const isHwLayer = (name: string): boolean => name.startsWith(HW_PREFIX);
+
+/** The end of a result layer's name when its run covered only part of the view (issue #421): links and project files keep it. */
+export const PART_OF_VIEW = ' (part of the view)';
+/** Layer names that say so: `part(layer)` true adds PART_OF_VIEW, false takes it away, null leaves the layer as it is. */
+export function markPart(layers: readonly LayerSpec[], part: (l: LayerSpec) => boolean | null): LayerSpec[] {
+  return layers.map((l) => {
+    const is = part(l);
+    const has = l.name.endsWith(PART_OF_VIEW);
+    if (is === null || is === has) return l;
+    return { ...l, name: is ? l.name + PART_OF_VIEW : l.name.slice(0, -PART_OF_VIEW.length) };
+  });
+}
 
 export const isImageLayer = (l: LayerSpec): l is ImageLayerSpec => l.type === 'image';
 export const isSegmentationLayer = (l: LayerSpec): l is SegmentationLayerSpec => l.type === 'segmentation';
-
-/** Exposure window found by the exposure program: log(I+1) lower / upper bound and gamma. */
-export interface Exposure {
-  lo: number;
-  hi: number;
-  gamma: number;
-}
 
 /** A segmentation layer showing a label volume, with the app's display defaults (selected-segment opacity, no outlines of the rest). */
 export function segLayer(
@@ -122,21 +125,6 @@ export function patchLayerSpec<T extends LayerSpec>(spec: T, patch: LayerPatch):
   if (patch.visible === false) out.visible = false;
   else if (patch.visible === true) delete out.visible;
   return out as T;
-}
-
-/** Set the exposure window (2 decimals) on the first image layer whose shader has our `lo` / `hi` / `gamma` sliders. */
-export function withExposure(layers: readonly LayerSpec[], rec: Exposure | null | undefined): LayerSpec[] {
-  if (!rec) return [...layers];
-  let done = false;
-  return layers.map((l) => {
-    if (done || !isImageLayer(l)) return l;
-    done = true;
-    if (!/uicontrol float lo/.test(String(l.shader ?? ''))) return l;
-    return {
-      ...l,
-      shaderControls: { ...(l.shaderControls ?? {}), lo: +rec.lo.toFixed(2), hi: +rec.hi.toFixed(2), gamma: +rec.gamma.toFixed(2) },
-    };
-  });
 }
 
 /**

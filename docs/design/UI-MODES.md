@@ -1,36 +1,28 @@
 # UI modes: Explore, Annotate, Compare, Review and Workbench (design, issue #19)
 
+> **Partly out of date (December 2026).** The page has three modes: Explore, Annotate and Review. Compare became Views, and the Workbench
+> is gone (#450): models and Python are the **Run** tab in Annotate. Where this document says something else than [DECISIONS.md](DECISIONS.md), DECISIONS.md is right.
+>
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Status: design proposal for review, 2026-12-16. **Implementation (PR #137; the only layout since #176):** the five modes are
 the page; it opens in Explore, or in the mode a link names (older links, and the old `?ui=modes` flag, open in Explore).
 Every control the sidebar had is in one of the modes. What works and what is still planned per
-mode is listed in the PR; screenshots with real data are in [`ui-modes/`](ui-modes/) (taken before main's vector shapes, shape editing, label
-picker and regions list, which now sit in Annotate: its tool rail and panel). **Explore (#150)** is now a browser for
+mode is listed in the PR. **Explore (#150)** is now a browser for
 DANDI 000108 rather than today's sidebar: every sample (slab) with its stains, voxel size, size, region and a thumbnail
 (the coarsest pyramid level, rendered in the page), filters by subject, stain, region and text, and "Open", which loads
 the sample with the other stains of its acquisition as channels and shows a viewing layout. The list is the
 dandiset's asset listing, read live from the DANDI API (the shell's CSP allows `https://api.dandiarchive.org`, read only;
 paged and bounded, no credentials or referrer, checked before use, kept for the browser session). If the API does not
-answer, the page lists the snapshot `demo/catalog.json` instead and says so (`python3 scripts/build_catalog.py
-demo/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
+answer, the page lists the snapshot `packages/app/site/catalog.json` instead and says so (`python3 scripts/build_catalog.py
+packages/app/site/catalog.json --built YYYY-MM-DD`: the same listing and the sidecars' voxel size and region, which the live list also
 takes from it). The page fetches each sidecar from DANDI's S3 bucket
-once per browser session. Today's full panel is in Workbench ("Show all controls"). **Compare (#151)** opens with one line on what it is for,
-presets that fill both sides in one click (model output vs your labels, two stains of the same slab, two models; two
-annotators waits for #25), and, with nothing to compare, "Run a model or draw an annotation to compare". The rest of
+once per browser session. **The Workbench is gone (#450):** `?app=workbench`, and a link that names it, open in
+Explore with a line that says where models and Python are. Python code of a link waits for a yes in the bar at the top, in every mode. **Compare is no longer a mode (#306)**: its
+uses are views in Explore and Annotate (`packages/app/src/compare/view-set.ts`). What is said below about it and about the Workbench is history. The rest of
 this document is the
 proposal as reviewed. The issue asks for wireframes first, feedback from two
-users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes, shows them as
-mockups, and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
-
-The screenshots of today's page were taken from `main` (commit c9dcdfb) assembled with `scripts/assemble_pages.sh` and the
-pinned Neuroglancer build (547848a), in headless Chromium on an ORCD CPU node with software WebGPU, 1440 x 900 CSS pixels,
-device scale factor 2. The data are subject MITU01, YO stain, sample 90, the stitched slab (10 strips). The layout checks in
-[section 8](#8-neuroglancer-layouts-in-the-pinned-build) were run in the same job (Slurm job 33364351); the zoomed views
-used in the mockups came from a second job (33366990, plane z 1129 at 20 um per pixel). The mockups are static HTML pages
-(`docs/design/mockups/`, HTML and CSS only) rendered to PNG by Playwright at the same size and scale factor (Slurm jobs
-33367937, 33368115 and 33368122), and stored as JPEG where most of the picture is a photograph, to keep the repository
-small; the viewer areas inside them are crops of those screenshots, everything around them is a mock. In the second job the default model ran on
-the view ("tissue 84%, white matter 44%, bands I-VI 40%", 159 s), but its segmentation overlay did not appear in the
-headless screenshots, so the one overlay in the mockups (Review's yellow outline) is drawn on the mockup.
+users, then Explore, Annotate and Compare. This document is the wireframe step: it proposes the modes and lists what to ask the two users ([section 11](#11-feedback-from-two-users-questionnaire)).
 
 ## Contents
 
@@ -71,8 +63,6 @@ headless screenshots, so the one overlay in the mockups (Review's yellow outline
 
 ## 2. Today's page
 
-![Today's page: sidebar on the left, Neuroglancer on the right with its layer panel open on the shader controls](img/today-explore.jpg)
-
 Today the page has one layout: a 320-pixel sidebar and the Neuroglancer frame. Everything is in the sidebar, top to
 bottom: the data source (stain, subject, sample, acquisition, whole slab or one strip, seam correction, a pasted link),
 the model menu and its options (experimental toggle, object diameter, depth, run, re-run when the view settles, opacity),
@@ -84,8 +74,6 @@ selects, buttons and text areas. A person who traces regions scrolls past the mo
 person who writes Python scrolls past both. The trace panel and the model panel both act on the same Neuroglancer view,
 but nothing tells the person which one is active. In Trace mode a left drag draws instead of panning, and the only way
 to pan is to untick Trace mode.
-
-<img src="img/today-sidebar.jpg" alt="Today's sidebar with the Trace regions and Python panels open: 2,968 CSS pixels tall" width="220">
 
 ## 3. Who uses the app, and for what
 
@@ -108,8 +96,6 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Explore (today's page)
 
-![Explore mockup](img/mode-explore.jpg)
-
 - **For:** visitors and anyone starting a session. The default mode, and the mode of every link that names no mode.
 - **Tasks:** choose data; look; run a stable model on the view; adjust channels and display; copy a link.
 - **Layout:** sidebar with sections **Data**, **Channels** (#52), **Model**, **Display** and **About**; Neuroglancer with
@@ -121,10 +107,21 @@ project file (#22). The bar replaces today's banner row, so the page loses no he
 
 ### Annotate
 
-![Annotate mockup](img/mode-annotate.jpg)
+The layout has changed since. The tools stand in one bar, each an icon with a word: Select, Freehand and Polygon. Beside them are the
+label, the options of the tool in use, undo and redo, and the planes with a mark for each plane that has annotations. On the image are what the tool does, the
+stains, Display, views, place, scale bar and zoom. What is needed less often is under •••. **Close and fill** is one setting for both
+drawing tools and is off at the start, so a stroke stays a line until someone fills it. There is no Line tool: Freehand and Polygon without a
+fill draw lines. Lines drawn before still load. See section 4 of docs/user/GUIDE.md.
 
-The layout has changed since: all tools stand in one bar over the image, sorted by draw, edit, look and align, and the labels and
-the list of annotations are always on screen. See section 4 of docs/user/GUIDE.md.
+The right panel has only the annotations (`packages/app/src/modes/annotate-panel.ts`): the list grouped by label, and a box for the
+selected shape. A label is chosen by its heading or its number key, in the label's menu in the bar, or added with ＋. One shape has one
+label, and one label has one color. A class that is chosen takes the place of a typed label. **Undo** brings the typed label back as it
+was; shapes drawn after the class was chosen are undone first. A name of its own is stored only when a person types it (`properties.name` in docs/labels/SCHEMA.md).
+The others are named after their label, with a number in the order of drawing (the time stored with each shape), so a shape keeps its number
+when a file is opened. Typed names are free text: the page says so before they go into a project file, a link or a label file.
+Each row ends with a trash. It works on a shape that is not selected, and the message has **Undo**; a double click deletes one shape only (#410).
+The tools for the selected shape (Fill, Open or Close, Simplify, Delete point) are in the bar, like the drawing tools: an icon with a word. The bar
+has the trash only while the row is not on the screen. Settings for new shapes and the results of software are under •••.
 
 - **For:** annotators.
 - **Tasks:** trace regions and layers on a plane, move from plane to plane, correct a model result, mark cells, review
@@ -140,7 +137,7 @@ the list of annotations are always on screen. See section 4 of docs/user/GUIDE.m
 - **Blind mode:** a switch that hides every model and pseudo-label layer and every other annotator's labels, for gold
   annotation as QA.md requires. A blind session records that it was blind in the label provenance (`params.blind: true`).
 - **Pointer:** in Annotate the left button draws with the selected tool; the middle button, or Space with the left button,
-  pans; the wheel zooms. This removes today's "untick Trace mode to pan". It needs a change in `demo/trace-ui.js`, which
+  pans; the wheel zooms. This removes today's "untick Trace mode to pan". It needs a change in `packages/app/site/trace-ui.js`, which
   belongs to #21, so this document only asks for it.
 - **2-D annotator:** a tab at the top of the viewer switches between Neuroglancer and the MicroDraw pane proposed in #20.
   The mode itself does not depend on MicroDraw.
@@ -149,8 +146,6 @@ the list of annotations are always on screen. See section 4 of docs/user/GUIDE.m
   Workbench).
 
 ### Compare
-
-![Compare mockup](img/mode-compare.jpg)
 
 - **For:** model developers, and anyone comparing stains.
 - **Tasks:** show A and B at the same place and zoom: two models, a model and the image, two runs of one model with
@@ -171,8 +166,6 @@ the list of annotations are always on screen. See section 4 of docs/user/GUIDE.m
 
 ### Review
 
-![Review mockup](img/mode-review.jpg)
-
 - **For:** curators and QA.
 - **Tasks:** step through a queue of fields of view, look at each result for a few seconds, decide Accept / Reject /
   Unsure with a reason, add a note, move on; send a bad one to Annotate to fix; adjudicate two annotators.
@@ -190,9 +183,7 @@ the list of annotations are always on screen. See section 4 of docs/user/GUIDE.m
   set"). Display names are self-asserted until #25 adds signatures; the record says so.
 - **Hidden:** everything not needed to decide. Panning and zooming stay possible; "back to the item's view" undoes them.
 
-### Workbench
-
-![Workbench mockup](img/mode-workbench.jpg)
+### Workbench (gone, #450)
 
 - **For:** analysts and developers.
 - **Tasks:** write and run Python on the view (`ng.read()`, `ng.segmentation()`, `ng.annotations()`, the demos), look at
@@ -215,13 +206,14 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 | Control | Explore | Annotate | Compare | Review | Workbench |
 | --- | :-: | :-: | :-: | :-: | :-: |
 | Data: stain, subject, sample, acquisition, slab/strip, seams, paste link | show | top-bar line | top-bar line | queue decides | top-bar line |
-| Channels panel (#52) | show | fold | per group | hide | fold |
+| Display panel (#374): one button at the lower left of the image | fold | fold | per group | fold | fold |
 | Model menu, experimental toggle, diameter, depth | show | hide | per group | hide | hide |
 | Run on this view, re-run when settled | show | hide | "run both" | hide | via Python |
 | Segmentation opacity | show | reference overlay | per group | show | fold |
 | Fit whole slab, regenerate segmentations | show | fold | fold | hide | fold |
 | Copy link, save / open project | top bar | top bar | top bar | top bar | top bar |
 | Even illumination: on or stored (#273) | top bar | top bar | top bar | top bar | top bar |
+| Strips where the files put them (#374) | Display, More | Display, More | Display, More | Display, More | Display, More |
 | Trace: label set, class, stroke, undo/redo, clear | hide | show (palette) | hide | hide | hide |
 | Trace: simplify, smooth, polylines, export/load JSON | hide | fold | hide | hide | hide |
 | Annotator name | hide | show | hide | reviewer name | hide |
@@ -236,8 +228,6 @@ a mode shows what its task needs on every visit, folds what it needs sometimes, 
 
 ## 6. Switching modes: what state carries over
 
-![What carries over a mode switch](img/mode-state.png)
-
 The page keeps one **session**; a mode is a view of it. A switch changes the shell's CSS grid, Neuroglancer's layout and
 `uiControlVisibility`, and the visibility of some layers. It does not recreate the Neuroglancer frame (today `open()`
 replaces the iframe; a mode switch must not call it).
@@ -248,7 +238,7 @@ replaces the iframe; a mode switch must not call it).
 | View: position, zoom (`crossSectionScale`), orientation, plane | Neuroglancer state | kept. Zoom is kept as a scale (micrometres per pixel), not as a field of view: in Compare each group is half as wide and shows half the field at the same scale, so a model chooses the same pyramid level in both modes |
 | Layout | Neuroglancer state | set by the mode; each mode remembers the person's last layout within it |
 | Image and channel layers, display windows (#52 channel state `ui.ch`) | Neuroglancer layers + shell | kept |
-| Model result layers (`allineate ...`; `hwseg ...` in older links) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
+| Model result layers (`allineate ...`) | Neuroglancer layers, served from memory | kept; Annotate shows one as the reference overlay, blind mode hides them all |
 | Traced labels (`trace: <task>`, `trace outlines`), undo/redo stacks | the trace store in the Neuroglancer page (#42) | kept: the frame is not reloaded, so the store and its history survive |
 | Python runtime, `hw-py-code` | Neuroglancer page, `localStorage` | kept |
 | Annotate tool settings (task, class, stroke, simplify, smooth, blind) | shell | kept for the next visit to Annotate |
@@ -277,7 +267,7 @@ Rules:
   so the core must validate before restoring.
 - `setUiVisibility({showTopBar, showLayerPanel})`: the `uiControlVisibility` state key.
 - `getFov(panel?)` and `slicePanels()`: with two layer groups there are two cross-section panels. Today the hook reads
-  the field of view from the first panel (`probeFov` in `demo/ng-hook.js`) and a model run covers that panel only; in
+  the field of view from the first panel (`probeFov` in `packages/app/site/ng-hook.js`) and a model run covers that panel only; in
   Compare the groups are linked, so the first panel's field of view is the field of both, but the core should say which
   panel it measured.
 - Nothing else: layer groups and links are plain Neuroglancer state.
@@ -290,12 +280,12 @@ the per-mode state types. The DOM side is the shell.
 
 | Panel | Today | In the modes |
 | --- | --- | --- |
-| Data pickers, link box (`demo/shell.js`) | top of the sidebar | Explore sidebar; the top-bar data line elsewhere |
-| Channels (`demo/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
-| Model menu and run (`demo/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
-| Trace regions (`demo/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
-| Python (`demo/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
-| Banner (`demo/banner.js`) | top row | merged into the top bar's status |
+| Data pickers, link box (`packages/app/site/shell.js`) | top of the sidebar | Explore sidebar; the top-bar data line elsewhere |
+| Channels (`packages/app/site/channels-ui.js`, #52, branch `issue-18-multichannel`) | `<details id="chanpanel">` | Explore sidebar; per-group picker in Compare (one channel state; each group lists the channel layers it shows) |
+| Model menu and run (`packages/app/site/shell.js`, hook `run()`) | sidebar | Explore sidebar; Compare's group headers and "run both" |
+| Trace regions (`packages/app/site/trace-ui.js` + shell controls, #42) | `<details id="tracepanel">` | Annotate's right panel and tool rail. The controls keep their ids and drive `window.__hwNg.trace.set()` as today; the palette is a new rendering of the class select |
+| Python (`packages/app/site/shell.js` + `window.__hwNg.runPython`) | `<details id="pypanel">` | Workbench's pane beside the viewer (below it under 820 px), with a draggable divider and a collapse handle; open state and size kept per browser (#218); output tabs are new |
+| Banner (`packages/app/site/banner.js`) | top row | merged into the top bar's status |
 | Info list, legend | sidebar | Explore; item info in Review |
 
 The trace panel and its viewer glue belong to #21 (in progress: #145, #147, #148, #149). This design changes where the controls are
@@ -316,17 +306,15 @@ state back (the `FACT` and `CHECK` lines below are from the log of Slurm job 333
 | Hidden chrome | `uiControlVisibility: {"showTopBar": false, "showLayerPanel": false}` restores and hides the top bar and the layer panel. |
 | Not available | Swipe / curtain between layers; a difference of two layers; per-pane sizes other than `flex` weights. |
 
-![Two layer groups side by side: YO on the left, NN of the same acquisition on the right, linked](img/ng-compare-row.jpg)
-
 The right group's NN window was set by hand for this check (lo 2.5, hi 6.8, gamma 0.6) and is too bright; the point is
-the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`demo/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
+the layout. The Compare mockup uses a later screenshot of the same layout (job 33366990) with lo 3.6, hi 8.2, gamma 1. The model hook (`packages/app/site/ng-hook.js`) assumes one cross-section panel in a few places (`probeFov` takes the
 first panel; a run forces `layout: 'xy'` when it has to reset the view). Compare must go through the viewer core's
 `getFov(panel)` and must not reset the layout; this is part of the Compare work, not of the core PR.
 
 ## 9. The mode in links
 
 Today a link is `index.html#s=<JSON>` with `{"v": 1, "ui": {...sidebar choices...}, "ng": {...Neuroglancer state...}}`,
-plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`demo/shell.js`). The proposal adds optional keys and
+plus the short forms `?stain=YO&sample=98` and `#id=<zarr id>` (`packages/app/site/shell.js`). The proposal adds optional keys and
 keeps `v: 1` (an older page ignores unknown `ui` keys and opens the view in today's layout):
 
 ```json
@@ -377,7 +365,7 @@ until then. Acceptance:
   the channel state and the traced labels; the Neuroglancer frame is the same window object before and after (no
   reload); the trace store's voxel count and undo depth are unchanged.
 - A stroke right after switching to Annotate fills; Ctrl+Z undoes it; switching away and back keeps the redo.
-- Number keys select classes; blind mode hides every `hwseg` layer and records `blind: true` in the provenance of the
+- Number keys select classes; blind mode hides every `allineate` layer and records `blind: true` in the provenance of the
   next stroke.
 - The visible controls in Annotate equal the table in section 5 (a snapshot of visible control ids).
 
@@ -405,7 +393,7 @@ field of view grows.
 ## 11. Feedback from two users: questionnaire
 
 For one **annotator** and one **model developer** (or curator). About 30 minutes each, with the mockups in this document
-(or the HTML mockups in `docs/design/mockups/` opened in a browser) and today's page side by side. Record answers in the
+and today's page side by side. Record answers in the
 issue; do not record names without consent.
 
 **Warm-up**

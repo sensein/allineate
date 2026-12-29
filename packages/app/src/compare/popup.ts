@@ -16,6 +16,8 @@ const CSS = `
 
 export interface MenuRow {
   text: string;
+  /** a heading over this row and those after it */
+  head?: string;
   note?: string;
   on?: boolean;
   /** the color of a stain */
@@ -51,20 +53,23 @@ export function openMenu(at: HTMLElement, title: string, rows: readonly MenuRow[
         'aria-label': tick.label,
         onchange: (e: Event) => tick.set((e.target as HTMLInputElement).checked),
       });
-    return h('div', { className: 'r' }, box, b);
+    const line = h('div', { className: 'r' }, box, b);
+    return r.head ? [h('h3', {}, r.head), line] : [line];
   };
   const pop = h(
     'div',
     { className: 'vs-pop', role: 'group', 'aria-label': title },
     h('h3', {}, title),
-    ...rows.map(row),
+    ...rows.flatMap(row),
     foot && h('p', {}, foot),
   );
   doc.body.append(pop);
   const a = at.getBoundingClientRect();
   const view = doc.defaultView!;
   pop.style.left = `${Math.max(6, Math.min(a.left, view.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${Math.max(6, Math.min(a.bottom + 4, view.innerHeight - pop.offsetHeight - 8))}px`;
+  // over its button where there is no room under it
+  const low = a.bottom + 4 + pop.offsetHeight > view.innerHeight - 8;
+  pop.style.top = `${Math.max(6, low ? a.top - pop.offsetHeight - 6 : a.bottom + 4)}px`;
   at.setAttribute('aria-expanded', 'true');
   const outside = (e: Event) => {
     if (!pop.contains(e.target as Node) && !at.contains(e.target as Node)) close?.(false);

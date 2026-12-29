@@ -1,7 +1,7 @@
 // Grouping, order and neighbors in a collection of images (issue #272): which images show the same section, where along the cut a
 // section lies, what is missing between two of them, and which one is next. Works on any list with properties and facts (a dandiset,
 // a folder, Explore's catalog); knows nothing of a panel, so that views that step through sections (#280) use it too. Pure.
-import type { Properties } from '@hwseg/core';
+import type { Properties } from '@allineate/core';
 import { byName } from './bids.js';
 import { inStackOrder, type Facts } from './facts.js';
 
@@ -91,7 +91,10 @@ export function inOrder<T extends Placed>(items: readonly T[], key: string, comp
     const full = list.map((t) => ({
       t,
       path: t.path,
-      facts: Object.fromEntries(FACTS.map((k) => [k, k === 'position' ? valueOf(t, k) : valueOf(t, k)?.toString()])) as Facts,
+      facts: {
+        ...(Object.fromEntries(FACTS.map((k) => [k, k === 'position' ? valueOf(t, k) : valueOf(t, k)?.toString()])) as Facts),
+        order: t.facts.order,
+      },
     }));
     if ((FACTS as readonly string[]).includes(key)) return inStackOrder(full, key).map((x) => x.t);
     const cmp = compare[key] ?? byName;
@@ -131,6 +134,8 @@ export interface Section<T> {
   block: string;
   section: string | undefined;
   position: number | undefined;
+  /** its place in the stack, where the data state it */
+  order: number | undefined;
   from: Facts['from'];
   /** its images: the stains, and repeats */
   items: T[];
@@ -148,6 +153,7 @@ export function sectionsOf<T extends Placed>(items: readonly T[], compare: Recor
       block: blockOf(list[0]!),
       section: valueOf(list[0]!, 'section')?.toString(),
       position: at && (valueOf(at, 'position') as number),
+      order: list.find((t) => t.facts.order !== undefined)?.facts.order,
       from: at?.facts.from,
       items: list,
     };
@@ -160,7 +166,10 @@ export interface Gap {
   /** `position`: from the distance along the cut; `number`: only numbers are missing, which need not mean tissue */
   by: 'position' | 'number';
 }
-/** What is missing before a section, by its key. `sections` in the order of the cut. */
+/**
+ * What is missing before a section, by its key. `sections` in the order of the cut. Sections in a stated order can lie closer or farther
+ * than their positions say, so nothing is said to be missing between them.
+ */
 export function gapsOf<T>(sections: readonly Section<T>[]): Map<string, Gap> {
   const out = new Map<string, Gap>();
   for (const [, list] of by(sections, (s) => s.block)) {
@@ -171,6 +180,7 @@ export function gapsOf<T>(sections: readonly Section<T>[]): Map<string, Gap> {
       .sort((a, b) => a - b);
     const usual = steps[steps.length >> 1];
     for (const [a, b] of pairs) {
+      if (a.order !== undefined || b.order !== undefined) continue;
       let gap: Gap | undefined;
       if (usual !== undefined) {
         if (a.position !== undefined && b.position !== undefined)

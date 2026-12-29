@@ -3,12 +3,12 @@ sets (multiphase Chan-Vese, geodesic active contour, edge band, nesting) and the
 import numpy as np
 import pytest
 
-from hwseg.levelsets import core as L
-from hwseg.levelsets import features as FE
-from hwseg.levelsets import normalize as N
-from hwseg.levelsets import phantom as PH
-from hwseg.levelsets import pipeline as PL
-from hwseg.levelsets import regions as R
+from allineate.levelsets import core as L
+from allineate.levelsets import features as FE
+from allineate.levelsets import normalize as N
+from allineate.levelsets import phantom as PH
+from allineate.levelsets import pipeline as PL
+from allineate.levelsets import regions as R
 
 SP = (82.0, 116.0, 82.0)
 
@@ -16,6 +16,12 @@ SP = (82.0, 116.0, 82.0)
 @pytest.fixture(scope="module")
 def ph():
     return PH.artifact_phantom(seed=0)
+
+
+@pytest.fixture(scope="module")
+def run(ph):
+    """the pipeline on the artifact phantom, once for the tests that look at it (about 6 s a run)"""
+    return PL.run_view(ph["l"], np.asarray(ph["spacing"]), "YO", seam_rows=ph["seam_rows"])
 
 
 # ------------------------------------------------------------------------------------------------ phantom
@@ -242,10 +248,9 @@ def test_name_classes_follows_the_stain_rule():
 # ------------------------------------------------------------------------------------------------ pipeline
 
 
-def test_new_pipeline_beats_the_old_one_on_the_artifact_phantom(ph):
+def test_new_pipeline_beats_the_old_one_on_the_artifact_phantom(ph, run):
     sp = np.asarray(ph["spacing"])
     old = PL.old_view(ph["l"], sp)
-    run = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
     so = PL.score_labels(ph["labels"], old["labels"], ph["sd_pial"], ph["sd_wm"], old["phi_wm"], sp)
     sn = PL.score_labels(ph["labels"], PL._labels_new(run), ph["sd_pial"], ph["sd_wm"], run["result"]["phi_wm"], sp)
     assert sn["rim_called_wm"] < 0.05 < so["rim_called_wm"]
@@ -257,11 +262,9 @@ def test_new_pipeline_beats_the_old_one_on_the_artifact_phantom(ph):
     assert (run["result"]["phi_in"] >= run["result"]["phi_pial"] - 1e-6).all()
 
 
-def test_pipeline_is_deterministic(ph):
-    sp = np.asarray(ph["spacing"])
-    a = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
-    b = PL.run_view(ph["l"], sp, "YO", seam_rows=ph["seam_rows"])
-    assert np.array_equal(a["result"]["phi_in"], b["result"]["phi_in"])
+def test_pipeline_is_deterministic(ph, run):
+    again = PL.run_view(ph["l"], np.asarray(ph["spacing"]), "YO", seam_rows=ph["seam_rows"])
+    assert np.array_equal(run["result"]["phi_in"], again["result"]["phi_in"])
 
 
 def test_block_parallel_flags_rectangles_not_discs():

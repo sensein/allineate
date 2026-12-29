@@ -3,8 +3,9 @@
 // outlines), the layer list a link is copied with (with or without its Python layers, code and points; layers whose code this page
 // may not run are left out unless the person keeps them), and a plain-language list of what a label file records (names, times,
 // provenance).
-// The dialogs are share-dialog.ts; both build into demo/share.js.
-import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@hwseg/core';
+// The dialogs are share-dialog.ts; both build into packages/app/site/share.js.
+import { commentsIn, commentsText, earlierIn, earlierText, NO_NAME, type News } from '../../annotate/src/comments.js';
+import { decodeParams, splitSegId, volumeIdOf, type LayerSpec, type ViewState } from '@allineate/core';
 
 /** Characters that could reorder or hide the text around a name: bidirectional and other format characters, controls, private-use
  * characters, line and paragraph separators. */
@@ -30,7 +31,7 @@ export interface CodeLayer {
 export interface LinkContents {
   /** image layers (DANDI sources) */
   images: string[];
-  /** segmentation layers recomputed from their run parameters (model, level, box, exposure, image ids), Python excluded */
+  /** segmentation layers recomputed from their run parameters (model, level, box, image ids), Python excluded */
   models: { name: string; kind: string }[];
   /** Python segmentation layers: their code is in the link */
   code: CodeLayer[];
@@ -38,6 +39,8 @@ export interface LinkContents {
   pyAnnotations: { name: string; points: number }[];
   /** traced outlines (the `trace outlines` layer) */
   outlines: number;
+  /** the names that a person typed for the shapes of these outlines */
+  names: string[];
   /** other layers (annotation layers of other tools, sources this page does not know) */
   other: string[];
 }
@@ -85,7 +88,7 @@ export function pythonLines(code: string): number {
  * (the viewer's approval check); layers it says no for are marked, and copied links leave them out unless asked.
  */
 export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean = () => true): LinkContents {
-  const c: LinkContents = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, other: [] };
+  const c: LinkContents = { images: [], models: [], code: [], pyAnnotations: [], outlines: 0, names: [], other: [] };
   for (const l of ng.layers ?? []) {
     const run = runOf(l);
     if (l.type === 'image') c.images.push(l.name);
@@ -97,15 +100,60 @@ export function linkContents(ng: ViewState, approved: (l: LayerSpec) => boolean 
     else if (run) c.models.push({ name: l.name, kind: String(run.params.kind) });
     else if (l.type === 'annotation') {
       const n = Array.isArray(l.annotations) ? l.annotations.length : 0;
-      if (l.name === 'trace outlines') c.outlines += n;
-      else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
+      if (/^trace outlines(: |$)/.test(l.name)) {
+        c.outlines += n;
+        c.names.push(...((l.annotations as unknown[] | undefined) ?? []).map(nameOfOutline).filter((x) => x !== null));
+      } else if (isPyPointsLayer(l)) c.pyAnnotations.push({ name: l.name, points: n });
       else c.other.push(l.name);
     } else c.other.push(l.name);
   }
   return c;
 }
 
+/** the name that an outline of a link carries for its shape (in the description that shapeMeta wrote), or null */
+function nameOfOutline(a: unknown): string | null {
+  try {
+    const { name } = JSON.parse(String((a as { description?: unknown }).description)) as { name?: unknown };
+    return typeof name === 'string' ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/** What is said of names that a person typed for shapes, before they leave the page in a link, a project file or a label file. */
+export const namesLine = (names: readonly string[]): string => `names typed for ${plural(names.length, 'shape')}: free text, as written`;
+
+/** what is said of comments on shapes before they leave the page in a file; '' for none. A link does not carry them (#462) */
+export function commentsLine(docs: readonly LabelDocLike[]): string {
+  const all = docs.map((d) => commentsIn(d.annotations));
+  const n = { comments: all.reduce((k, x) => k + x.comments, 0), shapes: all.reduce((k, x) => k + x.shapes, 0) };
+  const was = docs.reduce((k, d) => k + earlierIn(d.annotations), 0);
+  const parts = [...(n.comments ? [commentsText(n)] : []), ...(was ? [earlierText(was)] : [])];
+  return parts.length ? `${parts.join(', and ')}: free text, as written` : '';
+}
+
+/** "Ana (2), Ben, no name": whose, those with the most first */
+function whose(by: readonly string[]): string {
+  const n = new Map<string, number>();
+  for (const b of by) n.set(b, (n.get(b) ?? 0) + 1);
+  const all = [...n].sort((a, b) => b[1] - a[1]);
+  const names = all.slice(0, 8).map(([b, k]) => `${b === NO_NAME ? 'no name' : shownName(b, 40)}${k > 1 ? ` (${k})` : ''}`);
+  return [...names, ...(all.length > 8 ? [`${all.length - 8} more`] : [])].join(', ');
+}
+/** what the comments of a file would do to those that are here, one line each, before the person says yes */
+export function newsLines(news: News): string[] {
+  const line = (what: string, by: readonly string[], more = '') =>
+    by.length ? [`${what}: ${plural(by.length, 'comment')}. Written by: ${whose(by)}${more}`] : [];
+  return [
+    ...line('New', news.added),
+    ...line('Changed', news.changed, '. The text that is here now stays under it as "Earlier text"'),
+    ...line("Deleted under the writer's name, or without a name", news.deleted, '. The text goes here, too. Names are not checked'),
+    ...line('Deleted by another person', news.deletedByOther, '. The text that is here now stays there as "Earlier text"'),
+    ...(news.threads ? [`Resolved or opened again: ${plural(news.threads, 'thread')}`] : []),
+  ];
+}
 
 /** Plain-language lines: what a link with these contents carries (besides the view itself: position, zoom, layout, sidebar). */
 export function describeLink(c: LinkContents): string[] {
@@ -119,6 +167,7 @@ export function describeLink(c: LinkContents): string[] {
     out.push(`Python code of "${k.name}": ${plural(k.lines, 'line')}${k.approved ? '' : ' (not approved on this page)'}`);
   for (const a of c.pyAnnotations) out.push(`Python annotation layer "${a.name}": ${plural(a.points, 'point')}`);
   if (c.outlines) out.push(`${plural(c.outlines, 'traced outline')} (the labels are filled again from them)`);
+  if (c.names.length) out.push(namesLine(c.names));
   if (c.other.length) out.push(`other layers: ${c.other.join(', ')}`);
   return out;
 }
@@ -172,13 +221,15 @@ export interface LabelDocLike {
     tool?: string;
     /** free text (a person can write a name here) */
     notes?: string;
-    /** hwseg.merge (#63) writes params.identity {display_name, annotator}; earlier drafts params.exported_annotator */
+    /** allineate.merge (#63) writes params.identity {display_name, annotator}; earlier drafts params.exported_annotator */
     params?: { identity?: unknown; exported_annotator?: unknown; [k: string]: unknown };
     [k: string]: unknown;
   }[];
   annotations?: unknown[];
   version?: { author?: string; [k: string]: unknown } | null;
   history?: { author?: string; [k: string]: unknown }[];
+  /** the records of shapes that are no longer in the document (label schema 1.5.0, #451) */
+  records?: unknown[];
 }
 
 /**
@@ -209,6 +260,15 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
     const v = (a as { properties?: { params?: { image?: unknown } } } | null)?.properties?.params?.image;
     if (typeof v === 'string') images.set(shownName(v, 20), (images.get(shownName(v, 20)) ?? 0) + 1);
   }
+  // a line, or an outline without fill, has no voxels in the label sets: whoever counts areas must know
+  const open = (doc.annotations ?? []).filter((a) => {
+    const p = (a as { properties?: { tool?: unknown; fill?: unknown } } | null)?.properties;
+    return p?.tool === 'trace' && p.fill === false;
+  }).length;
+  if (open) out.push(`${plural(open, 'shape')} ${open === 1 ? 'is' : 'are'} not filled: outlines only, no area`);
+  const own = typedNames(doc);
+  if (own.length) out.push(namesLine(own));
+  if (commentsLine([doc])) out.push(commentsLine([doc]));
   if (images.size) out.push(`the image each outline was drawn on: ${[...images].map(([k, n]) => `${k} (${n})`).join(', ')}`);
   const authors = [doc.version?.author, ...(doc.history ?? []).map((h) => h.author)].filter((a): a is string => typeof a === 'string');
   if (authors.length) out.push(`version history authors: ${[...new Set(authors)].map((a) => shownName(a)).join(', ')}`);
@@ -217,7 +277,7 @@ export function describeLabelExport(doc: LabelDocLike, since: string, until: str
 
 /**
  * The fields of a label document that hold names, as paths: the fields a project saved without names changes (#59,
- * docs/project/SCHEMA.md "Names"), with `identity.<key>` for each text in the `params.identity` that hwseg.merge (#63) writes
+ * docs/project/SCHEMA.md "Names"), with `identity.<key>` for each text in the `params.identity` that allineate.merge (#63) writes
  * (display_name, the input record's own annotator). Provenance `notes` is free text: a person can write a name there, so its
  * text is listed too (NOTES_FIELD).
  */
@@ -265,9 +325,33 @@ export function namesInLabels(doc: LabelDocLike): NameInFile[] {
   for (const h of doc.history ?? []) add(h.author, 'history[].author');
   // who drew each shape (#145): a loaded file's shapes keep their authors; the shapes drawn here are this export's own records
   for (const a of doc.annotations ?? []) if (a && typeof a === 'object') add((a as { author?: unknown }).author, 'annotations[].author');
+  // who edited a loaded shape (#254): kept for the shapes edited before, the current name is "anonymous" in the omitting export
+  for (const a of doc.annotations ?? []) {
+    const p = a && typeof a === 'object' ? (a as { properties?: unknown }).properties : null;
+    if (p && typeof p === 'object') add((p as { edited_by?: unknown }).edited_by, 'annotations[].properties.edited_by');
+  }
+  // what people said about a shape (#462), and its history (#451): who edited or deleted it, and of an edit who drew the old shape and
+  // who made what the edit replaced; also of the shapes that are no longer in the document
+  const inRecords = (list: unknown, f: string) => {
+    for (const r of Array.isArray(list) ? list : []) {
+      const x = r as { by?: unknown; author?: unknown; from?: { annotator?: unknown } | null } | null;
+      add(x?.by, `${f}.by`);
+      add(x?.author, `${f}.author`);
+      add(x?.from?.annotator, `${f}.from.annotator`);
+    }
+  };
+  for (const a of doc.annotations ?? [])
+    inRecords((a as { properties?: { records?: unknown } | null } | null)?.properties?.records, 'annotations[].properties.records[]');
+  inRecords(doc.records, 'records[]');
   for (const p of prov) add(p.notes, NOTES_FIELD);
   return [...out].map(([name, fields]) => ({ name, fields }));
 }
+
+/** The names that a person typed for the shapes of a label document: one may be the name of a person. */
+export const typedNames = (doc: LabelDocLike): string[] =>
+  (doc.annotations ?? [])
+    .map((a) => (a as { properties?: { name?: unknown } } | null)?.properties?.name)
+    .filter((x): x is string => typeof x === 'string');
 
 /**
  * Other things in a label document that may identify someone and that no export changes (the same list as a project saved
@@ -284,8 +368,13 @@ export function otherIdentifiers(doc: LabelDocLike): string[] {
   );
   const signed = (doc.provenance ?? []).filter((p) => p.params && SIGNING_PARAMS.some((k) => k in p.params!)).length;
   const out: string[] = [];
+  if (typedNames(doc).length) out.push(`names typed for shapes (${typedNames(doc).length})`);
+  const talk = commentsIn(doc.annotations).comments;
+  if (talk) out.push(`the texts of comments (${talk})`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
   if (messages) out.push(`version messages (${messages})`);
-  if (ids.size) out.push(`pseudonymous author ids in label set names (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
+  if (ids.size)
+    out.push(`pseudonymous author ids in the names of label sets and in shape ids (${[...ids].map((i) => shownName(i, 40)).join(', ')})`);
   if (signed) out.push(`signing keys and signatures (${plural(signed, 'provenance record')})`);
   return out;
 }

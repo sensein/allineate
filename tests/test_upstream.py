@@ -140,16 +140,37 @@ def test_the_issue_and_the_pin_belong_to_the_weekly_run_on_main():
 def test_it_runs_the_tests_of_ci():
     want: dict[int, list[str]] = {}
     for s in yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e_shards"]["steps"]:
-        test = re.search(r"demo/test/([\w-]+)_test\.mjs", str(s.get("run", "")))
+        test = re.search(r"tests/browser/([\w-]+)_test\.mjs", str(s.get("run", "")))
         if test:
             want.setdefault(int(re.search(r"matrix\.shard == (\d+)", s["if"]).group(1)), []).append(test.group(1))
     assert sorted(want) == jobs()["e2e"]["strategy"]["matrix"]["shard"]
     assert str(len(want)) == step("report", "The text")["env"]["SHARDS"]
-    awk = re.search(r'ONLY="\$\((awk .*?) \| paste', (ROOT / "scripts/e2e.sh").read_text(), re.S).group(1)
-    for k, names in want.items():
-        r = subprocess.run(["bash", "-c", awk], env={**os.environ, "SHARD": str(k), "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
+    f = re.search(r"^shards\(\) \{.*?^\}", (ROOT / "scripts/e2e.sh").read_text(), re.S | re.M).group(0)
+    r = subprocess.run(["bash", "-c", f"{f}\nshards"], env={**os.environ, "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
+                       check=True, capture_output=True, text=True)  # fmt: skip
+    got: dict[int, list[str]] = {}
+    for line in r.stdout.splitlines():
+        got.setdefault(int(line.split()[0]), []).append(line.split()[1])
+    assert got == want
+
+
+def test_the_tests_of_a_shard_have_the_settings_of_ci():
+    # without COVER the runtime test runs the slowest model as well, and its time runs out (#342)
+    f = re.search(r"^settings_of\(\) \{.*?^\}", (ROOT / "scripts/e2e.sh").read_text(), re.S | re.M).group(0)
+    e2e = (ROOT / "scripts/e2e.sh").read_text()   # what the step sets comes last, so nothing takes it back
+    assert e2e.index("vars+=(E2E_TEST_MINUTES=0)") < e2e.index('vars+=("${set_here[@]}")') < e2e.index('run_test "$n"')
+    seen: dict[str, dict[str, str]] = {}
+    for s in yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e_shards"]["steps"]:
+        test = re.search(r"tests/browser/([\w-]+)_test\.mjs", str(s.get("run", "")))
+        if not test:
+            continue
+        want = {k: str(v) for k, v in s.get("env", {}).items() if "${{" not in str(v)}
+        r = subprocess.run(["bash", "-c", f'{f}\nsettings_of "$1"', "-", test.group(1)], env={**os.environ, "CI_YML": str(ROOT / ".github/workflows/ci.yml")},
                            check=True, capture_output=True, text=True)  # fmt: skip
-        assert r.stdout.split() == names
+        got = dict(x.split("=", 1) for x in r.stdout.splitlines())
+        assert got == want, test.group(1)
+        seen[test.group(1)] = got
+    assert seen["runtime"] == {"E2E_TEST_MINUTES": "12"} and seen["py_demos"] == {"STAINS": "YO,NN", "PS": "150,1.2"}
 
 
 # ---- the steps that write, with a stand-in for gh
@@ -170,7 +191,7 @@ if a[0] == "api":
         if state["branch"] is None: sys.exit(1)
         print(state["branch"])
     elif p.startswith("contents/"): sys.stdout.write(open(os.path.join(os.environ["REPO"], p[9:].split("?")[0])).read())
-    elif p.startswith("git/trees/"): print(json.dumps({"tree": [{"path": "scripts/build_neuroglancer.sh", "mode": "100755"}, {"path": "demo/credits.json", "mode": "100644"}, {"path": "CITATION.cff", "mode": "100644"}]}))
+    elif p.startswith("git/trees/"): print(json.dumps({"tree": [{"path": "scripts/build_neuroglancer.sh", "mode": "100755"}, {"path": "packages/app/site/credits.json", "mode": "100644"}, {"path": "CITATION.cff", "mode": "100644"}]}))
     elif p == "git/trees": print("e" * 40)
     elif p == "git/commits": print("f" * 40)
 elif a[:2] == ["pr", "list"] and state.get("pr"): print(state["pr"])
@@ -222,7 +243,7 @@ def test_the_new_pin_is_one_commit_that_changes_only_the_pin(tmp_path):
     tree = next(c["sent"] for c in calls if c["args"][1].endswith("/git/trees"))
     assert tree["base_tree"] == "d" * 40
     assert [(t["path"], t["mode"]) for t in tree["tree"]] == [
-        ("scripts/build_neuroglancer.sh", "100755"), ("demo/credits.json", "100644"), ("CITATION.cff", "100644")]  # fmt: skip
+        ("scripts/build_neuroglancer.sh", "100755"), ("packages/app/site/credits.json", "100644"), ("CITATION.cff", "100644")]  # fmt: skip
     for t in tree["tree"]:
         assert t["content"] == (ROOT / t["path"]).read_text().replace(pin(), NEW)
     assert next(c["sent"] for c in calls if c["args"][1].endswith("/git/commits"))["parents"] == ["d" * 40]

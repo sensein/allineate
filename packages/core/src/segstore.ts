@@ -1,5 +1,5 @@
 // Segmentations as virtual volumes, regenerated from a link. A segmentation layer's source URL carries the run parameters
-// (model, level, box, z slab, exposure, image source, or Python code and view) as its volume id, so whoever opens a shared
+// (model, level, box, z slab, image source, or Python code and view) as its volume id, so whoever opens a shared
 // link recomputes it on demand and nothing has to be uploaded. This is the stable interface for that: the page supplies
 // how to compute a run (SegBackend), the store keeps results (cache policy in volumes.ts), names volumes and serves them.
 import { VolumeError, type VolumeClaim, type VolumeProvider } from './host.js';
@@ -20,7 +20,7 @@ import {
   type SegGeometry,
 } from './volumes.js';
 
-/** Run parameters: a JSON object with a `kind` (model family, reference model, `py`, ...). */
+/** Run parameters: a JSON object with a `kind` (model family, `py`, ...). */
 export interface SegParams {
   kind: string;
   [k: string]: unknown;

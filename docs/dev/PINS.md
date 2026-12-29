@@ -49,7 +49,7 @@ keeps it that way.
 `uv sync --locked --extra dev --group onnx --no-install-project` installs the exact versions and hashes in `uv.lock`;
 torch comes from the PyTorch CPU index named in `pyproject.toml` (`[tool.uv.sources]`), as `torch==<version>+cpu` for
 Linux. The `onnx` dependency group (onnx, onnxruntime, onnxscript, exact versions in `pyproject.toml`) is for the ONNX
-export parity test (#12), which CI runs with `HWSEG_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
+export parity test (#12), which CI runs with `ALLINEATE_REQUIRE_ONNX=1` so that it fails instead of skipping without them.
 The package itself is not built in CI, because its build backend (hatchling) is not in the lock; the tests import it
 from `src/` (`PYTHONPATH`). After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock`.
 
@@ -80,7 +80,8 @@ downloads the locked distributions afresh (about 300 MB, most of it CPU torch) a
 `scripts/build_neuroglancer.sh` fetches exactly the pinned commit and checks it out over the build checkout
 (`checkout --force`, then `git clean`, so an earlier run's patches and untracked files go). It checks
 `git rev-parse HEAD` against the full SHA and that no tracked file is modified, and only then patches, installs and
-builds: `annotation-to-json.patch`, `no-eval.patch`, `zarr3-jpegxl.patch` and `scale-bar.patch` to the source, `npm ci --ignore-scripts`,
+builds: `annotation-to-json.patch`, `no-eval.patch`, `zarr3-jpegxl.patch`, `scale-bar.patch`,
+`server-error-retry.patch` and `dropped-requests.patch` to the source, `npm ci --ignore-scripts`,
 `numcodecs-no-eval.patch` to the installed numcodecs, `no_eval_test.mjs`, `npm run build`, `check_ng_eval.mjs`
 (`docs/dev/ARCHITECTURE.md`, "Neuroglancer without code from strings"). It refuses a short SHA, a tag or a branch name.
 `--fetch-only` stops after the checks; the CI `build` job uses it to key the build cache on the commit, Neuroglancer's
@@ -120,6 +121,13 @@ The jobs that build and test run code nobody here has read yet. They have a read
 scripts. The job that writes the issue only reads their results: names of steps it knows, and test names reduced to plain words. The job
 that proposes the pin is the only one in this repository that may write to it. It checks out nothing.
 
+What that unread code leaves behind can not reach the live site, for two reasons. Keep both:
+
+- The job on main that builds the live site builds Neuroglancer afresh. It never takes the build from a cache.
+- The model weights are checked against their SHA-256, wherever they come from.
+
+A green result comes from jobs that run the unread code, so it is a hint and no proof. Whoever merges the new pin reads what is new first.
+
 A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: a link, or the reason it stays with us.
 
 | Patch | State upstream |
@@ -129,6 +137,25 @@ A new patch in `scripts/neuroglancer/` needs a line here on its state upstream: 
 | `numcodecs-no-eval.patch` | not proposed yet; it belongs to numcodecs.js, not to Neuroglancer (#108) |
 | `zarr3-jpegxl.patch` | the codec itself is in [pull request 1082](https://github.com/google/neuroglancer/pull/1082); the checks of damaged and wrong images are ours |
 | `scale-bar.patch` | not proposed yet (#311); upstream can have a light background too |
+| `server-error-retry.patch` | not proposed yet; the branch `fix/retry-server-errors` of our fork is ready (#458). The rule that leaves out the page's own site stays with us |
+| `dropped-requests.patch` | ours: it tells this site's own service worker which requests are not needed any more (#279) |
+
+Our fork is [sensein/neuroglancer](https://github.com/sensein/neuroglancer), with one branch for each fix. Nothing is sent to Neuroglancer before the
+project lead has said yes to it ([#458](https://github.com/sensein/allineate/issues/458)). The build does not use the fork yet: it takes the pinned commit and the patches above.
+
+### What an unchanged Neuroglancer does not do
+
+Tried or read in the code in December 2026. Look again when the pin moves.
+
+| Limit | What we do |
+| --- | --- |
+| It does not read the `scene` of OME-Zarr 0.6 | Neuroglancer scenes, with the place of each image as a matrix ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It takes no names or colors from OME-Zarr label images | Colors go into the scene. Names go into a `segment_properties` source ([#419](https://github.com/sensein/allineate/issues/419#issuecomment-8124039371)) |
+| It does not show JPEG photos | A small Zarr copy ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It does not read JPEG XL in Zarr v3, which the sections of DANDI:001762 use | `zarr3-jpegxl.patch` |
+| It cannot apply a light correction. As a layer on top it is fine for NN, but YO gets dark patches | The page applies it ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It drops fields that it does not know when it saves a scene | The file in the dataset stays the original ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
+| It asks for each chunk by itself, and for the index of each shard | Shards lower the number of objects, not of requests. Deeper chunks lower the requests |
 
 ### Building without install scripts
 

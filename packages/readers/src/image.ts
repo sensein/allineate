@@ -9,9 +9,10 @@ import {
   type Box3,
   type FileRef,
   type ReadOptions,
+  type ValueWindow,
   type VolumeInfo,
   type VolumeLevel,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { differ, openJpeg, openPng, UNEVEN } from './planes.js';
 import { openTiff } from './tiff.js';
 import {
@@ -34,7 +35,11 @@ const GONE = (what: string) => `${what} was changed, moved or deleted on the com
 const unreadable = (e: unknown, name: string): never => {
   const x = e as Error & { transient?: boolean };
   if (x instanceof ReadError || x.transient) throw x;
-  throw new ReadError(gone(x) ? GONE(name) : `${name} could not be read: the file is cut short or damaged (${x.message})`);
+  if (gone(x)) throw new ReadError(GONE(name), true);
+  // as Safari and Firefox say it, and as Chrome does
+  if (/out of memory|allocation failed/i.test(x.message))
+    throw new ReadError(`${name} could not be read: the device is out of memory`, true);
+  throw new ReadError(`${name} could not be read: the file is cut short or damaged (${x.message})`);
 };
 /** What a file is, by its first bytes (never by its name). */
 export async function sniff(f: Readable): Promise<Kind | null> {
@@ -190,6 +195,8 @@ export function halve(p: Plane, channels: number): Plane {
 export interface OpenOptions extends ReadOptions {
   /** the files as they are named (in the order given), when that is known: from the archive's listing, or made before. Else each file is hashed. */
   known?: FileRef[];
+  /** a picture that one only looks at: a JPEG is unpacked by the browser, whose values are close to those of the file but not the same everywhere */
+  quick?: boolean;
 }
 export interface OpenedInfo {
   info: VolumeInfo;
@@ -238,7 +245,9 @@ export class OpenedImage {
       ...(options.series ? { series: options.series } : {}),
       ...(options.time ? { time: options.time } : {}),
     };
-    const source = await read(files, opts).catch((e) => unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name));
+    const source = await read(files, opts, options.quick).catch((e) =>
+      unreadable(e, files.length > 1 ? 'one of the files' : files[0]!.name),
+    );
     const refs = options.known ?? [];
     if (!options.known) for (const f of files) refs.push(await fingerprint(f));
     const { hint, series, times, shapeUnknown, ...d } = source.info;
@@ -361,8 +370,8 @@ export class OpenedImage {
     return out!;
   }
 
-  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display */
-  async window(z: number): Promise<[number, number][]> {
+  /** where most values of each channel lie on plane `z` (0.1 to 99.9 percent of them), for the first window of the display, and all of them */
+  async window(z: number): Promise<ValueWindow[]> {
     const p = await this.plane(this.levels.length - 1, z);
     const n = p.width * p.height;
     return this.opened.info.channels.map((_, c) => {
@@ -373,7 +382,8 @@ export class OpenedImage {
       const at = (q: number) => v[Math.min(v.length - 1, Math.floor(q * v.length))]!;
       const lo = at(0.001);
       const hi = at(0.999);
-      return hi > lo ? [lo, hi] : [v[0]!, v[v.length - 1]! > v[0]! ? v[v.length - 1]! : v[0]! + 1];
+      const [first, last] = [v[0]!, v[v.length - 1]! > v[0]! ? v[v.length - 1]! : v[0]! + 1];
+      return hi > lo ? [lo, hi, first, last] : [first, last, first, last];
     });
   }
 }

@@ -1,4 +1,4 @@
-// Service worker (built into demo/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
+// Service worker (built into packages/app/site/sw.js, served from the site root). Answers `virtual/<page token>/<slab|seg>/<id>/<path>`
 // requests (Neuroglancer `precomputed` info and chunks) of its own origin and scope by asking the page with that token to
 // compute them: no network, no server. Routing and error handling are in router.ts; this file only wires the worker events
 // (a page's hw-register message binds its token to that window, `event.source.id`).
@@ -7,11 +7,13 @@
 // Referrer-Policy and nosniff, and on worker scripts a policy of their own. Only on responses this worker serves: not on
 // the first visit to a page or a hard reload, which bypass it.
 import { headersFor, withHeaders } from './csp.js';
+import { droppedNumbers, DroppedRequests, REQUEST_NUMBER } from './dropped.js';
 import { createRouter, type ClientLike, type RouterEnv } from './router.js';
 import { replyText, RESPONSE_HEADERS, scopedPath, virtualRequestOf, type VolumeReply } from './volumes.js';
 
 interface FetchEventLike {
   request: Request;
+  clientId: string;
   respondWith(r: Promise<Response>): void;
 }
 interface WorkerScope {
@@ -66,6 +68,8 @@ const env: RouterEnv = {
   now: () => Date.now(),
 };
 const router = createRouter(env, { scope: sw.registration.scope }); // tokens bind only to windows under <scope>ng/
+Object.assign(self, { __pending: router.pending }); // for the browser tests
+const dropped = new DroppedRequests();
 
 /** why a request was refused, also in a header: a reader that never asks for the body can still tell the reasons apart */
 const reason = (r: VolumeReply): Record<string, string> =>
@@ -86,6 +90,12 @@ sw.addEventListener('activate', (e) => e.waitUntil(sw.clients.claim()));
 sw.addEventListener('message', (e) => e.waitUntil(router.register(e.source, e.data)));
 sw.addEventListener('fetch', (e) => {
   if (own(e.request.url) === null) return; // another origin, outside the scope, or a nested preview site with its own worker: not ours
+  const numbers = droppedNumbers(e.request.url, sw.registration.scope);
+  if (numbers) {
+    numbers.forEach((n) => dropped.drop(n));
+    e.respondWith(Promise.resolve(new Response(null, { status: 204 })));
+    return;
+  }
   const req = virtualRequestOf(e.request.url, sw.registration.scope); // directly under this scope only (issue #73)
   if (!req) {
     const picked = headersFor(e.request, sw.registration.scope); // our documents and worker scripts, else null
@@ -102,8 +112,8 @@ sw.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith(
-    router
-      .route(req, e.request.signal) // Neuroglancer gives up the chunks a view left behind
+    dropped // Neuroglancer gives up the chunks a view left behind
+      .serve(e.request.headers.get(REQUEST_NUMBER), e.request.signal, (signal) => router.route(req, signal, e.clientId))
       .then(toResponse)
       .catch(
         (err: unknown) =>

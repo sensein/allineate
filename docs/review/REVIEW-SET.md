@@ -8,7 +8,7 @@ use the page is in the [user guide](../user/GUIDE.md#8-review).
 |---|---|
 | Reader, all checks, answers | `packages/app/src/structures/set.ts` |
 | Check a file | `node scripts/check_review_set.mjs FILE` (the checks of the page; names each problem with its place) |
-| Example | [demo/reviews/example.json](../../demo/reviews/example.json) |
+| Example | [packages/app/site/reviews/example.json](../../packages/app/site/reviews/example.json) |
 
 ## The set
 
@@ -40,7 +40,7 @@ Nobody changes a set after it was sent: the answers name the SHA-256 of its file
   voxel of level 0 (of the joined slab, for a slab). Axes are in the order z, y, x.
 - **`images`** have a `kind`:
   - `slab`: a slab of DANDI:000108, by the zarr ids of its strips per stain. `strip_places` says where the strips lay when the outlines
-    were made: `stated` (by the archive; also when it is missing), or `corrected` and the version (`places` in `demo/joins.json`, see
+    were made: `stated` (by the archive; also when it is missing), or `corrected` and the version (`places` in `packages/app/site/joins.json`, see
     [STRIPS.md](../models/STRIPS.md)).
   - `files`: an image of a public dandiset or a folder. `spec` is what a copied allineate link holds in `ui.image`. A section has
     `null` as the first `voxel` size when the distance between sections is not known.
@@ -73,7 +73,7 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 **Ways to give a set**
 - a file, opened in **Review** or dropped on the page;
 - a link, `#r=` and the packed set, when it is small (**More**, **Copy a link to this set**);
-- a file in `demo/reviews/`, for sets that belong to the site: `?review=example`.
+- a file in `packages/app/site/reviews/`, for sets that belong to the site: `?review=example`.
 
 ## The answers
 
@@ -96,17 +96,19 @@ can not make the page read another site. Limits: 25 MB, 2,000 structures, 200,00
 - **`correct_label`** is a term from a list, with the version of the list, or free text. It can stand with `wrong` and `not there`.
 - **`view`** and **`at`** belong to the last answer about name or outline. A comment or a name typed later does not change them. `loaded`
   is false when the picture was still getting sharper. `picture_voxel` says how sharp it was: the voxel size, in the unit of the image, of
-  the finest level that was there all over the view (null: none yet). `outlines` is false when they were hidden.
+  the finest level that was there all around the structure, or all over the view when the structure was not in it (null: none yet). `outlines` is false when they were hidden.
 - **`images`** says what each image consisted of on the screen, and **`app`** which version of the page it was.
 - **`judged`** is the last change of the judgment (name, outline, right name), **`commented`** of the comment, and `changed` the later of
   the two. Two copies of the answers, from two windows or a file, are joined with them: the later judgment and the later comment, each for
   itself. A change is always later than the one it replaces, also when the clock of another computer was ahead, so `judged` can be a
   little later than `at`, the time on the clock.
 - **`earlier`** keeps every judgment that was replaced, or that lost when two copies were joined. A comment that
-  lost, because another window wrote a later one, stands there as an entry with a comment and no judgment. An answer given after the
+  was finished and that another window wrote over stands there as an entry with a comment and no judgment. An answer given after the
   person had opened the maker's notes has `after_notes`. `notes_seen` says when they were opened.
 - **`from`** and **`comment_from`** name another person: their file was added to the answers of `reviewer`, and this judgment or this
-  comment is theirs. **`comment_in`** says which window of the page wrote the comment. Answers of one person never go under the name of
+  comment is theirs. **`comment_in`** says which window of the page wrote the comment, and **`comment_since`** since when no other window has changed it: what the window replaced
+  itself in that time is not kept. **`comment_open`** marks a comment that was still being typed. Such a half comment does not go into
+  `earlier`, unless it stood for two minutes: then its window was closed. Of both kinds, judgments and comments, `earlier` holds the last 50. Answers of one person never go under the name of
   another without a question: the page asks when a name is changed and when the file of somebody else is loaded, and it keeps the answers
   of each person apart.
 - **`seconds`** counts while the structure was on the screen and the tab was in front. It says how long a review takes, not how good

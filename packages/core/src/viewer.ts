@@ -1,6 +1,6 @@
 // The one place that touches Neuroglancer internals. Everything else (ng-hook.js, the shell, later the app) reads the
 // view and changes layers through ViewerCore. The viewer is typed structurally (NgViewerLike), so the adapter is tested
-// in node with a fake viewer; the Playwright tests (demo/test/viewer_core_test.mjs) run it against the real build.
+// in node with a fake viewer; the Playwright tests (tests/browser/viewer_core_test.mjs) run it against the real build.
 import { fovFromProbes, fovFromState, type Fov, type PanelSize } from './fov.js';
 import {
   inViewerSpace,
@@ -65,6 +65,8 @@ export interface PanelLike {
   element?: PanelElementLike | null;
   /** 2-D cross-section panels only */
   sliceView?: {
+    isReady?(): boolean;
+    visibleLayers?: { size: number };
     projectionParameters: { value: SliceProjectionLike };
     /** in a layout of several groups each view has its own place */
     navigationState?: { position: { value: ArrayLike<number> } };
@@ -80,7 +82,7 @@ export interface SlicePanel {
 }
 /** The parts of Neuroglancer's `Viewer` (window.viewer) the core uses. */
 export interface NgViewerLike {
-  state: { toJSON(): unknown; changed: SignalLike };
+  state: { toJSON(): unknown; restoreState(st: unknown): void; changed: SignalLike };
   layerSpecification: {
     restoreState(layers: unknown): void;
     /** merges the layers' spaces into the global one; retained, it keeps the dimensions it has (src/coordinate_transform.ts) */
@@ -169,6 +171,8 @@ export interface ViewLayers {
   make(layers: readonly LayerSpec[]): LayerSpec[];
   /** the names in each layer group, in the order of the groups; every layer of `all` stands in one of them */
   groups(all: readonly LayerSpec[]): string[][];
+  /** labels, results or shapes that no view draws now: hidden like the images, since every layer stands in a group */
+  hides?(layers: readonly LayerSpec[]): string[];
 }
 
 export interface ViewerCore {
@@ -182,6 +186,11 @@ export interface ViewerCore {
    * of stains. Call refreshViews() after setting this, or after what it makes has changed.
    */
   viewLayers: ViewLayers | null;
+  /**
+   * A layer of the page itself, above the images (the areas of brain regions, issue #419); null: none. As with the layers of the views,
+   * nobody else sees it. While views are shown it is left out.
+   */
+  setPageLayer(spec: LayerSpec | null): void;
   /** brings the layers for the views up to date: in place where that is possible, else the layer list is built again */
   refreshViews(): void;
   /** the view state as Neuroglancer serializes it */
@@ -203,7 +212,7 @@ export interface ViewerCore {
   /** remove layers by name or predicate; returns how many were removed */
   removeLayer(which: string | ((l: LayerSpec) => boolean)): number;
   /** selected-segment opacity of every segmentation layer; returns how many layers took it */
-  setSelectedAlpha(alpha: number): number;
+  setSelectedAlpha(alpha: number, which?: (layer: string) => boolean): number;
   /**
    * Change display properties of one layer (visibility, opacity, blending, shader and its controls, segment opacity). Applied
    * to the live layer when it has every property the patch names, so its data is not reloaded; otherwise the layer list is
@@ -223,6 +232,11 @@ export interface ViewerCore {
   moveTo(coords: Record<string, number>): boolean;
   /** names of the global coordinate space, in order (empty for a moment while the layer list is rebuilt) */
   dimensionNames(): string[];
+  /**
+   * Restores a whole view state. The restore empties the coordinate space for a moment, and Neuroglancer builds it again in the order of the
+   * images' own axes with the position's values by index: another place, on another plane. The order, place and shown axes of `st` come back.
+   */
+  restoreView(st: ViewState): void;
   /** global index of each displayed dimension (-1: none) */
   displayDimensionIndices(): number[];
   /** the 2-D cross-section panel whose element contains `target` (an event target), if any */
@@ -268,6 +282,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
   };
   /** the layers for the views that are in the viewer now */
   let made: LayerSpec[] = [];
+  let page: LayerSpec | null = null;
   /** the person's images, which the views stand in for: whether each is visible without them */
   let own = new Map<string, boolean>();
   const state = () => {
@@ -290,10 +305,16 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     const taken = new Set(list.map((l) => l.name));
     return (api.viewLayers?.make(list) ?? []).filter((l) => !taken.has(l.name));
   }
+  /** the layers of the person that the views hide: the images, and what no view draws over them */
+  function toHide(list: readonly LayerSpec[]): Set<string> {
+    if (!api.viewLayers) return new Set();
+    return new Set([...list.filter((l) => l.type === 'image').map((l) => l.name), ...(api.viewLayers.hides?.(list) ?? [])]);
+  }
   /** `list` as the viewer gets it: its images hidden, and the layers for the views after them */
   function withViews(list: readonly LayerSpec[]): LayerSpec[] {
-    made = forViews(list);
-    own = new Map(api.viewLayers ? list.filter((l) => l.type === 'image').map((l) => [l.name, l.visible !== false]) : []);
+    made = [...forViews(list), ...(page && !api.viewLayers && !list.some((l) => l.name === page!.name) ? [page] : [])];
+    const hide = toHide(list);
+    own = new Map(list.filter((l) => hide.has(l.name)).map((l) => [l.name, l.visible !== false]));
     const at = list.reduce((k, l, i) => (l.type === 'image' ? i + 1 : k), 0);
     const all = list.map((l) => (own.has(l.name) ? { ...l, visible: false } : l));
     return [...all.slice(0, at), ...made, ...all.slice(at)];
@@ -338,20 +359,44 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
   }
 
+  function setPageLayer(spec: LayerSpec | null): void {
+    const was = page;
+    page = spec;
+    if (JSON.stringify(was) === JSON.stringify(spec)) return;
+    // only its opacity: in place
+    const rest = (l: LayerSpec | null) => l && JSON.stringify({ ...l, selectedAlpha: 0 });
+    const p: LayerPatch = { selectedAlpha: Number(spec?.selectedAlpha ?? 0) };
+    const live = spec && rest(was) === rest(spec) && made.some((l) => l.name === spec.name) ? liveLayer(spec.name, p) : null;
+    if (live) {
+      made = made.map((l) => (l.name === spec!.name ? spec! : l));
+      return patchLive(live, p);
+    }
+    const st = state();
+    if (!st.layers?.length) return; // it comes with the next list
+    restoreLayers(cloneState(st.layers), st);
+  }
+
   function refreshViews(): void {
     const st = state();
     const list = st.layers ?? [];
     const next = forViews(list);
-    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source]);
-    const images = list.filter((l) => l.type === 'image');
+    const what = (l: LayerSpec) => JSON.stringify([l.name, l.type, l.source, l.annotations]);
+    const hide = toHide(list);
     const same =
-      !!api.viewLayers &&
-      next.map(what).join() === made.map(what).join() &&
-      images.length === own.size &&
-      images.every((l) => own.has(l.name));
+      !!api.viewLayers && next.map(what).join() === made.map(what).join() && list.every((l) => l.type !== 'image' || own.has(l.name));
     if (!same) {
       if (next.length + made.length + own.size) restoreLayers(cloneState(list), st);
       return;
+    }
+    // what is drawn over the images changes in place, without building the list again
+    for (const l of list) {
+      if (hide.has(l.name) === own.has(l.name)) continue;
+      const visible = own.has(l.name) ? own.get(l.name)! : false;
+      const ml = liveLayer(l.name, { visible });
+      if (!ml) return restoreLayers(cloneState(list), st);
+      if (own.has(l.name)) own.delete(l.name);
+      else own.set(l.name, l.visible !== false);
+      patchLive(ml, { visible });
     }
     for (const [i, l] of next.entries()) {
       const was = made[i]!;
@@ -435,6 +480,11 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       ddWatch = null;
     };
     ddWatch = stop;
+  }
+
+  function restoreView(st: ViewState): void {
+    viewer.state.restoreState(cloneState(st));
+    keepView(Object.keys(st.dimensions ?? {}), st.position, Array.isArray(st.displayDimensions) ? st.displayDimensions : null);
   }
 
   function panel(): PanelLike & { element: NonNullable<PanelLike['element']> } {
@@ -551,6 +601,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
     viewer,
     allLayersInGroups: false,
     viewLayers: null,
+    setPageLayer,
     refreshViews,
     state,
     layers,
@@ -567,12 +618,12 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       });
       return n;
     },
-    setSelectedAlpha(alpha) {
+    setSelectedAlpha(alpha, which = () => true) {
       const a = Math.max(0, Math.min(1, +alpha));
       let n = 0;
       for (const ml of viewer.layerManager.managedLayers) {
         const sa = ml.layer?.displayState?.selectedAlpha;
-        if (sa) {
+        if (sa && which(ml.name)) {
           sa.value = a;
           n++;
         }
@@ -595,6 +646,7 @@ export function createViewerCore(viewer: NgViewerLike): ViewerCore {
       pos.value = next;
       return true;
     },
+    restoreView,
     dimensionNames: () => Array.from((viewer.coordinateSpace ?? viewer.navigationState?.position?.coordinateSpace)?.value.names ?? []),
     displayDimensionIndices: () => Array.from(viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? []),
     slicePanelAt(target: unknown): SlicePanel | null {

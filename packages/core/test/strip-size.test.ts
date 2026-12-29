@@ -1,4 +1,4 @@
-// A strip whose file says 1 um (demo/zarr.js, agreedSize). strip-sizes.json has what the archive states for the six slabs where strip 1
+// A strip whose file says 1 um (packages/app/site/zarr.js, agreedSize). strip-sizes.json has what the archive states for the six slabs where strip 1
 // does, and for 76 LEC, where two strips have another height: sizes, places (um) and shapes, z y x.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import slabs from './strip-sizes.json' with { type: 'json' };
@@ -42,10 +42,14 @@ describe('the voxel size of a strip that says 1 um', () => {
       const part = new Slab(s.strips.map((q) => q.zarr));
       await part.init(true);
       expect(part.levels).toEqual(z.levels.map((L, l) => (l === 0 || l === LEVELS - 1 ? L : null)));
+      // and from the coarsest alone (#407)
+      const top = new Slab(s.strips.map((q) => q.zarr));
+      await top.init('top');
+      expect(top.levels).toEqual(z.levels.map((L, l) => (l === LEVELS - 1 ? L : null)));
       expect(z.members).toHaveLength(s.strips.length); // no strip taken for one that was imaged again
       // neighbors overlap by about a tenth, the first two like the others
-      const top = z.members.map((m) => m.levels[0]!.tr[1]! / 3.625);
-      for (let i = 1; i < top.length; i++) expect(top[i]! - top[i - 1]!).toBeLessThan(2048);
+      const at = z.members.map((m) => m.levels[0]!.tr[1]! / 3.625);
+      for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeLessThan(2048);
       expect([...resized]).toEqual([[s.strips[0]!.zarr, { said: [1, 1, 1], used: [2.5632620818012346, 3.625, 2.5632620818012346] }]]);
     });
   it('76 LEC, two strips of another height: as the files state it', async () => {

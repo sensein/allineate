@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Where the MRI of the same brain lies in the space of each slab -> demo/slab-places.json, which the views of a slab read (issue #306).
+"""Where the MRI of the same brain lies in the space of each slab -> packages/app/site/slab-places.json, which the views of a slab read (issue #306).
 
   python scripts/slab_places.py
+  python scripts/slab_places.py --moves    only lays the later moves on the file that is there; needs no archive
 
-Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and demo/assets.json. When the fit is repeated, run it again: the file says
+Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and packages/app/site/assets.json. When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
 state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
 places, and how far the slab is moved down there.
@@ -22,10 +23,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from hwseg.places import StripPlaces  # noqa: E402
+from allineate.places import StripPlaces  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
-OUT = ROOT / "demo" / "slab-places.json"
+MOVES = "docs/models/runs/stack/moves.json"  # later places of 49 slabs, the ones that the labels and the stacked overview use
+OUT = ROOT / "packages" / "app" / "site" / "slab-places.json"
 MRI = {
     "name": "MRI of the same brain (DANDI:000026)",
     "url": "https://dandiarchive.s3.amazonaws.com/zarr/cbaf26b7-01c0-49dc-9674-7bfe9a4b0759/|zarr3:",
@@ -33,6 +35,10 @@ MRI = {
     "axes": "tczyx",
     "origin_um": {"x": -33126.39236450195, "y": -72597.5341796875, "z": -94737.14346438646},
     "range": [14, 48],
+    # its finest level: planes, rows and columns, and their size in um
+    "shape": [1400, 1600, 640],
+    "voxel_um": [119.99999731779099, 119.99999731779099, 119.99999731779099],
+    "dandiset": "000026",
 }
 # A strip whose stated place is further than this from the corrected one, um: two voxels of the MRI, so one can see that it does not fit
 MOVED_UM = 240
@@ -67,6 +73,26 @@ def inverse(m):
     return [[*row, -(row[0] * x + row[1] * y + row[2] * z)] for row in r]
 
 
+def move(data):
+    """Lay the later moves of the slabs on their matrices. off_mm was measured at the earlier place: it is left out for a slab that moved."""
+    moves = json.loads((ROOT / MOVES).read_text())
+    if data.get("moves") == moves["date"]:
+        raise SystemExit("the moves are in the file already")
+    for key, m in moves["slabs"].items():
+        back = np.array([*inverse(m), [0, 0, 0, 1]])
+        for e in data["slabs"].get(key, {"stains": {}})["stains"].values():
+            if "slab_from_mri_um" in e:
+                e["slab_from_mri_um"] = [[float(f"{v:.8g}") for v in r] for r in np.array(e["slab_from_mri_um"]) @ back]
+                e["off_mm"] = None
+    rows = data.pop("slabs")                # last in the file, one slab on a line
+    return {**data, "moves": moves["date"], "slabs": rows}
+
+
+def write(data):
+    head = json.dumps({**data, "slabs": 0}, indent=1).replace('"slabs": 0\n}', '"slabs": {\n')
+    OUT.write_text(head + ",\n".join(f"{json.dumps(k)}:{json.dumps(v, separators=(',', ':'))}" for k, v in data["slabs"].items()) + "\n}}\n")
+
+
 def place(entry, strip_number):
     """The matrix of most strips, and the numbers of the strips that the files put elsewhere; None when most have a place of their own."""
     ms = entry.get("strip_matrices")
@@ -78,7 +104,7 @@ def place(entry, strip_number):
         return None, []
     m = json.loads(best)
     out = {strip_number[z] for z, t in zip(entry["strips"], text, strict=True) if t != best}
-    # A strip whose file states 1 um has a matrix of another scale. The page gives it the voxel size of the others (demo/zarr.js), so what
+    # A strip whose file states 1 um has a matrix of another scale. The page gives it the voxel size of the others (packages/app/site/zarr.js), so what
     # counts is where its middle comes out then.
     size = None
     for z, q in zip(entry["strips"], ms, strict=True):
@@ -131,8 +157,10 @@ def moved(table, name, stain, down, entry, assets):
 
 
 def main():
+    if "--moves" in sys.argv[1:]:
+        return write(move(json.loads(OUT.read_text())))
     fit = json.loads((ROOT / FIT).read_text())
-    assets = {a["zarr"]: a for a in json.loads((ROOT / "demo" / "assets.json").read_text())}
+    assets = {a["zarr"]: a for a in json.loads((ROOT / "packages" / "app" / "site" / "assets.json").read_text())}
     sessions = {}
     for a in assets.values():
         if a["sub"] == "MITU01":
@@ -163,7 +191,7 @@ def main():
             elif s["shown"] and sample in DOUBT:
                 row["doubt"] = DOUBT[sample]
     # With the corrected places on screen (docs/models/STRIPS.md) all stains stand where one of them is stated, moved down the page a little
-    table = json.loads((ROOT / "demo" / "joins.json").read_text())
+    table = json.loads((ROOT / "packages" / "app" / "site" / "joins.json").read_text())
     for key, row in slabs.items():
         sample, session = key.split()
         name = f"MITU01/{session}/{sample}"
@@ -190,9 +218,8 @@ def main():
         "mri": MRI,
         "slabs": dict(sorted(slabs.items())),
     }
-    head = json.dumps({**data, "slabs": 0}, indent=1).replace('"slabs": 0\n}', '"slabs": {\n')
-    OUT.write_text(head + ",\n".join(f"{json.dumps(k)}:{json.dumps(v, separators=(',', ':'))}" for k, v in data["slabs"].items()) + "\n}}\n")
-    n = sum("off_mm" in e for s in slabs.values() for e in s["stains"].values())
+    write(move(data))
+    n = sum("slab_from_mri_um" in e for s in slabs.values() for e in s["stains"].values())
     print(f"{OUT.name}: {len(slabs)} slabs, {n} images with a place, {OUT.stat().st_size} bytes")
 
 

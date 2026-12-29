@@ -7,6 +7,8 @@
 //     type=module, so it runs while the page is parsed) before Neuroglancer's first script, so it has run before Neuroglancer's
 //     main script restores a viewer;
 //   - our hook module (../ng-hook.js): once, a module.
+// The files of the early scripts must exist too, and Neuroglancer's main script must begin with the line that stops it when the
+// guard did not run (#120).
 // Any other script of ours, or an inline script (the policy refuses those), is an error: a new early script goes into EARLY.
 // assemble_pages.sh runs it on the page it generates, so the assembly fails on a wrong order; CI's e2e csp_test runs it on the
 // page in the site artifact.
@@ -22,7 +24,8 @@ import { fileURLToPath } from 'node:url';
  */
 export const EARLY = [
   { src: '../ng-token.js', what: 'the page-token script (#73)', required: true },
-  { src: '../ng-early.js', what: 'the early state guard (#69)', required: true },
+  // next to the page, as Neuroglancer's scripts are: an address that finds those finds this one too (#120)
+  { src: 'ng-early.js', what: 'the early state guard (#69)', required: true },
 ];
 export const HOOK = '../ng-hook.js';
 /** Neuroglancer's main script, as its build names it: main.js or main.<content hash>.js, next to index.html */
@@ -70,7 +73,7 @@ export function checkNgIndex(html, { early = EARLY } = {}) {
   const isCsp = (t) => t.name === 'meta' && (t.attrs['http-equiv'] ?? '').toLowerCase() === 'content-security-policy';
   const isReferrer = (t) => t.name === 'meta' && (t.attrs.name ?? '').toLowerCase() === 'referrer';
   const isStyle = (t) => t.name === 'style' || (t.name === 'link' && /(^|\s)stylesheet(\s|$)/i.test(t.attrs.rel ?? ''));
-  const ours = (t) => (t.attrs.src ?? '').startsWith('../');
+  const ours = (t) => (t.attrs.src ?? '').startsWith('../') || early.some((s) => s.src === t.attrs.src);
   const ngScripts = scripts.filter((t) => t.attrs.src !== undefined && !ours(t));
   const firstScriptOrStyle = index((t) => t.name === 'script' || isStyle(t));
   const body = index((t) => t.name === 'body');
@@ -130,6 +133,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(2);
   }
   const problems = checkNgIndex(fs.readFileSync(file, 'utf8'));
+  for (const s of EARLY)
+    if (!fs.existsSync(path.join(path.dirname(file), s.src))) problems.push(`${s.what} (${s.src}) is not among the site's files`);
+  for (const f of fs.readdirSync(path.dirname(file)).filter((n) => MAIN.test(n)))
+    if (!fs.readFileSync(path.join(path.dirname(file), f), 'utf8').startsWith('if(!self.__hwHashGate){'))
+      problems.push(`${f} does not begin with the line that stops it when the early state guard did not run`);
   for (const p of problems) console.error(`check_ng_index: ${file}: ${p}`);
   process.exit(problems.length ? 1 : 0);
 }

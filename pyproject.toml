@@ -1,20 +1,20 @@
 [project]
-name = "hwseg"
+name = "allineate"
 version = "0.1.0"
-description = "Python side of allineate (pilot package name): DANDI 000108 streaming, snapshot bank, labels, training, hand-programmed model executors"
+description = "Python side of allineate: DANDI 000108 streaming, snapshot bank, labels, training, hand-programmed model executors"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy", "torch", "zarr>=2.18,<3", "fsspec", "aiohttp", "requests", "numcodecs<0.16", "pyyaml>=6,<7"]
+dependencies = ["numpy", "scipy", "torch", "zarr>=3.1,<4", "fsspec", "aiohttp", "requests", "numcodecs", "pyyaml>=6,<7"]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "matplotlib"]
-# CLAHE in hwseg.levelsets.contrast (issue #180); without it the CLAHE channel is skipped with a warning
+dev = ["pytest", "pytest-xdist", "ruff", "matplotlib"]
+# CLAHE in allineate.levelsets.contrast (issue #180); without it the CLAHE channel is skipped with a warning
 contrast = ["scikit-image"]
 
 [dependency-groups]
-# the ONNX export parity test (#12): CI installs this group (uv sync --group onnx) and sets HWSEG_REQUIRE_ONNX=1
+# the ONNX export parity test (#12): CI installs this group (uv sync --group onnx) and sets ALLINEATE_REQUIRE_ONNX=1
 onnx = ["onnx==1.23.2", "onnxruntime==1.32.0", "onnxscript==0.7.2"]
 
 [build-system]
@@ -22,7 +22,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hwseg"]
+packages = ["src/allineate"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

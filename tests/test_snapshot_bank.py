@@ -11,10 +11,10 @@ import zlib
 import numpy as np
 import pytest
 
-from hwseg import snapshot as S
+from allineate import snapshot as S
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ASSETS = json.loads((ROOT / "demo" / "assets.json").read_text())
+ASSETS = json.loads((ROOT / "packages" / "app" / "site" / "assets.json").read_text())
 
 TEST_CFG = dict(heldout_subject="NOBODY", heldout_slab=["NOBODY", "0"], levels=[0, 1, 2, 3], view_shape=[8, 32, 32],
                 label_level=1, acqs_per_main_stain=2, centers_per_tissue_main=2, sulci_radius_um=80.0, edge_um=40.0,
@@ -50,10 +50,11 @@ def phantom(shape=(32, 112, 192)):
 
 def write_strip(path, vol, translation_um, spacing_um=(10.0, 10.0, 10.0), nlev=4):
     import zarr
-    g = zarr.open_group(str(path), mode="w")
+    g = zarr.open_group(str(path), mode="w", zarr_format=2)              # as DANDI:000108: zarr v2, "/" in the chunk names
     ds, v = [], vol.astype(np.float32)
     for l in range(nlev):
-        g.create_dataset(str(l), data=v.astype(np.uint16)[None, None], chunks=(1, 1, 16, 32, 64))
+        g.create_array(str(l), data=v.astype(np.uint16)[None, None], chunks=(1, 1, 16, 32, 64),
+                       chunk_key_encoding=dict(name="v2", separator="/"))
         sc = [1.0, 1.0] + [s * 2**l for s in spacing_um]
         ds.append(dict(path=str(l), coordinateTransformations=[dict(type="scale", scale=sc),
                                                                dict(type="translation", translation=[0, 0, *translation_um])]))
@@ -215,7 +216,7 @@ def test_end_to_end_plan_sample_assemble(strips, tmp_path):
 
 
 def test_misplaced_strip_is_detected_and_dropped(strips, tmp_path):
-    from hwseg.data import StreamedSlab
+    from allineate.data import StreamedSlab
     base, assets = strips
     write_strip(base / "stripC", phantom()[:, :64], (1.0e5, 1000.0, 0.0))   # bad z translation (seen in real metadata)
     slab = StreamedSlab(["stripA", "stripB", "stripC"], equalize=False, base=str(base))
@@ -330,7 +331,7 @@ def test_missing_level_chunks_are_dropped_and_recorded(strips, tmp_path):
 
 
 def test_seam_band_lies_inside_strip_overlap(strips):
-    from hwseg.data import StreamedSlab
+    from allineate.data import StreamedSlab
     base, _ = strips
     slab = StreamedSlab(["stripA", "stripB"], equalize=False, base=str(base))
     band = S.seam_band(slab, 0, 50.0)

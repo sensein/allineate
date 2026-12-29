@@ -1,7 +1,7 @@
 #!/bin/bash
-# Copy the torch-free hwseg modules into demo/py/hwseg so the browser (Pyodide) can import them.
+# Copy allineate/labels.py (numpy only) into packages/app/site/py/allineate so the browser (Pyodide) can import it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-mkdir -p "$ROOT/demo/py/hwseg" && : > "$ROOT/demo/py/hwseg/__init__.py"
-for f in program wiring programs exposure labels; do cp "$ROOT/src/hwseg/$f.py" "$ROOT/demo/py/hwseg/$f.py"; done
+mkdir -p "$ROOT/packages/app/site/py/allineate" && : > "$ROOT/packages/app/site/py/allineate/__init__.py"
+cp "$ROOT/src/allineate/labels.py" "$ROOT/packages/app/site/py/allineate/labels.py"
 echo "synced browser python modules"

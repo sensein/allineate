@@ -1,0 +1,137 @@
+{
+  "v": 1,
+  "dataset": "DANDI:001762",
+  "subject": "MR243",
+  "stack": {
+    "out": "$STACK_OUT",
+    "work": "$STACK_WORK",
+    "space": "LINC template",
+    "grid": {
+      "voxel_um": 50,
+      "first_um_zyx": [
+        -6975,
+        -14475,
+        -27975
+      ],
+      "shape_zyx": [
+        864,
+        1152,
+        1120
+      ]
+    },
+    "levels": 5,
+    "base": {
+      "name": "template_res-250um_desc-MSME_T2w",
+      "nifti": "$STACK_DATA/fit/work/atlas/templates/linc/dandi/template_res-250um_desc-MSME_T2w.nii.gz",
+      "sha256": "a80d105cf602105b250b99e9652140d57eb7743566baa620676b212ed4874114",
+      "levels": 4,
+      "channel": {
+        "label": "T2w",
+        "color": "FFFFFF",
+        "window": [
+          0,
+          1600
+        ]
+      },
+      "about": {
+        "space": "LINC template",
+        "source": "DANDI:001372/0.261124.1639 derivatives/template/anat/template_res-250um_desc-MSME_T2w.nii.gz",
+        "license": "CC-BY-4.0",
+        "description": "Ex vivo MRI template of the macaque brain, copied without a change of its values."
+      },
+      "labels": [
+        {
+          "key": "ARM",
+          "nifti": "$STACK_DATA/fit/work/atlas/out/template/v21/ARM_all.nii.gz",
+          "names": "$STACK_DATA/store/labels/derivatives/labels/seg-ARM_dseg.tsv",
+          "about": {
+            "title": "CHARM 6 and SARM 6",
+            "version": "NMT v2.1 symmetric package",
+            "terms": "AFNI states no license",
+            "status": "carried to the template by software, not checked by a person"
+          },
+          "right_adds": 500,
+          "right_below": 9998
+        },
+        {
+          "key": "D99",
+          "nifti": "$STACK_DATA/fit/work/atlas/out/template/v21/D99_all.nii.gz",
+          "names": "$STACK_DATA/store/labels/derivatives/labels/seg-D99_dseg.tsv",
+          "about": {
+            "title": "D99 v2",
+            "version": "2.0",
+            "terms": "No license stated. AFNI asks to cite Saleem et al. 2021 and not to modify the labels.",
+            "status": "carried to the template by software, not checked by a person"
+          }
+        }
+      ]
+    },
+    "mean_needs": 1,
+    "sections": {
+      "store": "$STACK_DATA/store/labels/derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
+      "store_name": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
+      "field": "coordinateTransformations/template",
+      "jump_um": 340,
+      "labels": true
+    },
+    "image": {
+      "list": "$STACK_WORK/files.json",
+      "zarrs": "https://dandiarchive.s3.amazonaws.com/zarr",
+      "codecs": "zarr_jpegxl",
+      "level": 6,
+      "times": 100
+    },
+    "volumes": {
+      "nissl": {
+        "name": "sub-MR243_stain-nissl_space-LINC_desc-stacked_BF",
+        "pieces": "$STACK_WORK/pieces-nissl",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Darkness of the stain times 100: 255 minus the mean of the three colors. Placed by software, not checked by a person.",
+        "channel": {
+          "label": "Nissl",
+          "color": "FFFFFF",
+          "window": [
+            4500,
+            10500
+          ]
+        },
+        "sections": {
+          "series": "Nissl",
+          "stain": "nissl"
+        },
+        "image": {
+          "value": "dark"
+        },
+        "pictures": [
+          "c09s12",
+          "c09s30",
+          "c09s45"
+        ]
+      },
+      "tracer": {
+        "name": "sub-MR243_stain-FS_space-LINC_desc-stacked_DF",
+        "pieces": "$STACK_WORK/pieces-tracer",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Brightness times 100: the mean of the three colors. Placed by software, not checked by a person.",
+        "channel": {
+          "label": "tracer, dark field",
+          "color": "55DD55",
+          "window": [
+            300,
+            5000
+          ]
+        },
+        "sections": {
+          "series": "tracer",
+          "stain": "FS_DF"
+        },
+        "image": {
+          "value": "bright"
+        },
+        "pictures": [
+          "c19s12",
+          "c19s30",
+          "c19s50"
+        ]
+      }
+    }
+  }
+}

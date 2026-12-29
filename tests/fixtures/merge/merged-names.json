@@ -20,7 +20,7 @@
  "history": [
   {
    "author": "Seeded Committer",
-   "content_hash": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9",
+   "content_hash": "69d0ac37fd0ca78660030f38bed2c2fa01bd9e3d300421ba0504c36eea7fcb95",
    "date": "2026-12-19",
    "message": "merged",
    "number": 1,
@@ -332,7 +332,7 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "f1392b07e16fdf2b9817c0ebe979da8b613eae2750f0a9c13e6585a718f80430",
+      "doc_hash": "b3b77379630e9e329e91a1aeaa28743a330e72f01db78572efee33caded9752d",
       "doc_id": "layer-a1",
       "head": [
        3,
@@ -344,7 +344,7 @@
      },
      {
       "author": "b2",
-      "doc_hash": "f41f2a20fcdab672db666382efbf32a1889dfbce383365203645dedbdc9a40eb",
+      "doc_hash": "4fb713381774b9e321128265bd835fcc7f14ce0e7c88eb8ac574a09baf001138",
       "doc_id": "layer-b2",
       "level": 3,
       "set": "regions__b2"
@@ -371,7 +371,7 @@
     "inputs": [
      {
       "author": "a1",
-      "doc_hash": "f1392b07e16fdf2b9817c0ebe979da8b613eae2750f0a9c13e6585a718f80430",
+      "doc_hash": "b3b77379630e9e329e91a1aeaa28743a330e72f01db78572efee33caded9752d",
       "doc_id": "layer-a1",
       "head": [
        3,
@@ -383,7 +383,7 @@
      },
      {
       "author": "b2",
-      "doc_hash": "f41f2a20fcdab672db666382efbf32a1889dfbce383365203645dedbdc9a40eb",
+      "doc_hash": "4fb713381774b9e321128265bd835fcc7f14ce0e7c88eb8ac574a09baf001138",
       "doc_id": "layer-b2",
       "level": 3,
       "set": "regions__b2"
@@ -428,15 +428,15 @@
    "source": "consensus"
   }
  ],
- "schema": "hwseg.labels",
- "schema_version": "1.3.0",
+ "schema": "allineate.labels",
+ "schema_version": "1.5.0",
  "version": {
   "author": "Seeded Committer",
-  "content_hash": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9",
+  "content_hash": "69d0ac37fd0ca78660030f38bed2c2fa01bd9e3d300421ba0504c36eea7fcb95",
   "date": "2026-12-19",
   "message": "reviewed",
   "number": 2,
-  "parent": "a64a2cd02e7e2a9aec83a2a1973aad94fdf1683bf734accdfb3d859f0b00d0e9"
+  "parent": "69d0ac37fd0ca78660030f38bed2c2fa01bd9e3d300421ba0504c36eea7fcb95"
  },
  "volume": {
   "asset": "sub-X/ses-1/micr/sub-X_sample-1_stain-YO_SPIM.ome.zarr",

@@ -6,7 +6,7 @@ links and project files.
 
 ## One description of a volume
 
-Everything that needs to know an image reads one record, `VolumeInfo` (in `@hwseg/core`):
+Everything that needs to know an image reads one record, `VolumeInfo` (in `@allineate/core`):
 
 | Field | Meaning |
 |---|---|
@@ -24,19 +24,19 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 
 | Place | Assumption |
 |---|---|
-| `demo/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
+| `packages/app/site/zarr.js` | one bucket, Zarr v2, `Uint16Array`, `log(I + 1)` |
 | `volumes.ts` `slabInfo`, `parseSlabId`, `countsFromLog`; `host.ts` `slabProvider` | strip ids joined by `+`, `uint16`, one channel |
 | `volumes.ts`, `host.ts`, `sanitize.ts`, `project.ts` | `slab` or `seg` written into each URL pattern |
 | `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
 | `ng-state.ts`, `channels.ts` | shaders for 16-bit counts; channels are stains of one acquisition |
 | `trace.ts`, `trace-ui.js`, `plan.ts`, `geometry.ts`, `ng-hook.js` | level `l` is `2 ** l` times coarser on **all** axes |
-| `trace-ui.js` `volumeDict`; `hwseg.labels` | sizes in µm always known; `dandiset: '000108'` |
+| `trace-ui.js` `volumeDict`; `allineate.labels` | sizes in µm always known; `dandiset: '000108'` |
 | `shell.js` (`assets`, pickers, `named`), `project.ts` `sources`, `explore.ts`, review | subject, stain, sample, session name the image |
 | `csp.ts` | the pages may read image data from one host |
 
 ## Readers
 
-Bundled into `demo/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
+Bundled into `packages/app/site/vendor/` with their licenses as today, loaded only when a file needs them, run in a worker. Sizes are
 minified, measured on 22 December 2026. None uses `eval`, so the policy of the pages stays as it is.
 
 | Input | Library | Size (gzip) | License | Notes |
@@ -71,13 +71,17 @@ names and side files where they exist. Explore (#272) sorts and groups by them a
 **Pixel size.** Shapes are stored in pixels. Without a size the axes have no unit, the scale bar counts pixels, and exported
 labels name the axes that count pixels in `volume.pixel_axes` ([SCHEMA.md](../labels/SCHEMA.md#volume-reference)); a merge
 refuses a mix of pixels and micrometers. A size comes from the file, else from its side files (its own and those it inherits from, as BIDS says), else from
-`demo/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
+`packages/app/site/open-data.json`: sizes that were measured, by asset id (`scripts/image_facts.py` writes them), else from the person. When the person gives or corrects the size later, no shape moves in the image; lengths and areas in
 physical units are worked out again with the new size.
 
 **Orientation.** A photo that the camera marked as turned is turned once, when it is decoded. View, shapes and export use that.
 
 **Sizes.** The archive answers range requests, so of a TIFF only the needed parts are read. PNG and JPEG files are loaded
 whole, up to 300 MB. A plane may have 180 million pixels. Beyond that the page says which limit was met.
+
+**A photo beside a slab** is only looked at (#411). It is read in one request, before the parts of the slab, and the browser unpacks it.
+That is faster than our decoder in JavaScript, which takes over where a browser cannot do it. The two differ a little where colors change,
+and browsers differ from each other. So an image that is opened for itself, to draw on or to export, always goes through our decoder.
 
 ## OME-Zarr (#242)
 
@@ -108,6 +112,35 @@ virtual volume of the whole-file images, would decode every chunk twice and need
   middle. Images that name a space among themselves, but not with the first, stay together. A name does not prove that images fit, so the
   page says which space it used. A person can align one by hand (`align3d.ts`): the marked pairs are kept (`BesideImage.hand`, in links and
   projects), and the matrix is made from them again. `stated` holds the place from the file. Slides of one kind that do not all name one space become a stack.
+- **Scene files** (`packages/app/src/scene.ts`). A dandiset can hold views that were saved from Neuroglancer (`*scene.json`). The file is
+  untrusted, and it is never loaded as a view. The page takes from it: ids of Zarrs, a matrix for each (three axes, no direction stretched or
+  pressed more than 1000 times), brightness ranges, opacity, whether 0 is drawn, named points, position and zoom. It takes no address, shader
+  or other setting. It reads at most 2 MB, 200 layers and 200 points. A Zarr has to belong to the same dandiset, and the address has to name
+  the whole Zarr: a matrix for one level counts the voxels of that level. An image that cannot be used is left out with the reason, and the
+  others open. The matrix writes lengths over lengths and its shift in steps of the scene, and counts from the
+  viewer's own zero of the file (`ZarrPart.shift`). `VolumeInfo.scene` names the file. Links and projects hold its asset and digest, not
+  the matrices, so a link cannot claim a place that the dataset does not state. The layer with the named places is built again from the scene
+  file too; what a person added to it, moved or renamed stands in a layer of its own. The id of a mark ends with a short sum of its name and
+  place, so an old mark can be told from one that a person changed when the scene file has changed since. The page says what it leaves out (for
+  a link and a project as well), and when the scene shows an image mirrored, or more than 5 % larger or smaller than the files say, next to the
+  first image. Which of the two the scene changed is not said.
+- **A scene without a matrix.** The image lies where its file puts it, and the scene can give the axes of the file other names, in their
+  order. A file of 0.6 can state ways into further spaces. A scene is a view that was made in Neuroglancer, so the page does as
+  Neuroglancer does: it takes the first way that starts in the file's own space, one step and no chain, and puts the image there. For a
+  matrix of the scene it measures the voxels there too. 0.6 does not say which of several further spaces to show. When a file names
+  several and the scene gives no matrix, the page says that it took the first one. An image that is opened alone stays in its own space,
+  as 0.6 advises.
+- **What a view costs** (`packages/readers/src/view-cost.ts`). The page counts the parts that one view of 1600 x 1000 pixels needs: each is
+  a request. It counts every level in use, as Neuroglancer loads the coarser ones too. In an ordinary file they add about a third. Where
+  planes are stored each on its own and stand upright, each level needs as many as the largest one. Shards do not change that: the viewer
+  asks for each part in a shard by itself, and for the index of the shard as well, which is not counted. A part counts whole, also where it
+  reaches past the edge of the image. The thickness of a single plane counts when it is shown in a volume: if it grows from level to level,
+  the viewer keeps the fine levels in use. For images together it counts them where they lie, turned and stretched, on the x and y of the
+  first one. It looks for the zoom and the place where the images that are on need the most, so images beside each other or one behind the
+  other are not added up. Above 2,700 requests or 3.3 GB it asks, for a link and a project too, and also when an image that is off needs as
+  many alone. Above 27,000 requests, or 8 GB for one image, it leaves the costliest images of a scene out; a link, or images chosen one by
+  one, do not open then. The memory is that of all images, also of those that are never in one view. The views xz and yz are not counted for
+  images together.
 - **Brightness.** `packages/core/src/chunkvalues.ts` asks Neuroglancer for a few chunks of a coarse level in the middle plane. The same
   request tells why data cannot be read.
 - **Not read:** 64-bit and complex values, plates, tables of labels as labels, a choice of time point or image. Models and Python do not
@@ -145,6 +178,8 @@ Stains and sections side by side are planes of one stack, in one Neuroglancer vi
 - `match.ts`: the pairs of points a person places. `rough.ts`: a first fit from the outline of the tissue alone.
 - `arrangement.ts`: which image is in which view and where it looks. In links and project files: `ui.views`, and
   `ui.image.planes[].align` and `.pixel`.
+- `picture-look.ts`: how the MRI, the photo and other slabs beside the stains are shown (`ui.views.looks`). Links and project files carry only
+  numbers, a color and a flag in it, never a shader.
 - `views.ts` runs in the Neuroglancer page, `bar.ts` in the page around it. `packages/core/src/panels.ts` has the parts that touch
   Neuroglancer.
 

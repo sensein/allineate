@@ -2,15 +2,13 @@
 // reply (or an error), and may send status lines ('say') and the start and end of its GPU work ('gpu') while a request
 // runs. 'cancel' aborts a request in the worker.
 import type { PreparedJob, TileOutput } from './backend.js';
-import type { JobDescription, JobSource } from './job.js';
-import type { Box } from './plan.js';
+import type { JobDescription } from './job.js';
 import type { Tile } from './tiler.js';
 
 export type WorkerRequest =
   | { id: number; type: 'init' }
   | { id: number; type: 'prepare'; job: JobDescription }
   | { id: number; type: 'tile'; prep: PreparedJob; job: JobDescription; tile: Tile }
-  | { id: number; type: 'exposure'; src: JobSource; level: number; zl: number; box: Box }
   | { id: number; type: 'cancel'; target: number; reason: string };
 
 export type WorkerReply =
@@ -21,7 +19,6 @@ export type WorkerReply =
   | { id: number; type: 'gpu'; on: boolean };
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isId = (x: unknown): x is number => Number.isSafeInteger(x);
 
 /**
@@ -38,10 +35,6 @@ export function requestProblem(m: unknown): string | null {
       return isObj(m['job']) ? null : "'prepare' needs a job";
     case 'tile':
       return isObj(m['prep']) && isObj(m['job']) && isObj(m['tile']) ? null : "'tile' needs prep, job and tile";
-    case 'exposure':
-      return isObj(m['src']) && isNum(m['level']) && isNum(m['zl']) && Array.isArray(m['box'])
-        ? null
-        : "'exposure' needs src, level, zl and box";
     case 'cancel':
       return isId(m['target']) ? null : "'cancel' needs a target id";
     default:
@@ -74,7 +67,6 @@ export function transferables(o: TileOutput): ArrayBuffer[] {
     if (a.buffer instanceof ArrayBuffer && a.byteOffset === 0 && a.byteLength === a.buffer.byteLength) out.add(a.buffer);
   };
   add(o.lab);
-  for (const m of Object.values(o.extra ?? {})) add(m);
   for (const f of o.float ?? []) add(f);
   return [...out];
 }

@@ -1,11 +1,13 @@
 # Level sets and laminar depth for tissue and layers (issue #156)
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 Part of the modeling plan (#160), evaluated on the use-case benchmark (#155, [USE-CASES.md](USE-CASES.md)). A proof
 of concept: tissue and white-matter probabilities become level sets (pial and white-matter boundaries), and the
 gray matter between them gets a cortical depth (equidistant and equivolume) and discrete layers. The method is scored
 for accuracy on curved-cortex phantoms with known equivolume layers, and for consistency against the current heads
 on the #155 held-out views at bank levels 3-6. LAYNII and CBS Tools (the Java code behind nighres) were built from
-source and run on the same inputs. Code: `src/hwseg/levelsets/` (CLI `python -m hwseg.levelsets`), build and run
+source and run on the same inputs. Code: `src/allineate/levelsets/` (CLI `python -m allineate.levelsets`), build and run
 scripts in `pipelines/levelsets/`, tests in `tests/test_levelsets.py`.
 
 ## Tools: inputs and fit to 000108
@@ -47,7 +49,7 @@ commit and licence).
 cerebellar-cortex `e7c408b00a3b7f2838a00d853215e9204eb30a4a`. JDK: Eclipse Temurin 17.0.21.1+2 (Linux x64), SHA-256
 `0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4`, verified before unpacking.
 
-## Method (`hwseg.levelsets`)
+## Method (`allineate.levelsets`)
 
 Volumes are (z, y, x) with voxel sizes in micrometers. A level set is a signed distance in micrometers, negative
 inside: `phi_pial` inside the tissue, `phi_wm` inside the white matter. Depth is 0 at the pial boundary and 1 at the
@@ -89,11 +91,11 @@ three settings; the numbers below are noisy phantoms of seed 1.
 
 Records: `phantom_accuracy.json`, `levelsets_bench.json` and `cost.json` from ORCD CPU runs (16 cores; the bank
 part took one hour), not committed (several MB of per-view records); tables made with
-`python -m hwseg.levelsets report`.
+`python -m allineate.levelsets report`.
 
 ### Phantoms (accuracy, known truth)
 
-Seven phantoms (`hwseg.levelsets.phantom.standard_set`, partial-volume probabilities with Gaussian noise of 0.05):
+Seven phantoms (`allineate.levelsets.phantom.standard_set`, partial-volume probabilities with Gaussian noise of 0.05):
 spheres and cylinders as a gyral crown (white matter inside) and a sulcal fundus (sulcal CSF inside), a tilted flat
 slab, all 48 x 64 x 64 isotropic, and two bank-like thin slabs (16 x 128 x 128, y voxel 1.41 x the others, in-plane
 curvature). Scored on gray-matter voxels whose true column has both ends inside the box (98-100 % of the gray
@@ -121,10 +123,6 @@ positives, so nothing is withheld; chance balanced accuracy 0.17):
 | flat slab | **0.99 / 0.99** | 0.95 / 0.94 | 0.97 / 0.96 | 0.90 / 0.88 |
 | thin slab, crown | 0.63 / 0.56 | **0.91 / 0.89** | 0.66 / 0.59 | 0.60 / 0.54 |
 | thin slab, fundus | 0.54 / 0.45 | **0.91 / 0.89** | 0.66 / 0.60 | 0.53 / 0.45 |
-
-![Phantom depth maps](figures/levelsets/phantom_depth.png)
-
-![Depth error along depth](figures/levelsets/phantom_depth_error.png)
 
 What this says, and what it does not:
 
@@ -211,12 +209,6 @@ What this suggests (consistency, not accuracy):
 Middle plane of three held-out views at level 6, with the pial (red) and white-matter (cyan) zero levels and the
 equivolume depth from the three methods (0 dark at the pial surface, 1 yellow at the white matter; white = no depth).
 
-![YO, level 6, 3-D view](figures/levelsets/bank_vol3d_0032-sulci-0-L6.png)
-
-![NN, level 6, 3-D view](figures/levelsets/bank_vol3d_0031-edge-0-L6.png)
-
-![YO, level 6, single plane (plane2d)](figures/levelsets/bank_plane2d_0032-sulci-0-L6.png)
-
 The pial level set follows the tissue edge, including sulcal walls. The white-matter level set does not follow the
 bright bands inside the gyri of the YO view, which look like white matter (nuclear stains show dense rows of glial
 nuclei there); the bank rule calls the brighter side gray matter. An annotator has since looked at three of these
@@ -247,12 +239,6 @@ maps run from the surface to that strip. The question put to the annotator was: 
 session 20210707h22m03s23, held-out-slab split; the images show plane 8 of the 16-plane box (an x-y plane at fixed
 z), raw intensity on the left.
 
-![YO band, view a](figures/levelsets/yo-band-a-0032-sulci-0-L6.png)
-
-![YO band, view b](figures/levelsets/yo-band-b-0032-cortex-0-L6.png)
-
-![YO band, view c (level 5, same centre as b)](figures/levelsets/yo-band-c-0032-cortex-0-L5.png)
-
 | view | level (voxel z, y, x in um) | box centre, level voxel (z, y, x) | box centre, um (z, y, x) | box centre, level-0 voxel (z, y, x) | strip at the centre |
 |---|---|---|---|---|---|
 | a `0032-sulci-0-L6` | 6 (164.1, 232, 164.1) | 13, 87, 300 | 314174, 20242, 49270 | 122533, 5584, 19216 | 4 (`cd21b86f-6600-4d83-9f75-9dae8276e29e`) |
@@ -269,7 +255,7 @@ Neuroglancer links for the production site (stitched-slab mode, centred on the b
 - b: [cortex, level 6](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A12%7D%7D)
 - c: [cortex, level 5 zoom](https://sensein.group/allineate/index.html#s=%7B%22v%22%3A1%2C%22ui%22%3A%7B%22stain%22%3A%22YO%22%2C%22sub%22%3A%22MITU01%22%2C%22sample%22%3A%22156%22%2C%22session%22%3A%2220210707h22m03s23%22%2C%22mode%22%3A%22slab%22%2C%22strip%22%3A%22023e8267-d0a3-47f5-bcd5-5d2a89860002%22%2C%22seams%22%3Afalse%7D%2C%22ng%22%3A%7B%22position%22%3A%5B21072.0%2C1872.0%2C784.0%5D%2C%22crossSectionScale%22%3A6%7D%7D)
 
-They were built from the app's link format (`demo/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
+They were built from the app's link format (`packages/app/site/shell.js` `shareUrl`: `{v: 1, ui, ng}` with only `position` and
 `crossSectionScale` in `ng`, merged over the state the app builds) and were not opened in a browser. In slab mode
 the position is (x, y, z) in level-0 voxels from the slab corner (smallest strip translation: z 312000 um, y 0, x 0).
 If a link opens in the wrong place, switch to strip mode on the strip named above and go to z, y, x = level-0 voxel
@@ -334,11 +320,11 @@ precomputed level sets as its starting point.
 ## Reproduce
 
 ```bash
-# on ORCD, CPU nodes; HWSEG_WORK holds the bank, the U-Net run and the venv
-EXT=$HWSEG_WORK/ext bash pipelines/levelsets/build_tools.sh      # clones LAYNII, cbstools-public, nighres; prints exports
+# on ORCD, CPU nodes; ALLINEATE_WORK holds the bank, the U-Net run and the venv
+EXT=$ALLINEATE_WORK/ext bash pipelines/levelsets/build_tools.sh      # clones LAYNII, cbstools-public, nighres; prints exports
 export LAYNII_DIR=... CBSTOOLS_CP=... JAVA=...                     # as printed
-PY=$HWSEG_WORK/venv-cases/bin/python bash pipelines/levelsets/run.sh   # phantom, cost, bank (levels 3-6), figures
-python -m hwseg.levelsets report --phantom $OUT/phantom/phantom_accuracy.json --bench $OUT/bank/levelsets_bench.json
+PY=$ALLINEATE_WORK/venv-cases/bin/python bash pipelines/levelsets/run.sh   # phantom, cost, bank (levels 3-6), figures
+python -m allineate.levelsets report --phantom $OUT/phantom/phantom_accuracy.json --bench $OUT/bank/levelsets_bench.json
 pytest tests/test_levelsets.py                                     # LAYNII / CBS Tools tests run when the exports are set
 ```
 

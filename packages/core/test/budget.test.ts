@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { RUN_BUDGET, RunBudget, runWaitText } from '../src/index.js';
 
-const seg = { kind: 'hregions' };
+const seg = { kind: 'onnx' };
 
 describe('RunBudget', () => {
   it('starts the first few runs of a link on their own and asks for the rest', () => {
@@ -28,12 +28,12 @@ describe('RunBudget', () => {
     b.approve('own', 'mine');
     expect(b.isApproved('own')).toBe(true);
     expect(b.take('own', seg)).toBeNull();
-    expect(b.take('mine', { kind: 'nd_cellpose', download: 'weights' })).toBeNull();
+    expect(b.take('mine', { kind: 'onnx', download: 'weights' })).toBeNull();
     expect(b.used).toBe(0);
   });
   it('never downloads model weights without asking, even within the budget', () => {
     const b = new RunBudget();
-    expect(b.take('ref', { kind: 'nd_cellpose', download: 'weights' })).toBe('weights');
+    expect(b.take('net', { kind: 'onnx', download: 'weights' })).toBe('weights');
     expect(b.used).toBe(0);
   });
   it('traced outlines: a few redraw on their own (Python loads), many wait', () => {
@@ -47,7 +47,7 @@ describe('RunBudget', () => {
     expect(b.check('t', { kind: 'trace', outlines: 1, voxels: 10 })).toBe('budget'); // a traced layer is a layer too
   });
   it('says why in a sentence', () => {
-    expect(runWaitText('weights', { kind: 'nd_cellpose' })).toMatch(/downloads reference-model weights/);
+    expect(runWaitText('weights', { kind: 'onnx' })).toMatch(/downloads model weights/);
     expect(runWaitText('outlines', { kind: 'trace', outlines: 25, voxels: 2.5e6 })).toMatch(
       /redraws 25 traced outlines \(2\.5M voxels\).*loads Python/,
     );

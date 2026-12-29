@@ -1,6 +1,6 @@
 // Explore mode (issue #150): the DANDI 000108 catalog, pure (no DOM, no network). The page lists the dandiset live from the
 // DANDI API (listing pages checked here: parseListingPage, nextListingUrl; joined by liveCatalog) and falls back to
-// demo/catalog.json, a snapshot built by scripts/build_catalog.py from the same listing and each slab's BIDS sidecar, when
+// packages/app/site/catalog.json, a snapshot built by scripts/build_catalog.py from the same listing and each slab's BIDS sidecar, when
 // the API does not answer. It groups the rows into samples (one slab, all its stains), filters them, and fetches each
 // sidecar itself (S3) for the details. Everything read from the API, the catalog or a sidecar is checked here, so the DOM
 // code only ever sees plain strings and numbers.
@@ -43,7 +43,7 @@ export interface Catalog {
   version: string;
   built: string;
   slabs: CatalogSlab[];
-  /** listed live from the DANDI API (else the snapshot, demo/catalog.json) */
+  /** listed live from the DANDI API (else the snapshot, packages/app/site/catalog.json) */
   live?: boolean;
 }
 /** A sample: one slab of tissue from one subject, with every stain imaged on it. */
@@ -73,7 +73,7 @@ export interface Filters {
 }
 
 export const PRIMARY_STAINS = ['YO', 'NN', 'LEC'];
-export const STAIN_NOTES: Record<string, string> = { YO: 'nuclei', NN: 'neurons', LEC: 'vessels' };
+export { STAIN_NOTES } from '../stains.js';
 /** other words for the stains above, so that an image whose file name says "stain-NN" stands with them, however its entry puts it */
 export const STAIN_WORDS: Record<string, readonly string[]> = {
   YO: ['nuclei', 'YOYO-1'],
@@ -102,7 +102,7 @@ export const stainOrder = (a: string, b: string): number => {
 const str = (v: unknown, re = ID): string | null => (typeof v === 'string' && re.test(v) ? v : null);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** Validate demo/catalog.json; rows that do not check out are dropped (counted in `dropped`). */
+/** Validate packages/app/site/catalog.json; rows that do not check out are dropped (counted in `dropped`). */
 export function parseCatalog(json: unknown): Catalog & { dropped: number } {
   const o = (json && typeof json === 'object' ? json : {}) as Record<string, unknown>;
   const rows = Array.isArray(o.slabs) ? o.slabs : [];
@@ -141,6 +141,39 @@ export function parseCatalog(json: unknown): Catalog & { dropped: number } {
 /** `20210919h18m20s55` -> `2021-09-19` ('' if it is not a session label). */
 export const sessionDate = (s: string): string => (/^\d{8}/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : '');
 
+/** one acquisition of a slab in one stain */
+export interface Acquisition<T> {
+  session: string;
+  /** its date, with the time when another one is of the same day */
+  when: string;
+  strips: T[];
+  /** how many different strips (one can be imaged twice) */
+  count: number;
+}
+/** The acquisitions of a slab in one stain: the whole ones (with the most strips) first, and of those the newest first. */
+export function acquisitionsOf<T extends { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number }>(
+  rows: readonly T[],
+  slab: Pick<CatalogSlab, 'sub' | 'sample' | 'stain'>,
+  left: readonly string[] = [],
+): Acquisition<T>[] {
+  const by = new Map<string, T[]>();
+  for (const r of rows) {
+    if (r.sub !== slab.sub || r.sample !== slab.sample || r.stain !== slab.stain || left.includes(r.zarr)) continue;
+    by.set(r.session, [...(by.get(r.session) ?? []), r]);
+  }
+  const day = (session: string) => sessionDate(session) || session;
+  const time = (session: string) => session.replace(/^\d{8}h(\d\d)m(\d\d).*$|^.*$/, (_, h, m) => (h ? ` ${h}:${m}` : ''));
+  const days = [...by.keys()].map(day);
+  return [...by]
+    .map(([session, strips]) => ({
+      session,
+      when: day(session) + (days.filter((x) => x === day(session)).length > 1 ? time(session) : ''),
+      strips: strips.sort((a, b) => a.chunk - b.chunk),
+      count: new Set(strips.map((r) => r.chunk)).size,
+    }))
+    .sort((a, b) => b.count - a.count || b.session.localeCompare(a.session));
+}
+
 /** the built-in dataset first */
 export const datasetOrder = (a: string, b: string): number => Number(b === BUILT_IN.id) - Number(a === BUILT_IN.id) || a.localeCompare(b);
 /** the BICCN dashboard's subject first, as the shell does */
@@ -148,7 +181,7 @@ export const subjectOrder = (a: string, b: string): number => {
   const rank = (s: string) => (s === 'MITU01' ? '' : s);
   return rank(a).localeCompare(rank(b));
 };
-/** um along the cut and how it is known, by subject and sample (demo/positions.json, scripts/build_positions.py) */
+/** um along the cut and how it is known, by subject and sample (packages/app/site/positions.json, scripts/build_positions.py) */
 export type Positions = Record<string, Record<string, [number, 'measured' | 'assumed']>>;
 export function parsePositions(json: unknown): Positions {
   const out: Positions = {};
@@ -373,7 +406,7 @@ export function parseStripPath(path: string): { sub: string; session: string; sa
   return m ? { sub: m[1]!, session: m[2]!, sample: m[3]!, stain: m[4]!, chunk: Number(m[5]) } : null;
 }
 
-/** A strip of the page's asset table (demo/assets.json): its zarr id and the labels the page opens it by. */
+/** A strip of the page's asset table (packages/app/site/assets.json): its zarr id and the labels the page opens it by. */
 export interface TableStrip {
   zarr: string;
   sub: string;

@@ -1,12 +1,13 @@
-// The runtime worker (built into demo/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
-// the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device, volume readers (fetch +
-// decompression of the zarr chunks) and parsed programs. One request at a time is computing on the GPU; the page decides
+// The runtime worker (built into packages/app/site/runtime-worker.js, loaded as a module Web Worker by the page): runs the backends off
+// the main thread, so the page stays responsive while tiles compute. It owns its own WebGPU device and volume readers (fetch +
+// decompression of the zarr chunks). One request at a time is computing on the GPU; the page decides
 // the order (runner.ts) and cancels (a cancelled request stops at its next check, at the latest before its GPU work; the
 // page may terminate a busy worker, but not while it reports GPU work running: 'gpu' replies, issue #141).
 import { isCancelled, throwIfCancelled } from './cancel.js';
 import { LocalBackends } from './backends/local.js';
 import { requestProblem, transferables, type WorkerReply, type WorkerRequest } from './protocol.js';
 import type { TileOutput } from './backend.js';
+import { CHUNK_CACHE } from '@legacy/zarr.js';
 
 interface WorkerScope {
   onmessage: ((ev: MessageEvent<WorkerRequest>) => void) | null;
@@ -22,11 +23,13 @@ const host = new LocalBackends(new URL('models/', import.meta.url).href, 'worker
   ep: q.get('ortep'),
   ...(q.get('threads') ? { threads: Math.max(1, Number(q.get('threads')) || 1) } : {}),
 });
+// the worker's share of the page's memory for parts of images (packages/core/src/memory.ts)
+if (Number(q.get('chunks')) > 0) CHUNK_CACHE.max = Number(q.get('chunks'));
 const running = new Map<number, AbortController>();
 
 const reply = (msg: WorkerReply, transfer: Transferable[] = []) => scope.postMessage(msg, transfer);
 
-// GPU work (tiles, exposure windows) runs one request at a time, in arrival order: after a cancel, the next job's first tile
+// GPU work (tiles) runs one request at a time, in arrival order: after a cancel, the next job's first tile
 // waits for the cancelled one instead of holding a second tile's buffers at the same time. A request cancelled while it
 // waits ends without running.
 let gpuChain: Promise<unknown> = Promise.resolve();
@@ -59,8 +62,6 @@ async function handle(
       );
       return { value: out, transfer: transferables(out) };
     }
-    case 'exposure':
-      return { value: await exclusive(signal, () => host.exposure(m.src, m.level, m.zl, m.box, { signal, gpu })) };
     default:
       throw new Error(`unknown request type ${JSON.stringify((m as { type?: unknown }).type)}`);
   }

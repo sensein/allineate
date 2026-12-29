@@ -1,10 +1,8 @@
 # All slabs of MITU01 in one stack, in the space of the MRI
 
+> The pictures this page speaks of are no longer in the repository (#646, December 2026).
+
 102 light-sheet slabs of MITU01 can be shown at its place in the brain, next to the MRI, in Neuroglancer (issue #239). The space is the scanner frame of the MRI: x = right, y = front, z = up, in micrometers.
-
-![Stack before and after the joint fit, and the MRI](figures/stack/all-slabs.jpg)
-
-*The YO slabs in two planes: each slab fitted alone, the joint fit, and the MRI at the same place. Gaps are slabs that do not exist or are not shown. Derived from DANDI:000108 and DANDI:000026.*
 
 ## How to open it
 
@@ -18,7 +16,9 @@
 
 To use a file, paste it into the state editor (`{}`) of any recent Neuroglancer. All of them read public data only.
 
-**The overview volumes** are derivatives in the draft of [DANDI:000108](https://dandiarchive.org/dandiset/000108/draft), about 200 MB each, OME-Zarr 0.6, 0.12 mm. Path: `derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-<NN, YO or LEC>_space-individual_desc-stacked_SPIM.ome.zarr`. The JSON file next to each one lists its slabs, sources and known problems.
+**The overview volumes** are derivatives in the draft of [DANDI:000108](https://dandiarchive.org/dandiset/000108/draft), about 200 MB each, OME-Zarr 0.6, 0.12 mm. Path: `derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-<NN, YO or LEC>_space-individual_desc-stacked_SPIM.ome.zarr`. The JSON file next to each one lists its slabs, sources and known problems. Since 27 December 2026 they use the places in `runs/stack/moves.json` and the bend of each slab.
+
+**In allineate**, the card "Slabs on MRI" on the front page opens them over the MRI, with one stain on. The page names the slab at the cross, or where you click, and opens it at the same point. It opens the scan that the volume was made from, in the stain that is on, or in another one if the volume lacks that stain there; the button then names it. For slabs 67 and 127 the same point is not known, and the page says so. `packages/app/site/stack-slabs.json` says where each slab lies and which stains the volumes have of it. At 200 points in each of 98 slabs, 89 % get the slab that the volume shows, and 99.6 % get that slab or a neighbor.
 
 | Stain | Address (add `\|zarr3:` in Neuroglancer) |
 |---|---|
@@ -41,10 +41,6 @@ Measured in our Neuroglancer build, headless, with graphics in software. Times o
 - Each strip costs about 20 requests before anything is drawn, so a stack of 750 to 850 strips is out of reach. Neuroglancer loads archived layers too, so hiding them does not help.
 - **Clipping.** A stored volume is about 5 mm deep for about 1 mm of tissue, and Neuroglancer cannot clip a source. In the strip states, a shader leaves out voxels darker than 30 % of the tissue. In the overview, each slab is cut between its two real faces. There, 0 means that there is no tissue of a slab or no image of it; the darkest tissue has the value 1.
 - **Bent slabs.** One matrix cannot straighten a bent slab. In section 99 the bend is 1.5 mm, and a flat cut through the strips loses part of the tissue. The overview follows the faces.
-
-![Section 99: MRI, strips, overview](figures/stack/section-99.jpg)
-
-*Section 99, cut along its plane: MRI, strips, merged overview.*
 
 ## Which way a slab lies
 

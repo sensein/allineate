@@ -1,4 +1,4 @@
-"""hwseg.merge: coverage (design 4.1), object similarity, matching and clusters (4.2); design section 10, "Matching"."""
+"""allineate.merge: coverage (design 4.1), object similarity, matching and clusters (4.2); design section 10, "Matching"."""
 import itertools
 import json
 from pathlib import Path
@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import merge as M
+from allineate import labels as L
+from allineate import merge as M
 
 NUC = L.class_id("nucleus_soma")
 VES = L.class_id("vessel_segment")
@@ -359,6 +359,7 @@ def test_objects_from_document_kinds_and_skips():
     d.add_annotation("polygon", "nucleus_soma", h, poly, label_set="cells", instance=iid)  # carried by the instance
     d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="free")
     d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="erase", properties={"mode": "subtract"})
+    d.add_annotation("polygon", "nucleus_soma", h, poly, ann_id="outline", properties={"fill": False})  # has no area
     d.add_annotation("box", "nucleus_soma", h, {"min_um": [0, 0, 0], "max_um": [1, 2, 3]}, ann_id="bx")
     d.add_annotation("point", "nucleus_soma", h, {"position_um": [1, 1, 1]}, ann_id="pt")
     d.add_annotation("polyline", "vessel_segment", h, {"points_um": [[0, 0, 0], [1, 1, 1]]}, ann_id="vs")

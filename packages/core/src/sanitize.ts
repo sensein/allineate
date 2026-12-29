@@ -5,23 +5,23 @@
 // checkRunParams() checks the run parameters inside `virtual/seg/<id>` URLs against the run schema it shares with the job
 // runtime (runschema.ts: legacy, tiled and exported-network runs); the page checks them again, with the volume's real geometry,
 // before it computes anything. Pure: no DOM, no network.
+import { deeperThan, VIEW_DEPTH } from './shared-view.js';
 import type { ImageSource, LayerSpec } from './layers.js';
+import { isWholeText } from './gray.js';
 import { NG_SHADER, ownFileShader } from './ng-state.js';
 import { FILE_VOLUME_ID, parseFileVolumeAddress } from './source.js';
+import { urlSafeToJson } from './url-safe.js';
 import type { ViewState } from './view.js';
 import { zarrIdsOf } from './zarrimage.js';
 import { decodeParams, KINDS, parseSlabId, splitSegId, type LevelGeometry, type SlabId } from './volumes.js';
 import {
   ONNX_BACKENDS,
-  PROGRAM_BACKENDS,
-  REF_BACKENDS,
   RUN_FIELDS,
   RUN_FIELD_SINCE,
   RUN_KIND_SINCE,
   RUN_OPTIONAL,
   RUN_SCHEMA_VERSION,
   TILE_ALIGNS,
-  TILE_RULES,
   onnxTileRule,
   precisionsOf,
   type RunModelEntry,
@@ -76,10 +76,13 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const STAMP = /^[a-z0-9]{1,32}(?:\.[a-z0-9]{1,16})?$/;
 const DOC_ID = /^[a-z0-9]{1,16}$/;
 const DANDI_HOST = 'dandiarchive.s3.amazonaws.com';
-/** Kinds the page computes itself; reference models and the registry's programs come from the context. */
-export const BUILTIN_KINDS = ['cells', 'vessels', 'regions', 'hregions', 'onnx', 'py', 'trace'] as const;
-/** Label sets a traced layer may name (the semantic tasks of the label schema, demo/trace-ui.js TRACE_TASKS). */
-export const TRACE_TASK_NAMES = ['tissue', 'regions', 'layers'] as const;
+/** Kinds the page computes itself. */
+export const BUILTIN_KINDS = ['onnx', 'py', 'trace'] as const;
+/**
+ * A label set's name (allineate.labels SET_NAME_RE): a merged file has one for each person, `regions__alice` (#453). It only picks what a page
+ * draws of its own labels.
+ */
+const LABEL_SET = /^[A-Za-z0-9_-]{1,64}$/;
 const LAYER_TYPES = new Set(['image', 'segmentation', 'annotation']);
 /** Data formats a source may name; any other scheme (login flows, python://, gs://, s3://, file://, ...) is refused. */
 const FORMATS = new Set(['precomputed', 'zarr', 'zarr2', 'zarr3', 'n5', 'nifti', 'deepzoom']);
@@ -163,7 +166,7 @@ const SOURCES_OF: Record<string, readonly string[]> = {
 export const LINE_SHADER =
   'void main() { setColor(defaultColor()); setLineWidth(1.5); setEndpointMarkerSize(0.0); setEndpointMarkerBorderWidth(0.0); }';
 /**
- * The shader of the tracing module's outline layer (demo/trace-ui.js, "trace outlines"): an outline only on its own plane (#145,
+ * The shader of the tracing module's outline layer (packages/app/site/trace-ui.js, "trace outlines"): an outline only on its own plane (#145,
  * #146), in its color and unless hidden (the regions list, #149). A copy: packages/core/test/sanitize.test.ts checks that it is
  * the one trace-ui.js writes.
  */
@@ -186,7 +189,7 @@ const TRACE_OUTLINE_SHADER_BEFORE = TRACE_OUTLINE_SHADER.replace('dot(uSubspaceM
  * table, with the single-stain shader's window. Its controls hold a color (`#rrggbb`) and a checkbox besides numbers. A copy:
  * packages/core/test/sanitize.test.ts checks that it is the one channels.ts writes.
  */
-export const CHANNEL_SHADER = `// hwseg channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
+export const CHANNEL_SHADER = `// allineate channel v1: one stain of a multi-channel view (color or fire LUT, log window, gamma)
 #uicontrol vec3 color color(default="#ffffff")
 #uicontrol bool fire checkbox(default=false)
 #uicontrol float lo slider(min=0, max=12, step=0.05, default=4)
@@ -234,16 +237,9 @@ export interface RunContext {
   openZarrs?: { has(id: string): boolean };
   /** stains of those zarrs: a Python run's `view.stain` must be one of them (without this list, any stain is refused) */
   stains?: ReadonlySet<string>;
-  /** model ids: models/index.json keys and registry ids (families are model ids too) */
-  models: ReadonlySet<string>;
-  /** reference-model kinds (the registry's onnxruntime-web models, nd-seg.js REF) */
-  refKinds: ReadonlySet<string>;
-  /** label sets of traced layers (default TRACE_TASK_NAMES) */
-  traceTasks?: ReadonlySet<string>;
   /**
-   * the model registry by id (registryMap of demo/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
-   * against its entry (backend, precision, tiling, input spacing) and refused without one; a program or reference-model run is
-   * checked against its entry's backend and task when the entry is there
+   * the model registry by id (registryMap of packages/app/site/models/registry.json): an exported-network run (`kind: 'onnx'`) is checked
+   * against its entry (backend, precision, tiling, input spacing) and refused without one
    */
   registry?: ReadonlyMap<string, RunModelEntry>;
 }
@@ -334,17 +330,6 @@ function checkZ(e: Errs, p: Obj, where: string, keys: readonly string[], L: Leve
   } else if ('zA' in z && 'zB' in z && z.zB! - z.zA! > RUN_LIMITS.zPlanes) e.push(`${where}zA..zB: more than ${RUN_LIMITS.zPlanes} planes`);
 }
 
-function checkRec(e: Errs, v: unknown, where: string, nullable: boolean): void {
-  if (v === null && nullable) return;
-  if (!isObj(v)) {
-    e.push(`${where}: {lo, hi, gamma} required`);
-    return;
-  }
-  num(e, v.lo, `${where}.lo`, -100, 100);
-  num(e, v.hi, `${where}.hi`, -100, 100);
-  num(e, v.gamma, `${where}.gamma`, 0.001, 100);
-}
-
 /** a value other versions of the app may add without harm: kept, never read */
 const smallScalar = (v: unknown) => v === null || typeof v === 'boolean' || isNum(v) || (typeof v === 'string' && v.length <= 100);
 const PRECISION = /^[a-z0-9]{1,16}$/;
@@ -361,11 +346,9 @@ function checkTile(e: Errs, v: unknown, rule: TileRule | null, what: string): vo
     e.push(`tile: ${what} has no tiling to check it against`);
     return;
   }
-  int(e, v.core, `tile.core (${what})`, rule.core[0], rule.core[1]);
+  int(e, v.core, `tile.core (${what})`, rule.core, rule.core);
   if (v.halo !== rule.halo) e.push(`tile.halo (${what}): ${rule.halo} required (got ${short(json(v.halo) ?? String(v.halo), 40)})`);
 }
-
-const KIND_TASK: Record<string, string> = { cells: 'cells', vessels: 'vessels' };
 
 /**
  * Check the run parameters of a segmentation volume against the run schema (runschema.ts, version RUN_SCHEMA_VERSION).
@@ -376,10 +359,8 @@ const KIND_TASK: Record<string, string> = { cells: 'cells', vessels: 'vessels' }
 export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly LevelGeometry[] | null = null): string[] {
   if (!isObj(p) || typeof p.kind !== 'string') return ['run parameters: an object with a kind required'];
   const kind = p.kind;
-  const ref = ctx.refKinds.has(kind);
-  const okey = ref ? 'ref' : kind;
-  const spec: readonly string[] | undefined = Object.hasOwn(RUN_FIELDS, okey) ? RUN_FIELDS[okey as keyof typeof RUN_FIELDS] : undefined;
-  if (!spec || (!ref && okey === 'ref')) return [`kind ${short(json(kind), 40)} is neither a built-in kind nor a reference model`];
+  const spec: readonly string[] | undefined = Object.hasOwn(RUN_FIELDS, kind) ? RUN_FIELDS[kind as keyof typeof RUN_FIELDS] : undefined;
+  if (!spec) return [`this page does not have the model that made it (${short(json(kind), 40)})`];
   if (kind === 'py' && ctx.origin === 'peer') return ['Python code is never run from a peer'];
   const e: Errs = [];
   // the schema version a writer may record (absent: read as the current one)
@@ -388,19 +369,19 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
       return [`v: a run schema version (an integer from 1) required (got ${short(json(p.v) ?? '', 20)})`];
     if ((p.v as number) > RUN_SCHEMA_VERSION)
       return [`made by a newer version of allineate (run schema v${p.v as number}; this page reads up to v${RUN_SCHEMA_VERSION})`];
-    if ((RUN_KIND_SINCE[okey] ?? 1) > (p.v as number)) e.push(`kind ${kind}: not in run schema v${p.v as number}`);
+    if ((RUN_KIND_SINCE[kind] ?? 1) > (p.v as number)) e.push(`kind ${kind}: not in run schema v${p.v as number}`);
     for (const [k, since] of Object.entries(RUN_FIELD_SINCE))
       if (k in p && since > (p.v as number)) e.push(`${k}: not in run schema v${p.v as number}`);
   }
-  // other fields: small scalars are tolerated (kept, never read) on the pilot's kinds, whose old links may carry them; an ONNX run
+  // other fields: small scalars are tolerated (kept, never read) on the other kinds, whose old links may carry them; an ONNX run
   // (schema v2, no old links) has exactly its fields, so family, rec and norm, which the runtime would read (norm overrides the
   // input normalization in backends/onnx.ts, #58), are refused whatever their value
   for (const [k, v] of Object.entries(p))
-    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && (okey === 'onnx' || !smallScalar(v)))
+    if (k !== 'kind' && k !== 'v' && !spec.includes(k) && (kind === 'onnx' || !smallScalar(v)))
       e.push(
-        `${k}: unexpected ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}${okey === 'onnx' ? ' (not a field of an ONNX run)' : ''}`,
+        `${k}: unexpected ${v === null ? 'null' : Array.isArray(v) ? 'list' : typeof v}${kind === 'onnx' ? ' (not a field of an ONNX run)' : ''}`,
       );
-  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${okey}`)) e.push(`${k}: required`);
+  for (const k of spec) if (!(k in p) && !RUN_OPTIONAL.has(`${k}:${kind}`)) e.push(`${k}: required`);
   if (e.length) return e;
   if (kind === 'py') {
     if (typeof p.name !== 'string' || !p.name || p.name.length > RUN_LIMITS.nameChars)
@@ -423,47 +404,17 @@ export function checkRunParams(p: unknown, ctx: RunContext, levels: readonly Lev
   checkSrc(e, p.src, 'src', ctx);
   const L = checkLevel(e, p.level, 'level', levels);
   if (kind === 'trace') {
-    const tasks = ctx.traceTasks ?? new Set<string>(TRACE_TASK_NAMES);
-    if (typeof p.task !== 'string' || !tasks.has(p.task)) e.push(`task: one of ${[...tasks].join(', ')} required`);
+    if (typeof p.task !== 'string' || !LABEL_SET.test(p.task))
+      e.push('task: the name of a label set (1 to 64 letters, digits, _ and -) required');
     if (typeof p.doc !== 'string' || !DOC_ID.test(p.doc)) e.push('doc: a short id (1 to 16 lowercase letters or digits) required');
     if (p.loaded !== undefined && p.loaded !== 1) e.push('loaded: 1 or absent');
     return e;
   }
   checkBox(e, p.box, 'box', L);
-  if (kind === 'regions' || kind === 'hregions') checkZ(e, p, '', ['zl'], L);
-  else checkZ(e, p, '', ['zA', 'zB', 'zA2', 'zB2'], L);
-  if (kind === 'regions') checkRec(e, p.rec, 'rec', false);
-  const reg = ctx.registry;
-  if (kind === 'cells' || kind === 'vessels') {
-    for (const k of ['family', 'model'])
-      if (typeof p[k] !== 'string' || !ctx.models.has(p[k] as string)) e.push(`${k}: ${short(json(p[k]) ?? '', 40)} is not a known model`);
-    // a registry family runs on a WGSL program and does what the kind says (planJob: kind = the entry's task)
-    const fam = typeof p.family === 'string' ? reg?.get(p.family) : undefined;
-    if (fam && !PROGRAM_BACKENDS.has(fam.backend)) e.push(`family: ${fam.id} runs on ${short(fam.backend, 40)}, not on a WGSL program`);
-    if (fam && fam.task !== undefined && fam.task !== KIND_TASK[kind])
-      e.push(`family: ${fam.id} is a ${short(String(fam.task), 40)} model, not ${kind}`);
-    if (p.rec !== undefined) checkRec(e, p.rec, 'rec', false);
-    if (p.tile !== undefined) checkTile(e, p.tile, TILE_RULES.program, 'a WGSL program');
-  }
-  if (ref) {
-    if (p.model !== kind) e.push('model: must equal kind for a reference model');
-    const ent = reg?.get(kind);
-    if (ent && !REF_BACKENDS.has(ent.backend)) e.push(`model: ${kind} runs on ${short(ent.backend, 40)}, not as a reference model`);
-    num(e, p.diamUm, 'diamUm', 0.1, 1000);
-    if (p.norm !== null) {
-      if (!isObj(p.norm)) e.push('norm: {lo, hi} or null required');
-      else {
-        num(e, p.norm.lo, 'norm.lo', -1e9, 1e9);
-        num(e, p.norm.hi, 'norm.hi', -1e9, 1e9);
-      }
-    }
-    checkRec(e, p.rec, 'rec', true);
-    const vessels = ent ? ent.task === 'vessels' : /vessel/.test(kind);
-    if (p.tile !== undefined) checkTile(e, p.tile, vessels ? TILE_RULES.refVessels : TILE_RULES.ref, `the reference model ${kind}`);
-  }
+  checkZ(e, p, '', ['zA', 'zB', 'zA2', 'zB2'], L);
   if (kind === 'onnx') {
     // an exported network (#15): its registry entry decides the backend, the weights' precisions, the tiling and the input spacing
-    const ent = typeof p.model === 'string' ? reg?.get(p.model) : undefined;
+    const ent = typeof p.model === 'string' ? ctx.registry?.get(p.model) : undefined;
     if (!ent || !ONNX_BACKENDS.has(ent.backend)) {
       e.push(`model: ${short(json(p.model) ?? '', 40)} is not an exported network (backend onnx) in this site's model registry`);
       return e;
@@ -553,10 +504,10 @@ function ipv6Words(h: string): number[] | null {
  * NAT64 `64:ff9b::/96` and 6to4 `2002::/16` when it is local), as do names with a trailing dot (`localhost.`).
  */
 export function isLocalNetworkHost(hostname: string): boolean {
-  const h = hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.+$/, '');
+  const name = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  let end = name.length;
+  while (name[end - 1] === '.') end--; // no pattern: it would look at the dots inside a long name again and again (#548)
+  const h = name.slice(0, end);
   if (h === 'localhost' || /\.(localhost|local|internal|lan|home\.arpa)$/.test(h)) return true;
   const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) return isLocalV4(+v4[1]!, +v4[2]!, +v4[3]!);
@@ -658,8 +609,8 @@ export function classifySource(url: unknown, ctx: SourceContext): SourceClass {
 // ---------------------------------------------------------------------------------------------------- states
 
 export interface SanitizeContext extends SourceContext {
-  /** what the person already allowed: sources on these hosts, and custom shaders */
-  consent?: { hosts?: ReadonlySet<string>; shaders?: boolean };
+  /** what the person already allowed: single parts by their key (ConsentItem), sources on these hosts, or every custom shader */
+  consent?: { items?: ReadonlySet<string>; hosts?: ReadonlySet<string>; shaders?: boolean };
   limits?: Partial<StateLimits>;
 }
 
@@ -674,6 +625,15 @@ export interface ConsentItem {
   what: 'host' | 'shader';
   /** the host (what: 'host') */
   host?: string;
+  /** which shader of the layer (what: 'shader') */
+  where?: string;
+  /** all of what is asked about: the source URL, or the shader's code */
+  text: string;
+  /** stands for this part of this layer with this text: consent by key (SanitizeContext) covers nothing else */
+  key: string;
+  /** what the person should know about the source (what: 'host') */
+  note?: string;
+  /** a short description, for the log */
   detail: string;
 }
 /** A segmentation layer whose volume the page computes from the run parameters in its URL. */
@@ -711,7 +671,9 @@ function cleanControls(
     else if (
       loose &&
       isObj(v) &&
-      Object.entries(v).every(([q, a]) => ['range', 'window', 'channel'].includes(q) && Array.isArray(a) && a.every(isNum))
+      Object.entries(v).every(
+        ([q, a]) => ['range', 'window', 'channel'].includes(q) && Array.isArray(a) && a.every((n) => isNum(n) || isWholeText(n)),
+      )
     )
       out[k] = v;
   }
@@ -731,7 +693,7 @@ function annotationOk(a: unknown, limits: StateLimits): boolean {
 /**
  * Validate a Neuroglancer state from outside the page (a link, a project file, a peer) before any of it loads. Returns the
  * state that may load and what was refused, what needs consent and which segmentation runs it carries. Call it again with
- * `ctx.consent` once the person has answered. Rules (docs/dev/ARCHITECTURE.md, "Shared state"):
+ * `ctx.consent` once the person has answered (by item, so that one layer's answer allows no other layer). Rules (docs/dev/ARCHITECTURE.md, "Shared state"):
  * - layer types image, segmentation and annotation only; caps on layers, names, annotations, segments and the state size;
  * - sources: DANDI zarrs in assets.json, our virtual slab and segmentation volumes (run parameters checked by
  *   checkRunParams, the URL pointed at this site), `local://annotations`; any other host needs consent; login-flow schemes,
@@ -768,10 +730,10 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
   if (out.layers !== undefined && !Array.isArray(out.layers)) res.refused.push({ layer: null, reason: 'layers is not a list' });
   if (raw.length > limits.layers)
     res.refused.push({ layer: null, reason: `${raw.length - limits.layers} layers over the limit of ${limits.layers}` });
-  const hosts = ctx.consent?.hosts ?? new Set<string>();
+  const { items, hosts, shaders: allShaders } = ctx.consent ?? {};
   const kept: LayerSpec[] = [];
   let annotations = 0;
-  for (const l of raw.slice(0, limits.layers)) {
+  for (const [at, l] of raw.slice(0, limits.layers).entries()) {
     const name = isObj(l) && typeof l.name === 'string' ? short(l.name, 80) : null;
     const refuse = (reason: string) => res.refused.push({ layer: name, reason });
     if (!isObj(l)) {
@@ -798,7 +760,14 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       continue;
     }
     const why: string[] = [];
-    const need: string[] = [];
+    // what this layer needs consent for: asked about only when the layer is not refused for another reason
+    const asks: ConsentItem[] = [];
+    const ask = (item: Omit<ConsentItem, 'layer' | 'key'>): ConsentItem => {
+      const own = { ...item, layer: l.name as string, key: JSON.stringify([at, l.name, item.what, item.where ?? item.host, item.text]) };
+      asks.push(own);
+      return own;
+    };
+    let waits = false; // a source the person has not allowed: the layer stays out
     const runs: RunInfo[] = [];
     const sources = list.map((s) => {
       const obj = isObj(s) ? { ...s } : null;
@@ -816,8 +785,14 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       else if (!SOURCES_OF[type]!.includes(c.kind))
         why.push(`a ${c.kind === 'seg' ? 'segmentation' : c.kind} source in ${type === 'segmentation' ? 'a' : 'an'} ${type} layer`);
       else if (c.kind === 'host') {
-        res.ask.push({ layer: l.name as string, what: 'host', host: c.host, detail: short(c.url) + (c.note ? ` (${c.note})` : '') });
-        if (!hosts.has(c.host)) need.push(c.host);
+        const { key } = ask({
+          what: 'host',
+          host: c.host,
+          text: c.url,
+          ...(c.note ? { note: c.note } : {}),
+          detail: short(c.url) + (c.note ? ` (${c.note})` : ''),
+        });
+        if (!items?.has(key) && !hosts?.has(c.host)) waits = true;
       } else if (c.kind === 'seg') runs.push({ layer: l.name as string, id: c.id, kind: String(c.params.kind) });
       if (c.kind === 'seg' || c.kind === 'slab' || c.kind === 'file') {
         const before = obj ? obj.url : s;
@@ -830,7 +805,6 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       refuse(why.join('; '));
       continue;
     }
-    if (need.length) continue; // asked for (res.ask); loads once the person allows these hosts
     const layer = { ...l } as LayerSpec;
     const allowed = LAYER_KEYS[type]!;
     const dropped = Object.keys(layer).filter((k) => !allowed.has(k));
@@ -847,6 +821,7 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     }
     if (l.source !== undefined) layer.source = (Array.isArray(l.source) ? sources : sources[0]) as LayerSpec['source'];
     // annotations
+    let points = 0;
     if ('annotations' in layer) {
       const a = layer.annotations;
       if (type !== 'annotation') delete layer.annotations;
@@ -864,7 +839,7 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
         if (good.length < a.length)
           res.notes.push({ layer: layer.name, reason: `${a.length - good.length} malformed annotations left out` });
         layer.annotations = good;
-        annotations += good.length;
+        points = good.length;
       }
     }
     if (Array.isArray(layer.segments) && layer.segments.length > limits.segments) {
@@ -882,12 +857,13 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
     let custom = false;
     let dropShader = false;
     for (const s of shaders) {
-      const own = s.where === 'shader' && s.text ? presetShader(type, s.text) : null;
+      const fits = !!s.text && s.text.length <= limits.shaderChars; // first: nothing looks into a text that is too long
+      const own = fits && s.where === 'shader' ? presetShader(type, s.text) : null;
       if (own) {
         layer.shader = own;
         continue;
       }
-      if (!s.text || s.text.length > limits.shaderChars) {
+      if (!fits) {
         res.refused.push({
           layer: layer.name,
           reason: `${s.where} dropped (${s.text ? `${s.text.length} characters, limit ${limits.shaderChars}` : 'not text'})`,
@@ -896,8 +872,8 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
         continue;
       }
       custom = true;
-      res.ask.push({ layer: layer.name, what: 'shader', detail: `a custom ${s.where} (${s.text.length} characters)` });
-      if (!ctx.consent?.shaders) dropShader = true;
+      const { key } = ask({ what: 'shader', where: s.where, text: s.text, detail: `a custom ${s.where} (${s.text.length} characters)` });
+      if (!items?.has(key) && !allShaders) dropShader = true;
     }
     if (dropShader) {
       for (const k of ['shader', 'shaderControls', 'skeletonRendering', 'skeletonShader', 'segmentColorShader']) delete layer[k];
@@ -908,6 +884,9 @@ export function sanitizeState(state: unknown, ctx: SanitizeContext): SanitizeRes
       if (c) layer.shaderControls = c;
       else delete layer.shaderControls;
     }
+    res.ask.push(...asks);
+    if (waits) continue; // asked about; loads once the person allows its sources
+    annotations += points;
     kept.push(layer);
     res.runs.push(...runs);
   }
@@ -922,8 +901,9 @@ export type NgHash = { kind: 'state'; state: Obj; merge: boolean } | { kind: 'ur
 
 /**
  * Read a Neuroglancer URL hash: `#!{...}` (the whole state), `#!+{...}` (merged into the current one), `#!` or nothing (the
- * empty state), or `#!<scheme>://...` (a state stored at a URL, which Neuroglancer would fetch). Only plain JSON is read;
- * Neuroglancer's URL-safe and Python-literal forms are refused here, as is anything that is not an object.
+ * empty state), or `#!<scheme>://...` (a state stored at a URL, which Neuroglancer would fetch). The state is JSON or
+ * Neuroglancer's URL-safe form of it (url-safe.ts); anything else is refused, as Neuroglancer does: Python literals
+ * (`True`, tuples), and what is not an object.
  */
 export function parseNgHash(hash: string): NgHash {
   const s = hash.startsWith('#') ? hash.slice(1) : hash;
@@ -933,10 +913,16 @@ export function parseNgHash(hash: string): NgHash {
   const merge = s.startsWith('!+');
   let state: unknown;
   try {
-    state = JSON.parse(decodeURIComponent(s.slice(merge ? 2 : 1)));
+    const text = decodeURIComponent(s.slice(merge ? 2 : 1));
+    try {
+      state = JSON.parse(text);
+    } catch {
+      state = JSON.parse(urlSafeToJson(text));
+    }
   } catch {
-    return { kind: 'refused', reason: 'the state is not JSON' };
+    return { kind: 'refused', reason: "the state is neither JSON nor Neuroglancer's URL-safe form of it" };
   }
+  if (deeperThan(state, VIEW_DEPTH)) return { kind: 'refused', reason: `the state is nested too deeply (more than ${VIEW_DEPTH} levels)` };
   return isObj(state) ? { kind: 'state', state, merge } : { kind: 'refused', reason: 'not a Neuroglancer state (an object)' };
 }
 

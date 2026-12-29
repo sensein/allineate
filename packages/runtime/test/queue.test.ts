@@ -144,8 +144,8 @@ describe('JobScheduler: a view job goes first (issue #110)', () => {
       },
     };
     const job = describeJob({
-      kind: 'vessels',
-      model: 'hier_vessels',
+      kind: 'onnx',
+      model: 'unet3d_tissue',
       level: 1,
       box: [0, 300, 0, 300],
       zA: 4,
@@ -229,8 +229,8 @@ describe('LinkJobs: link jobs by layer (issue #110)', () => {
 describe('a regeneration still preparing lets a run from the view go first (issue #255)', () => {
   const job = (name: string) =>
     describeJob({
-      kind: 'vessels',
-      model: 'hier_vessels',
+      kind: 'onnx',
+      model: 'unet3d_tissue',
       level: 1,
       box: [0, 200, 0, 200],
       zA: 4,

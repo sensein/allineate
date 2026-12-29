@@ -28,10 +28,10 @@ export interface TilingOptions {
   halo?: number;
   /** level shape (y, x): read boxes are clamped to it (default: unbounded) */
   bounds?: readonly [number, number];
-  /** priority centre (y, x) (default: the box centre, as the pilot) */
+  /** priority centre (y, x) (default: the box centre) */
   center?: readonly [number, number];
   /**
-   * 'box' (default): the grid starts at the box corner, edge tiles are clipped to the box (the pilot's tiling, plan.ts tilePlan).
+   * 'box' (default): the grid starts at the box corner, edge tiles are clipped to the box.
    * 'lattice': the grid sits at multiples of `core` in level coordinates (cores clipped to the box), so a pan repeats the
    * tiles that stay inside the view (cache hits for backends whose tiles depend only on what they read).
    */

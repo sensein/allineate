@@ -1,0 +1,112 @@
+// Smoke test of the whole page (local tree or the live site): the shell loads, the service worker is active, the Neuroglancer
+// hook is ready, Python runs (self-test, the hello demo and the blob demo
+// through the panel), markup in a status line stays text (#74), a link that names a retired model opens with it, Run works on a small view,
+// and no page errors appear. The nightly live check runs it against the deployed site (scripts/e2e.sh --live).
+// Env: SITE=<assembled tree> (served locally)  or  LIVE=<url>;  SHOT_DIR;  RESULT_JSON (write the check names, results and timings
+// there, never page output);  WEBGPU=hw (hardware WebGPU on a GPU node instead of SwiftShader; scripts/slurm/gpu_bench.sbatch)
+import { chromium } from 'playwright';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+import { watchCsp } from './csp_watch.mjs';
+import { failedRequests, listProblems } from './failed_requests.mjs';
+import { retired, tinyModels } from './tiny_model.mjs';
+import { ctl, linkWith, press } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
+const LIVE = process.env.LIVE, ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8421);
+let srv = null, base = LIVE;
+if (!LIVE) {
+  const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
+  srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
+    if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { r.writeHead(404); return r.end(); }
+    r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
+  base = `http://localhost:${PORT}/`;
+}
+const HW = process.env.WEBGPU === 'hw', t0 = Date.now();
+const gpuArgs = HW ? ['--ignore-gpu-blocklist', '--use-angle=vulkan']
+  : ['--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'];
+const browser = await chromium.launch({
+  headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', ...gpuArgs] });
+const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
+const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+await tinyModels(page, retired);
+const problems = [];
+page.on('pageerror', (e) => problems.push('pageerror: ' + e.message.slice(0, 200)));
+failedRequests(page, problems);
+const checks = [];
+const check = (name, ok, detail = '', s = null) => {   // s: seconds the check took, when timed
+  checks.push({ name, ok: !!ok, ...(s === null ? {} : { s: +s.toFixed(1) }) });
+  console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (s === null ? '' : ` (${s.toFixed(1)} s)`) + (detail ? ' | ' + detail : ''));
+};
+const step = async (name, fn) => {   // a timed check; fn returns [ok, detail], and an exception fails the check instead of the run
+  const ts = Date.now(); let r;
+  try { r = await fn(); } catch (e) { r = [false, 'error: ' + String(e.message || e).split('\n')[0].slice(0, 160)]; }
+  check(name, r[0], r[1], (Date.now() - ts) / 1000);
+};
+const ngLayers = () => page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).map((l) => l.name));
+await page.goto(base + '?app=explore&sub=MITU01');
+try { await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); check('page loads and the Neuroglancer hook is ready', true); } catch (e) { check('page loads and the Neuroglancer hook is ready', false); }
+await page.waitForTimeout(8000);
+check('service worker controls the page', await page.evaluate(() => !!navigator.serviceWorker.controller));
+check('sidebar has subject, stain and sample choices', await page.evaluate(() => document.getElementById('sub').options.length > 1 && document.getElementById('stain').options.length > 1 && document.getElementById('sample').options.length > 0));
+check('image layer present', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => l.type === 'image')));
+// the Python controls live in Annotate, under Run; press and ctl reach them in any mode, so the page stays in Explore here
+await ctl(page, '#pydemo', '00_hello.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+await page.waitForFunction(() => /marked the centre/.test(document.getElementById('pycode').value), null, { timeout: 30000 }).catch(() => {});
+await press(page, '#pyrun');
+await page.waitForFunction(() => /marked the centre|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 }).catch(() => {});
+const ho = await page.textContent('#pyout'); check('hello demo runs on the default view', /marked the centre/.test(ho), ho.slice(-120).replace(/\n/g, ' '));
+check('hello demo added its layer', await page.evaluate(() => (document.getElementById('ng').contentWindow.viewer.state.toJSON().layers || []).some((l) => /^py: /.test(l.name))));
+// status lines are text (security review F9, #74): Python output becomes the hook's status line, which the shell shows as the
+// running task's detail in the banner's task list (open here) and in its log; markup in it must stay text and never run
+const XSS = '<img src=x onerror="window.__xss74=1">';
+await page.click('#bn-toggle');
+await ctl(page, '#pycode', `import asyncio\nprint(${JSON.stringify(XSS)})\nawait asyncio.sleep(3)\n`); await press(page, '#pyrun');
+await page.waitForFunction((x) => { const t = document.getElementById('bn-tasks'); return !!t.querySelector('img') || t.textContent.includes(x); }, XSS, { timeout: 60000 }).catch(() => {});
+const sink = await page.evaluate(() => { const t = document.getElementById('bn-tasks'); return { text: t.textContent, imgs: document.querySelectorAll('#bn-tasks img, #bn-log img').length }; });
+await page.waitForFunction(() => !/running/.test(document.getElementById('pyout').textContent), null, { timeout: 60000 }).catch(() => {});
+await page.waitForTimeout(1000);
+const after = await page.evaluate(() => ({ xss: window.__xss74, log: document.getElementById('bn-log').textContent, imgs: document.querySelectorAll('#bn-tasks img, #bn-log img, #info img').length }));
+check('markup in a status line shows as text in the banner, and never becomes an element or runs', sink.text.includes('python: ' + XSS) && after.log.includes('python: ' + XSS) && sink.imgs === 0 && after.imgs === 0 && after.xss === undefined,
+  `${JSON.stringify(sink).slice(0, 200)}; xss ${after.xss}`);
+await page.click('#bn-toggle');
+// a real analysis through the Python panel, as a visitor runs it: the blob demo (the one a new visitor starts on; any zoom)
+await step('Python demo 03_blobs finds blobs on the default view', async () => {
+  await ctl(page, '#pydemo', '03_blobs.py');   // the demo's code is fetched on change: wait for it, or the previous code runs
+  await page.waitForFunction(() => /blobs above/.test(document.getElementById('pycode').value), null, { timeout: 30000 });
+  await press(page, '#pyrun');
+  await page.waitForFunction(() => /blobs above|Error/.test(document.getElementById('pyout').textContent), null, { timeout: 150000 });
+  const out = await page.textContent('#pyout'), n = +((out.match(/(\d+) blobs above/) || [])[1] || 0);
+  return [n > 0 && (await ngLayers()).some((l) => /^py: .*blobs/.test(l)), out.slice(-120).replace(/\n/g, ' ')];
+});
+// One model on a small view, by a link that names it, as older links name one that left the menu since (#177): the tiny network of the unit tests
+const MODEL = 'tiny_cells', VIEW_ZOOM = 0.4;   // Neuroglancer's crossSectionScale: about 1 um for each pixel
+await step(`a link with the retired model ${MODEL} opens with it, and Run works on a small view`, async () => {
+  await page.setViewportSize({ width: 821, height: 400 });   // the viewer beside the panels. Below 820 px they are stacked, and the viewer takes the whole width
+  await page.goto(linkWith(base + '?app=annotate&sub=MITU01', { model: MODEL, even: true }));
+  await page.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready; }, null, { timeout: 150000 }); await page.waitForTimeout(8000);
+  const named = await page.evaluate(() => [document.getElementById('model').selectedOptions[0]?.textContent, window.__shell.linkNotice]);
+  await ctl(page, '#depth', 1); await page.evaluate((z) => { document.getElementById('ng').contentWindow.viewer.crossSectionScale.value = z; }, VIEW_ZOOM); await page.waitForTimeout(3000);
+  const pane = await page.evaluate(() => [...document.getElementById('ng').contentDocument.querySelectorAll('.neuroglancer-panel')].map((e) => [Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]));
+  console.log('INFO  viewer panels (px): ' + JSON.stringify(pane));
+  const since = await page.evaluate(() => Date.now()); await press(page, '#run');
+  const done = (t) => page.evaluate((t_) => (window.__shell.hook().events || [])
+    .filter((e) => e.t >= t_ && /^segmentation: |error|zoom in/.test(e.msg)).map((e) => e.msg).pop(), t);
+  let msg = null; const ts = Date.now();
+  while (!msg && Date.now() - ts < 300000) { await page.waitForTimeout(500); msg = await done(since); }
+  const last = await page.evaluate(() => window.__shell.hook().last);
+  const ok = /^segmentation: [1-9]\d* nuclei /.test(msg || '') && !!last && last.model === MODEL && last.n > 0;
+  return [ok && /\[retired\]$/.test(named[0]) && /retired model/.test(named[1]) && (await ngLayers()).some((l) => l.startsWith('allineate nucleus segmentation')), `${named[0]} | ${String(msg).slice(0, 160)}`];
+});
+const adapter = await page.evaluate(async () => {   // which WebGPU adapter the page got (SwiftShader reports architecture "swiftshader")
+  const a = navigator.gpu && (await navigator.gpu.requestAdapter()), i = (a && a.info) || {};
+  return a ? { vendor: i.vendor || '', architecture: i.architecture || '', description: i.description || '', fallback: !!a.isFallbackAdapter } : null;
+}).catch(() => null);
+if (HW) check('hardware WebGPU adapter (WEBGPU=hw)', adapter && !adapter.fallback && !/swiftshader/i.test(adapter.architecture + adapter.description),
+  JSON.stringify(adapter));
+await page.screenshot({ path: path.join(OUT, 'smoke.png') });
+check('no Content Security Policy violations', csp.ok(), csp.summary());
+check('no page errors or failed requests', problems.length === 0, listProblems(problems));
+await browser.close(); if (srv) srv.close();
+const bad = checks.filter((c) => !c.ok).length, total = Math.round((Date.now() - t0) / 1000);
+console.log(`smoke: ${checks.length - bad}/${checks.length} passed in ${total} s`);
+const result = { test: 'smoke', mode: LIVE ? 'live' : 'local', webgpu: HW ? 'hw' : 'swiftshader', adapter, total_s: total, checks };   // no page output
+if (process.env.RESULT_JSON) fs.writeFileSync(process.env.RESULT_JSON, JSON.stringify(result, null, 1) + '\n');
+process.exit(bad ? 1 : 0);

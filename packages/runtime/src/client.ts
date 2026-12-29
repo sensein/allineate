@@ -1,18 +1,17 @@
 // The page side of the runtime worker: requests over postMessage, cancellation, and a stuck-worker guard. On cancel the worker
 // is told to stop; the request's promise stays open so that a tile that finishes anyway still reaches the tile cache (the
 // runner itself rejects at once, runner.ts). If the worker is still busy with a cancelled request after its grace time (a
-// read, labelling on the CPU, a reference model's session), it is terminated and a fresh one takes over the requests that
+// read, labelling on the CPU, a network's session), it is terminated and a fresh one takes over the requests that
 // were not cancelled, so a cancel never leaves the next run waiting for long. Work already on the GPU cannot be interrupted:
 // the worker reports it, a cancelled request stops before it, and the worker is never terminated while it runs (that does
-// not stop it, and stalls the browser's GPU process instead; issue #141). A fresh worker loses the WebGPU device, the compiled
-// programs and any ONNX session, so the grace time depends on the backend (DEFAULT_GRACE_MS), and a cancelled 'prepare'
-// (weights, sessions, programs) never replaces the worker. Every worker, the first and each replacement, must start within
+// not stop it, and stalls the browser's GPU process instead; issue #141). A fresh worker loses the WebGPU device and
+// the ONNX sessions, so the grace time depends on the backend (DEFAULT_GRACE_MS), and a cancelled 'prepare'
+// (weights, sessions) never replaces the worker. Every worker, the first and each replacement, must start within
 // its start budget, or it is given up and the requests waiting on it fail. Replies are checked (protocol.ts): a bad one fails
 // its request instead of hanging it.
 import type { Backend, PreparedJob, TileContext, TileOutput } from './backend.js';
-import { CancelledError, cancelReason, raceCancel } from './cancel.js';
-import type { JobDescription, JobSource } from './job.js';
-import type { Box } from './plan.js';
+import { CancelledError, cancelReason } from './cancel.js';
+import type { JobDescription } from './job.js';
 import { replyProblem, type WorkerReply, type WorkerRequest } from './protocol.js';
 import type { Tile } from './tiler.js';
 
@@ -28,21 +27,12 @@ type RequestBody = WorkerRequest extends infer R ? (R extends { id: number } ? O
 
 /**
  * How long the worker may stay busy with a cancelled request before it is replaced (ms): one number for every request, or
- * a table keyed by the backend of a tile ('webgpu-hier', ...) or by the request type ('exposure'), with 'default' for the
- * rest. A cancelled 'prepare' never replaces the worker.
+ * a table keyed by the backend of a tile or by the request type, with 'default' for the rest. A cancelled 'prepare' never replaces the worker.
  */
 export type GraceMs = number | Readonly<Record<string, number>>;
 
-/**
- * The WGSL program backends (tiles of seconds; the device and programs are quick to rebuild) are replaced after 1.5 s; the
- * reference and network backends, whose tiles take seconds to minutes and whose sessions cost seconds to rebuild, after 30 s.
- */
-export const DEFAULT_GRACE_MS: Readonly<Record<string, number>> = {
-  'webgpu-program': 1500,
-  'webgpu-hier': 1500,
-  exposure: 1500,
-  default: 30000,
-};
+/** Networks: their tiles take seconds to minutes, and their sessions cost seconds to rebuild. */
+export const DEFAULT_GRACE_MS: Readonly<Record<string, number>> = { default: 30000 };
 interface Pending {
   body: RequestBody;
   resolve: (v: unknown) => void;
@@ -67,9 +57,8 @@ export interface WorkerClientStats {
   /** of those terminated, workers terminated while GPU work was running (only after gpuCeilingMs: a hung device) */
   terminatedDuringGpu: number;
   /**
-   * GPU work the worker reported (each start counts once), and the longest stretch of it (ms). Work submitted in steps (hier
-   * programs, issue #163) reports the device idle between steps, where a cancelled request stops: a cancel then waits for
-   * at most about the longest step, not the whole tile.
+   * GPU work the worker reported (each start counts once), and the longest stretch of it (ms): a cancelled
+   * request waits for at most about this long.
    */
   gpuSteps: number;
   gpuStepMaxMs: number;
@@ -80,7 +69,7 @@ export const DEFAULT_START_TIMEOUT_MS = 60000;
 
 /**
  * How long a cancelled request may wait on running GPU work before the worker is terminated anyway (ms): 10 min. GPU work
- * normally ends (seconds on a real GPU; the longest tile measured on SwiftShader, a 33-plane hier_vessels slab, ran over
+ * normally ends (seconds on a real GPU; the longest tile measured on SwiftShader, a 33-plane slab of a model that is gone, ran over
  * 3.5 min), and terminating during it stalls the GPU process (#141), so the ceiling is only for work that never ends (a lost
  * device, a mapAsync that never settles): the worker can then still be replaced. Counted in stats.terminatedDuringGpu.
  */
@@ -339,11 +328,6 @@ export class WorkerClient {
 
   dispose(): void {
     this.fail(new Error('the runtime worker was closed'));
-  }
-
-  /** the exposure window of a field of view, computed in the worker */
-  exposure(src: JobSource, level: number, zl: number, box: Box, signal?: AbortSignal): Promise<{ lo: number; hi: number; gamma: number }> {
-    return raceCancel(this.request({ type: 'exposure', src, level, zl, box }, signal ? { signal } : {}), signal);
   }
 
   /** a Backend whose prepare / runTile run in the worker */

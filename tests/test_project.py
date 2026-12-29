@@ -10,8 +10,8 @@ import zlib
 import numpy as np
 import pytest
 
-from hwseg import labels as L
-from hwseg import project as P
+from allineate import labels as L
+from allineate import project as P
 
 DATA = pathlib.Path(__file__).resolve().parent / "fixtures" / "project"
 LABELS = json.loads((DATA / "labels-small.json").read_text())
@@ -19,7 +19,7 @@ NG = json.loads((DATA / "ng-state.json").read_text())
 UI = json.loads((DATA / "ui.json").read_text())
 REVIEW = json.loads((DATA / "review.json").read_text())
 PY = "py: probe"
-HREG = "hwseg regions (hierarchical): depth bands / white matter"
+HREG = "allineate regions (hierarchical): depth bands / white matter"
 CHUNK = "labels/trace/chunks/regions/labels/0.0.0"
 
 
@@ -63,7 +63,7 @@ def test_reads_the_shared_fixtures_to_the_same_content(name):
     assert p.created == "2026-12-16T12:00:00Z" and p.created_by == "annotator-a"
     assert p.view["ui"] == UI and p.warnings == []
     names = [lay["name"] for lay in p.view["neuroglancer"]["layers"]]
-    assert names == ["YO slab (2 strips, stitched)", HREG, PY, "trace outlines", "hwseg detections"]
+    assert names == ["YO slab (2 strips, stitched)", HREG, PY, "trace outlines", "allineate detections"]
 
 
 def test_typescript_and_python_writers_agree():
@@ -127,7 +127,7 @@ def test_roundtrip_and_neuroglancer_state():
         assert P.run_params_of(url) == orig_params(name)       # same parameters and code: the same segmentation
     assert layer(ng, "trace: regions") is None
     assert [a["id"] for a in layer(ng, "trace outlines")["annotations"]] == ["userpoly1"]
-    assert layer(ng, "hwseg detections") == layer(NG, "hwseg detections")
+    assert layer(ng, "allineate detections") == layer(NG, "allineate detections")
     for k in ("position", "crossSectionScale", "layout", "dimensions"):
         assert ng[k] == NG[k]
     summary = "\n".join(p.summary())
@@ -137,7 +137,7 @@ def test_roundtrip_and_neuroglancer_state():
 RUNS = pathlib.Path(__file__).resolve().parents[1] / "packages" / "runtime" / "test" / "fixtures" / "run-params"
 
 
-@pytest.mark.parametrize("name", ["legacy", "tiled", "onnx"])
+@pytest.mark.parametrize("name", ["retired", "onnx"])
 def test_runs_of_the_job_runtime_and_exported_networks_round_trip(name):
     """Run parameters as the #51 and #58 writers produce them (a tile, an ONNX model with precision) are kept byte for byte:
     the volume id, and so the regenerated labels, stay the same after a save and a load (#133)."""
@@ -191,7 +191,7 @@ def test_migrates_the_01_draft():
         (HREG, "hregions"), (PY, "py"), (None, "cellpose")]
     assert p.run_params(1) == orig_params(PY)
     assert p.labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
-    # the draft writer's own output (hwseg.labels.to_project) migrates too
+    # the draft writer's own output (allineate.labels.to_project) migrates too
     d = L.to_project(L.LabelDocument.from_dict(LABELS))
     assert P.read(json.dumps(d).encode()).labels["labels"].equals(L.LabelDocument.from_dict(LABELS))
 
@@ -232,6 +232,8 @@ def test_a_broken_setting_is_left_out_with_a_warning():
 
 def test_a_shape_id_that_ends_in_a_line_break_is_not_one():
     """The browser reader (project.ts) refuses it; ``$`` in a Python pattern also matches before a final line break."""
+    assert P.annotate_settings({"hidden": ["alice/s0freehand1", "x" * 129]}) == (                       # an id after a merge (#453)
+        {"hidden": ["alice/s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
     assert P.annotate_settings({"hidden": ["s0freehand1\n", "s0freehand1"]}) == (
         {"hidden": ["s0freehand1"]}, ["view.ui.annotate.hidden: 1 entries that are not shape ids"])
 
@@ -350,16 +352,16 @@ def test_refusals():
 
 def test_json_size_and_nesting_are_project_errors():
     """The 0.x JSON path and the ZIP's JSON entries: size cap, deep nesting and bad JSON raise ProjectError, never RecursionError."""
-    deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"
+    deep = b'{"schema": "allineate.project", "schema_version": "0.1.0", "x": ' + b"[" * 100000 + b"]" * 100000 + b"}"
     with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
         P.read(deep)
-    shallow_but_deep = b'{"schema": "hwseg.project", "schema_version": "0.1.0", "x": ' + b"[" * 300 + b"]" * 300 + b"}"
+    shallow_but_deep = b'{"schema": "allineate.project", "schema_version": "0.1.0", "x": ' + b"[" * 300 + b"]" * 300 + b"}"
     with pytest.raises(P.ProjectError, match="nested more than 256 levels deep"):
         P.read(shallow_but_deep)                   # parses, but deeper than the readers accept
     with pytest.raises(P.ProjectError, match=r"the JSON project: \d+ bytes \(limit 1000\)"):
-        P.read(json.dumps({"schema": "hwseg.project", "schema_version": "0.1.0", "pad": "x" * 2000}).encode(), limits={"json_bytes": 1000})
+        P.read(json.dumps({"schema": "allineate.project", "schema_version": "0.1.0", "pad": "x" * 2000}).encode(), limits={"json_bytes": 1000})
     with pytest.raises(P.ProjectError, match="the JSON project: not valid JSON"):
-        P.read(b'{"schema": "hwseg.project", ')
+        P.read(b'{"schema": "allineate.project", ')
     good = project_bytes()
     nested = rezip(good, lambda f: f.update({"project.json": f["project.json"][:-2] + b', "x": ' + b"[" * 5000 + b"]" * 5000 + b"}\n"}))
     with pytest.raises(P.ProjectError, match="project.json: nested more than 256 levels deep"):
@@ -381,8 +383,8 @@ def _with_doc(edit):
 
 
 def test_label_document_caps_apply_to_project_files():
-    """The caps of hwseg.labels.LIMITS (security review F12, #77) refuse a label document in a project before any chunk is
-    decompressed; the decompression itself is hwseg.labels.inflate_exact."""
+    """The caps of allineate.labels.LIMITS (security review F12, #77) refuse a label document in a project before any chunk is
+    decompressed; the decompression itself is allineate.labels.inflate_exact."""
     good = project_bytes()
 
     def big_chunks(d):
@@ -497,7 +499,7 @@ SEEDS = (b"Seeded Original Alpha", b"Seeded Original Beta", b"Seeded Display Alp
 
 
 def test_names_left_out_of_a_merged_document():
-    """hwseg.merge's seeded merge (merged-names.json) saved by the page without names (ts-anon-merged-v1.allineate.zip,
+    """allineate.merge's seeded merge (merged-names.json) saved by the page without names (ts-anon-merged-v1.allineate.zip,
     written by project.test.ts): no seeded name in any entry, decoded; the identity fields are gone; the new version
     the save recorded verifies here, and the rest of the document is unchanged."""
     data = (DATA / "ts-anon-merged-v1.allineate.zip").read_bytes()
@@ -567,3 +569,49 @@ def test_set_names_at_the_limit_round_trip_and_one_more_character_is_refused():
         f[doc] = json.dumps(d).encode()
     with pytest.raises(P.ProjectError, match=why):
         P.read(rezip(project_bytes(labels={"trace": with_sets(LONGEST[:1])}), rename))
+
+
+def test_half_a_character_in_a_project_file_is_read_and_written():
+    """Half a character (a lone surrogate, "\\ud83d" in JSON) in a label document and in the manifest: the writer keeps it
+    as its escape, as the page does, and the version of the document holds when the file is read again."""
+    d = copy.deepcopy(LABELS)
+    d["provenance"][0]["notes"] = "half \ud83d of an emoji"
+    d["version"]["content_hash"] = L.stored_hash(d)
+    data = project_bytes(labels={"trace": d}, title="half \ud83d")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = {n: z.read(n).decode("utf-8") for n in ("project.json", "labels/trace/document.json")}
+    assert all("half \\ud83d" in t for t in entries.values())
+    p = P.read(data)
+    assert p.manifest["title"] == "half \ud83d" and L.verify_version(p.labels["trace"])
+    assert p.labels["trace"].to_dict()["provenance"][0]["notes"] == "half \ud83d of an emoji"
+    other = rezip(data, _with_doc(lambda x: None))                # the document written by another writer: all escapes
+    assert L.verify_version(P.read(other).labels["trace"])
+
+
+def test_info_prints_half_a_character_as_its_escape(tmp_path, capsys):
+    """``info`` printed a name with half a character (a lone surrogate) as it was, and stopped with a UnicodeEncodeError."""
+    f = tmp_path / "half.allineate.zip"
+    f.write_bytes(project_bytes(created_by="half \ud83d"))
+    assert P.main(["info", str(f)]) == 0
+    assert " by half \\ud83d (self-asserted)" in capsys.readouterr().out
+
+
+def test_half_a_character_in_run_parameters_gives_the_volume_id_of_the_page():
+    """The page writes half a character (a lone surrogate) in run parameters as its escape; encode_params stopped there."""
+    params = {"kind": "x", "note": "half \ud83d"}
+    assert P.encode_params(params) == "eyJraW5kIjoieCIsIm5vdGUiOiJoYWxmIFx1ZDgzZCJ9"   # core's encodeParams of the same
+    assert P.decode_params(P.encode_params(params)) == params
+
+
+def test_half_a_character_in_python_code_is_written_as_the_page_writes_it():
+    """Python code of a run with half a character (a lone surrogate) stopped the writer. It is now written with U+FFFD in
+    its place, as the page's TextEncoder writes it."""
+    params = {**orig_params(PY), "code": "print('half \ud83d')\n"}
+    ng = copy.deepcopy(NG)
+    ng["layers"].append({"type": "segmentation", "name": "py: half",
+                         "source": "precomputed://http://127.0.0.1:8000/virtual/seg/" + P.encode_params(params)})
+    p = P.read(project_bytes(neuroglancer=ng))
+    ref = next(r for r in p.model_runs if r["layer"] == "py: half")["code"]
+    with zipfile.ZipFile(io.BytesIO(project_bytes(neuroglancer=ng))) as z:
+        assert z.read(ref["entry"]) == b"print('half \xef\xbf\xbd')\n"
+    assert p.code[ref["entry"]] == "print('half \ufffd')\n"

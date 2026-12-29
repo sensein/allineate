@@ -1,26 +1,35 @@
 // The project file (issue #22): one downloadable ZIP that holds a session's view, model runs, painted labels, traced shapes
 // (lines, polygons, freehand regions: label schema 1.2 annotations) and provenance, and reloads into the viewer. Pure: no
-// DOM, no Neuroglancer, no Pyodide. The page glue is demo/project-ui.js; the Python reader and writer is
-// src/hwseg/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
+// DOM, no Neuroglancer, no Pyodide. The page glue is packages/app/site/project-ui.js; the Python reader and writer is
+// src/allineate/project.py; the format is docs/project/SCHEMA.md and packages/annotate/schema/project-1.schema.json.
 //
 // Layout of the ZIP (entries stored, not compressed again):
-//   project.json                                 the manifest (schema hwseg.project, version 1.x)
-//   labels/<name>/document.json                  a label document (hwseg.labels, docs/labels/SCHEMA.md), its chunks moved out:
+//   project.json                                 the manifest (schema allineate.project, version 1.x)
+//   labels/<name>/document.json                  a label document (allineate.labels, docs/labels/SCHEMA.md), its chunks moved out:
 //   labels/<name>/chunks/<set>/<array>/<i.j.k>   one zlib stream per non-empty chunk (the bytes base64 holds in the JSON form)
 //   code/<sha256 prefix>.py, code/editor.py      Python code, each with its SHA-256 in the manifest; never run on load
 //
 // The Neuroglancer state is stored without the tracing module's own layers (its labels are the label document) and with
 // every model-run layer's source replaced by `run:<n>`, an index into `model_runs`: the run parameters live in one place,
 // and Python code is never inside the view state. Loading rebuilds the layer URLs from the runs (resolveView).
-import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@hwseg/core';
+import { decodeParams, encodeParams, splitSegId, volumeIdOf, volumeSourceUrl, type LayerSpec, type ViewState } from '@allineate/core';
+import { commentsIn, commentsText, earlierIn, earlierText } from './comments.js';
 import { canonicalJsonText, member, parseJsonText, setMember, stringifyJsonText, toJsonNode, type JsonNode } from './jsontext.js';
 import { listZip, readZip, streamInflate, writeZip, ZipError, type Inflate, type ZipEntryIn } from './zip.js';
 import { sanitizeLabel, type ShapeLabel } from './trace.js';
 
-export const PROJECT_SCHEMA = 'hwseg.project';
+export { writeZip } from './zip.js';
+
+export const PROJECT_SCHEMA = 'allineate.project';
 export const PROJECT_VERSION = '1.1.0';
-export const LABELS_SCHEMA = 'hwseg.labels';
-const LABELS_MAJOR = 1;
+export const LABELS_SCHEMA = 'allineate.labels';
+/** the newest label schema that this page reads (allineate.labels SCHEMA_VERSION; a test compares them) */
+export const LABELS_VERSION = '1.6.0';
+/**
+ * the oldest label schema that this page opens (allineate.labels OLDEST_VERSION): 1.4.0 changed what an outline marks (holes
+ * and separate pieces), and there is no release before it, so an older file is refused with a message and left as it is
+ */
+export const LABELS_OLDEST = '1.4.0';
 export const PROJECT_MANIFEST = 'project.json';
 /** Suffix of downloaded project files: a plain ZIP, so any unzip tool can open it. */
 export const PROJECT_SUFFIX = '.allineate.zip';
@@ -28,7 +37,7 @@ export const PROJECT_SUFFIX = '.allineate.zip';
 /**
  * Caps the page's reader enforces (security review #26: total size, entry count, compression ratio, code size). The
  * label-document caps (label sets to points per outline) also apply to label files ("Load labels", issue #77) and are the
- * numbers of hwseg.labels.LIMITS in Python, except labelBytes: 256 MiB in the page, 2 GiB in hwseg offline.
+ * numbers of allineate.labels.LIMITS in Python, except labelBytes: 256 MiB in the page, 2 GiB in allineate offline.
  * docs/project/SCHEMA.md lists them all.
  */
 export const PROJECT_LIMITS = {
@@ -47,17 +56,19 @@ export const PROJECT_LIMITS = {
   /**
    * decoded label voxels of all label documents (bytes; chunks are checked against it before they are decompressed). The
    * page's cap: Python in the page (WebAssembly) decodes what passes, and a few MB of highly compressed chunks could
-   * otherwise ask it for gigabytes. hwseg reads up to 2 GiB offline (hwseg.labels.LIMITS).
+   * otherwise ask it for gigabytes. allineate reads up to 2 GiB offline (allineate.labels.LIMITS).
    */
   labelBytes: 256 << 20,
   labelDocs: 16,
   annotationsPerDoc: 200000,
+  /** records of shapes that are no longer in a label document (its `records`, label schema 1.5.0, #451), as allineate.labels LIMITS.records */
+  goneRecords: 200000,
   /** per label document: label sets, stored chunks (all arrays), voxels per chunk (declared shape), provenance records */
   labelSets: 64,
   chunks: 50000,
   chunkVoxels: 256 ** 3,
   provenance: 65535,
-  /** points of one polygon or polyline annotation (demo/trace-ui.js draws and loads outlines up to this many) */
+  /** points of one polygon or polyline annotation (packages/app/site/trace-ui.js draws and loads outlines up to this many) */
   outlinePoints: 10000,
   codeBytes: 1 << 20,
   runs: 64,
@@ -69,8 +80,11 @@ export const PROJECT_LIMITS = {
 /** The caps as numbers (PROJECT_LIMITS holds literal types), for readers that take overrides. */
 export type ProjectLimits = { -readonly [K in keyof typeof PROJECT_LIMITS]: number };
 
-/** The tracing module's layers (demo/trace-ui.js): its painted labels and outlines travel as the label document instead. */
-export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', annotationId: /^trace-/ } as const;
+/**
+ * The tracing module's layers (packages/app/site/trace-ui.js): its painted labels and outlines travel as the label document instead. `beside`: the
+ * outlines on an image that stands beside the first one.
+ */
+export const TRACE = { layerPrefix: 'trace: ', outlines: 'trace outlines', beside: 'trace outlines: ', annotationId: /^trace-/ } as const;
 
 export class ProjectError extends Error {
   override name = 'ProjectError';
@@ -84,6 +98,9 @@ export class ProjectError extends Error {
 
 // ---------------------------------------------------------------------------------------------------- types
 
+/** `params.kind` of a run that holds the code which drafted shapes (`properties.params.run.code_sha256`): it backs no layer and is never run by the page */
+export const SHAPE_CODE = 'shape-code';
+export const isShapeCode = (r: ModelRun): boolean => r.layer === null && r.params.kind === SHAPE_CODE && r.code !== null;
 /** Python code stored as its own entry. */
 export interface CodeRef {
   entry: string;
@@ -171,7 +188,7 @@ export interface ArrayJson {
 
 /**
  * A project read from a file: the manifest, its label documents in JSON form (chunks inline again; `text` is the document as
- * written, numbers exactly as the file has them, ready for hwseg.labels; `doc` the same parsed) and its code.
+ * written, numbers exactly as the file has them, ready for allineate.labels; `doc` the same parsed) and its code.
  */
 export interface Project {
   manifest: ProjectManifest;
@@ -196,8 +213,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Longest name of a label set or label document: letters, digits, `_` and `-`, 1 to SET_NAME_MAX characters. Set names
- * are path segments of chunk entries. hwseg.labels.SET_NAME_MAX is the same limit: the Python reader and writer
- * (hwseg.project) and the merge, whose `<task>__<author>` names must fit (hwseg.merge, issue #130), use it.
+ * are path segments of chunk entries. allineate.labels.SET_NAME_MAX is the same limit: the Python reader and writer
+ * (allineate.project) and the merge, whose `<task>__<author>` names must fit (allineate.merge, issue #130), use it.
  */
 export const SET_NAME_MAX = 64;
 const NAME = new RegExp(`^[A-Za-z0-9_-]{1,${SET_NAME_MAX}}$`);
@@ -390,10 +407,10 @@ export function validateManifest(m: unknown): string[] {
 }
 
 /**
- * Structural checks of label document `docName` (hwseg.labels 1.x) in a project file or a label file; `form` says whether
- * chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
+ * Structural checks of label document `docName` (allineate.labels, LABELS_OLDEST to LABELS_VERSION) in a project file or a
+ * label file; `form` says whether chunks are inline (the JSON form) or entries of the ZIP. Includes the caps of PROJECT_LIMITS that need no decoding (label
  * sets, chunks, chunk shape, provenance records, annotations, points per outline). The deep checks (classes per task,
- * provenance of every voxel) are hwseg.labels'.
+ * provenance of every voxel) are allineate.labels'.
  */
 export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | 'entries', limits: Partial<ProjectLimits> = {}): string[] {
   const L = { ...PROJECT_LIMITS, ...limits };
@@ -403,13 +420,28 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
     ['label_sets', isObj(d.label_sets) ? Object.keys(d.label_sets) : null, L.labelSets, 'label sets'],
     ['provenance', d.provenance, L.provenance, 'records'],
     ['annotations', d.annotations, L.annotationsPerDoc, 'annotations'],
+    ['records', d.records, L.goneRecords, 'records'],
   ];
   const over = caps.filter(([, v, cap]) => Array.isArray(v) && v.length > cap);
   if (over.length) return over.map(([k, v, cap, what]) => `${where}.${k}: ${(v as unknown[]).length} ${what} (limit ${cap})`);
   const e: string[] = [];
   if (d.schema !== LABELS_SCHEMA) e.push(`${where}.schema: ${JSON.stringify(LABELS_SCHEMA)} required`);
   const v = parseVersion(d.schema_version);
-  if (!v || v[0] !== LABELS_MAJOR) e.push(`${where}.schema_version: a ${LABELS_MAJOR}.x version required`);
+  const known = parseVersion(LABELS_VERSION)!;
+  const oldest = parseVersion(LABELS_OLDEST)!;
+  if (!v || v[0] !== known[0]) e.push(`${where}.schema_version: ${LABELS_OLDEST} or later in ${known[0]}.x required`);
+  else if (v[1] > known[1])
+    // what a newer version adds could change what is labeled (a hole, say): never guessed at
+    return [
+      `${where}: made by a newer version of the label format (${String(d.schema_version)}); this page reads up to ` +
+        `${LABELS_VERSION}: load the page again to get the newest one`,
+    ];
+  else if (v[1] < oldest[1] || (v[1] === oldest[1] && v[2] < oldest[2]))
+    return [
+      `${where}: made with an earlier version of the label format (${String(d.schema_version)}); this page opens label files ` +
+        `of ${LABELS_OLDEST} or later only, since ${LABELS_OLDEST} changed what an outline marks (holes and separate pieces). ` +
+        'The file is unchanged.',
+    ];
   if (typeof d.doc_id !== 'string' || !d.doc_id) e.push(`${where}.doc_id: a non-empty string required`);
   const vol = d.volume;
   const shape =
@@ -426,6 +458,11 @@ export function validateLabelDoc(d: unknown, docName: string, form: 'inline' | '
         const pts = g[k];
         if (Array.isArray(pts) && pts.length > L.outlinePoints)
           e.push(`${where}.annotations[${i}].geometry.${k}: ${pts.length} points (limit ${L.outlinePoints})`);
+      }
+      if (Array.isArray(g.rings_um)) {
+        const n = [g.vertices_um, ...(g.rings_um as unknown[])].reduce((s: number, r) => s + (Array.isArray(r) ? r.length : 0), 0);
+        if (Math.max(n, g.rings_um.length) > L.outlinePoints)
+          e.push(`${where}.annotations[${i}].geometry.rings_um: ${n} points in ${g.rings_um.length + 1} rings (limit ${L.outlinePoints})`);
       }
     });
   if (!isObj(d.label_sets)) return [...e, `${where}.label_sets: an object required`];
@@ -494,6 +531,15 @@ export function labelDocBytes(doc: LabelDocJson): number {
   return n;
 }
 
+/** Why labels over the cap are not opened. The blocks of each person's set count, so a merged file gets there first (#453). */
+function tooManyLabels(bytes: number, cap: number, docs: readonly LabelDocJson[]): string {
+  const merged = docs.some((d) => Object.keys(d.label_sets).some((name) => name.includes('__')));
+  return (
+    `the labels in this file take ${Math.ceil(bytes / 2 ** 20)} MB of memory, and this page opens up to ${Math.floor(cap / 2 ** 20)} MB` +
+    (merged ? '. The labels of each person add to it, so a file merged from fewer people can be opened' : '')
+  );
+}
+
 /**
  * A label file's size, before it is read ("Load labels", a label file dropped on the page): at most `jsonBytes`, the cap of
  * every JSON document the readers take. Throws ProjectError saying why.
@@ -506,10 +552,10 @@ export function checkLabelFileSize(bytes: number, name = 'the file', limits: Par
 }
 
 /**
- * A parsed label file, before anything decodes it: an hwseg.labels document in JSON form, or a 0.x JSON project holding one
+ * A parsed label file, before anything decodes it: an allineate.labels document in JSON form, or a 0.x JSON project holding one
  * as `labels`. Checks its nesting (jsonDepth, as for every JSON of a project), its structure and the caps of PROJECT_LIMITS
  * (validateLabelDoc), and the bytes its chunks decode to, from the declared shapes; returns the document. Each chunk is
- * then decompressed to exactly its size by hwseg.labels (Python, in the page), which also runs the deep checks. Throws
+ * then decompressed to exactly its size by allineate.labels (Python, in the page), which also runs the deep checks. Throws
  * ProjectError listing what is wrong.
  */
 export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}): LabelDocJson {
@@ -519,12 +565,12 @@ export function checkLabelFile(d: unknown, limits: Partial<ProjectLimits> = {}):
   const errs = validateLabelDoc(doc, 'file', 'inline', L);
   if (errs.length) throw new ProjectError(errs);
   const n = labelDocBytes(doc as LabelDocJson);
-  if (n > L.labelBytes) throw new ProjectError(`label chunks decode to ${n} bytes (limit ${L.labelBytes})`);
+  if (n > L.labelBytes) throw new ProjectError(tooManyLabels(n, L.labelBytes, [doc as LabelDocJson]));
   return doc as LabelDocJson;
 }
 
 const chunkEntry = (doc: string, set: string, array: string, key: string): string => `labels/${doc}/chunks/${set}/${array}/${key}`;
-/** Bytes of chunk `key` of an array, clipped to the array bounds (chunks are stored clipped, as hwseg.labels does). */
+/** Bytes of chunk `key` of an array, clipped to the array bounds (chunks are stored clipped, as allineate.labels does). */
 function chunkBytes(a: ArrayJson, key: string): number {
   const idx = key.split('.').map(Number);
   let n = BYTES[a.dtype] ?? 1;
@@ -534,14 +580,17 @@ function chunkBytes(a: ArrayJson, key: string): number {
 
 // ---------------------------------------------------------------------------------------------------- Annotate's settings
 
-/** The choices of Annotate's menus (demo/index.html): outline simplification and the edit tolerance in label voxels, smoothing passes, ontologies searched. */
+/**
+ * The choices of Annotate's menus (packages/app/site/index.html): outline simplification and the edit tolerance in label voxels,
+ * smoothing passes, ontologies searched.
+ */
 export const ANNOTATE_CHOICES = {
   simplify: [0, 0.5, 1, 2],
   smooth: [0, 1, 2],
   edit_tol: [0.5, 1, 2, 4],
   ontologies: ['uberon,cl', 'uberon', 'cl', ''],
 } as const;
-const SHAPE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const SHAPE_ID = /^[A-Za-z0-9_./-]{1,128}$/; // a merge puts the person before it: alice/s0freehand1 (#453)
 
 /**
  * Annotate's settings, as `view.ui.annotate` stores them. 1.0.0: the modes UI's label set, class, stroke and blind (also in
@@ -708,10 +757,12 @@ export interface ProjectInput {
   /** the page's controls and the mode shown, as links store them (`ui`) */
   ui?: Record<string, unknown>;
   /**
-   * label documents in JSON form (the tracing module's export is named 'trace'). Prefer `text` (the JSON as hwseg.labels
+   * label documents in JSON form (the tracing module's export is named 'trace'). Prefer `text` (the JSON as allineate.labels
    * wrote it): its numbers are kept exactly, so the document's content hash still holds; `doc` goes through JSON.stringify.
    */
   labels?: ({ name: string; text: string } | { name: string; doc: LabelDocJson })[];
+  /** the code that drafted a shape, by its SHA-256 (python-run.ts), or null: each code that the saved shapes name goes in once, unless includeCode is false */
+  codeOf?: (sha256: string) => string | null;
   /** the Python editor's code, stored only when given and includeCode */
   editorCode?: string | null;
   createdBy?: string | null;
@@ -770,15 +821,28 @@ export interface LabelSummary {
   annotators: string[];
   /** who drew the annotations (their `author`, label schema 1.1) */
   authors: string[];
+  /** what people said about shapes (#462) */
+  talk: { comments: number; shapes: number };
+  /** SHA-256 of the Python code that drafted shapes (`properties.params.run`) */
+  codes: string[];
 }
 
 /** A traced vector shape (docs/labels/SCHEMA.md, "Vector shapes"): an annotation the tracing tools wrote with its kind. */
 export const isTracedShape = (a: unknown): boolean =>
   isObj(a) && isObj(a.properties) && a.properties.tool === 'trace' && ['line', 'polygon', 'freehand'].includes(a.properties.kind as string);
 const annotationsList = (doc: LabelDocJson): Record<string, unknown>[] => (doc.annotations ?? []).filter(isObj);
-const shapesText = (n: number): string =>
-  n ? `${n} traced shape${n === 1 ? '' : 's'} (lines, polygons, freehand regions)` : 'no traced shapes';
+const shapesText = (n: number): string => (n ? `${n} shape${n === 1 ? '' : 's'} (lines, polygons, freehand)` : 'no shapes');
 
+/** the code that the shapes of a document name, once each; what is no SHA-256 is left out */
+function codesOf(doc: LabelDocJson): string[] {
+  const out = new Set<string>();
+  for (const a of annotationsList(doc)) {
+    const props = isObj(a.properties) ? a.properties : {};
+    const run = isObj(props.params) && isObj(props.params.run) ? props.params.run : {};
+    if (run.model === 'python' && typeof run.code_sha256 === 'string' && /^[0-9a-f]{64}$/.test(run.code_sha256)) out.add(run.code_sha256);
+  }
+  return [...out];
+}
 export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
   const sets: LabelSummary['sets'] = {};
   for (const [k, s] of Object.entries(doc.label_sets ?? {})) sets[k] = { kind: s.kind, chunks: Object.keys(s.labels?.data ?? {}).length };
@@ -799,17 +863,55 @@ export function summarizeLabels(name: string, doc: LabelDocJson): LabelSummary {
     shapes: (doc.annotations ?? []).filter(isTracedShape).length,
     annotators,
     authors,
+    talk: commentsIn(doc.annotations),
+    codes: codesOf(doc),
   };
 }
 
 /**
- * hwseg.labels' content hash of a label document (tree, chunks inline): SHA-256 of its canonical JSON without `version`
- * and `history`. Equal to `LabelDocument.content_hash()` for a document as hwseg.labels writes it (every document the
- * page exports); for a document hwseg.labels would normalize first (keys it drops, numbers it rewrites) the two differ.
+ * allineate.labels' content hash of a label document (tree, chunks inline): SHA-256 of its canonical JSON without `version`
+ * and `history`. Equal to `LabelDocument.content_hash()` for a document as allineate.labels writes it (every document the
+ * page exports); for a document allineate.labels would normalize first (keys it drops, numbers it rewrites) the two differ.
  */
 export async function labelContentHash(tree: JsonNode): Promise<string> {
   if (tree.t !== 'obj') throw new ProjectError('a label document must be an object');
   return sha256Hex(canonicalJsonText({ t: 'obj', e: tree.e.filter(([k]) => k !== 'version' && k !== 'history') }));
+}
+
+/**
+ * The author of the version allineate.labels records when it reads a document whose stored version held in another form (a
+ * newer patch version of the label schema, say; issue #261; `REREAD_AUTHOR` in allineate.labels). It names the library, not a person: a save
+ * without names keeps it, and it counts as no name.
+ */
+export const REREAD_AUTHOR = LABELS_SCHEMA;
+/** The message of that version, as allineate.labels writes it: the library's words, not free text. */
+const REREAD_MESSAGE = /^read as label schema \d+\.\d+\.\d+ \(written as \d+\.\d+\.\d+\); the version held as written$/;
+
+/**
+ * allineate.labels `verify_stored`: the label document as written (tree, chunks inline) matches its version (labelContentHash
+ * of the document with its own schema_version) and the history chain is unbroken: each version names the previous one's
+ * hash as its parent and numbers one more, and the first has no parent. A version's hash covers the document as it was
+ * written, so a document of another label schema version verifies here as it is; what allineate.labels writes after reading it carries
+ * the version recording that change (docs/labels/SCHEMA.md, "Versions and diffs").
+ */
+export async function labelVersionHolds(tree: JsonNode): Promise<boolean> {
+  const ver = member(tree, 'version');
+  const hist = member(tree, 'history') ?? { t: 'arr', e: [] };
+  if (ver?.t !== 'obj' || hist.t !== 'arr' || !hist.e.every((v) => v.t === 'obj')) return false;
+  if ((await labelContentHash(tree)) !== strOf(member(ver, 'content_hash'))) return false;
+  const value = (n: JsonNode | undefined): string | null =>
+    n === undefined || (n.t === 'lit' && n.v === null) ? null : n.t === 'str' ? n.v : `\u0000${canonicalJsonText(n)}`;
+  const count = (v: JsonNode): number => {
+    const n = member(v, 'number');
+    return n?.t === 'num' && /^-?(0|[1-9]\d*)$/.test(n.raw) && Number.isSafeInteger(+n.raw) ? +n.raw : NaN;
+  };
+  const chain = [...hist.e, ver];
+  return (
+    value(member(chain[0], 'parent')) === null &&
+    chain.every(
+      (v, i) => !i || (value(member(v, 'parent')) === value(member(chain[i - 1], 'content_hash')) && count(v) === count(chain[i - 1]!) + 1),
+    )
+  );
 }
 
 const ANON = 'anonymous';
@@ -817,21 +919,23 @@ const ANON = 'anonymous';
 export const ANONYMIZED_MESSAGE = 'names removed when the project was saved (annotators and authors: anonymous)';
 /**
  * Provenance `params` keys that hold names (docs/project/SCHEMA.md, "Names"): `identity` holds the display name and the
- * original annotator that hwseg.merge records for an author layer (issue #129); `exported_annotator` is where earlier
+ * original annotator that allineate.merge records for an author layer (issue #129); `exported_annotator` is where earlier
  * drafts of the merge put the original annotator.
  */
 export const NAME_PARAMS: readonly string[] = ['identity', 'exported_annotator'];
-/** Provenance `params` keys of signed author logs (hwseg.merge, design #25 8.2): kept, so signatures still verify. */
+/** Provenance `params` keys of signed author logs (allineate.merge, design #25 8.2): kept, so signatures still verify. */
 export const SIGNING_PARAMS: readonly string[] = ['key', 'sig', 'log', 'head'];
 const MERGE_SEP = '__';
 const CANDIDATE_SET = 'candidate';
 
 /**
  * Names out of a label document (tree), for a save without names: every provenance `annotator`, every annotation `author`
- * (who drew a shape, label schema 1.1), the version author and the history authors become "anonymous", and the
- * NAME_PARAMS keys leave provenance `params` (a `params` left empty goes too, as hwseg.labels writes it). What stays is
- * listed by keptIdentifiers. Names are content, so the document's hash changes: when its version held before
- * (hwseg.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
+ * (who drew a shape, label schema 1.1) and `properties.edited_by` (who edited a loaded shape, #254), the names in the records of a shape
+ * (`by`; of its history also `author` and `from.annotator`, #451) and in the document's own `records` (label schema 1.5.0), the version author and
+ * the history authors become "anonymous" (but REREAD_AUTHOR, the library), and the NAME_PARAMS keys leave provenance `params`
+ * (a `params` left empty goes too, as allineate.labels writes it). What stays is listed by keptIdentifiers. Names are content,
+ * so the document's hash changes: when its version held before
+ * (allineate.labels verify_version), a new version records the change (number + 1, parent = the old hash), so it still holds
  * and the version chain (#10) continues. A version that did not hold before (edits since the last commit) is left as it was.
  */
 async function anonymize(tree: JsonNode, date: string): Promise<void> {
@@ -841,6 +945,12 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     if (!o || v?.t !== 'str' || v.v === ANON) return false;
     setMember(o, key, { t: 'str', v: ANON });
     return true;
+  };
+  /** a record of a shape: who wrote it, and of an edit, who drew the old shape and who made its voxels */
+  const anonRecord = (r: JsonNode): boolean => {
+    let c = anon(r, 'by');
+    c = anon(r, 'author') || c;
+    return anon(member(r, 'from'), 'annotator') || c;
   };
   const ver = member(tree, 'version');
   const oldHash = strOf(member(ver, 'content_hash'));
@@ -857,9 +967,16 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
     if (keep.length) prm.e = keep;
     else p.e = p.e.filter(([k]) => k !== 'params');
   }
-  for (const a of list(member(tree, 'annotations'))) changed = anon(a, 'author') || changed;
-  anon(ver, 'author');
-  for (const h of list(member(tree, 'history'))) anon(h, 'author');
+  for (const a of list(member(tree, 'annotations'))) {
+    changed = anon(a, 'author') || changed;
+    changed = anon(member(a, 'properties'), 'edited_by') || changed; // who edited a loaded shape (#254)
+    // who wrote a comment (#462), or edited the shape (#451)
+    for (const r of list(member(member(a, 'properties'), 'records'))) changed = anonRecord(r) || changed;
+  }
+  for (const r of list(member(tree, 'records'))) changed = anonRecord(r) || changed; // the records of shapes that are gone (#451)
+  const anonVersion = (v: JsonNode | undefined) => strOf(member(v, 'author')) === REREAD_AUTHOR || anon(v, 'author');
+  anonVersion(ver);
+  for (const h of list(member(tree, 'history'))) anonVersion(h);
   const n = Number(number?.t === 'num' ? number.raw : NaN);
   if (!held || !changed || !ver || !Number.isSafeInteger(n)) return;
   const history = member(tree, 'history');
@@ -870,30 +987,45 @@ async function anonymize(tree: JsonNode, date: string): Promise<void> {
 }
 
 /**
- * True when a label document holds a name: an annotator, an annotation author, a version or history author other than
- * "anonymous", or a NAME_PARAMS key.
+ * True when a label document holds a name: an annotator, an annotation author or editor (`properties.edited_by`), a version
+ * or history author other than "anonymous" and REREAD_AUTHOR, or a NAME_PARAMS key.
  */
 export function hasNames(doc: LabelDocJson): boolean {
   const named = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANON;
+  const byPerson = (v: unknown) => named(v) && v !== REREAD_AUTHOR;
+  const namedRecord = (r: unknown): boolean => isObj(r) && (named(r.by) || named(r.author) || (isObj(r.from) && named(r.from.annotator)));
   return (
     (doc.provenance ?? []).some((p) => named(p.annotator) || NAME_PARAMS.some((k) => isObj(p.params) && k in p.params)) ||
-    annotationsList(doc).some((a) => named(a.author)) ||
-    named(doc.version?.author) ||
-    (doc.history ?? []).some((h) => named(h?.author))
+    annotationsList(doc).some(
+      (a) =>
+        named(a.author) ||
+        (isObj(a.properties) &&
+          (named(a.properties.edited_by) || (Array.isArray(a.properties.records) && a.properties.records.some(namedRecord)))),
+    ) ||
+    (Array.isArray(doc.records) && doc.records.some(namedRecord)) ||
+    byPerson(doc.version?.author) ||
+    (doc.history ?? []).some((h) => byPerson(h?.author))
   );
 }
+
+/** How many shapes of a label document have a name that a person typed. It is free text, and stays also without names. */
+const shapeNames = (doc: LabelDocJson): number =>
+  annotationsList(doc).filter((a) => isObj(a.properties) && typeof a.properties.name === 'string').length;
 
 /**
  * What still identifies people in a label document after its names are removed (docs/project/SCHEMA.md, "Names"): the
  * save report lists these, so "no names" never claims more than it does. Free text (provenance `notes`, version and
- * history messages, labels typed as free text) is kept as written; pseudonymous author ids (merge label sets `<task>__<id>`) and signing records
- * (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
+ * history messages, labels typed as free text, names typed for single shapes, comments) is kept as written; pseudonymous author ids
+ * (merge label sets `<task>__<id>`) and signing records (SIGNING_PARAMS) are kept, because attribution and signature checks depend on them.
  */
 export function keptIdentifiers(doc: LabelDocJson): string[] {
   const prov = doc.provenance ?? [];
   const said = (v: unknown) => typeof v === 'string' && v !== '' && v !== ANONYMIZED_MESSAGE;
   const notes = prov.filter((p) => said(p.notes)).length;
-  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => said(v?.message)).length;
+  // the message of a version the library recorded on reading is the library's, not free text
+  const byLibrary = (v: { author?: unknown; message?: unknown } | null | undefined) =>
+    v?.author === REREAD_AUTHOR && typeof v.message === 'string' && REREAD_MESSAGE.test(v.message);
+  const messages = [doc.version, ...(doc.history ?? [])].filter((v) => !byLibrary(v) && said(v?.message)).length;
   const typed = annotationsList(doc).filter((a) => isObj(a.label) && a.label.source === 'text' && said(a.label.text)).length;
   const ids = new Set(
     Object.keys(doc.label_sets ?? {})
@@ -906,7 +1038,11 @@ export function keptIdentifiers(doc: LabelDocJson): string[] {
   if (notes) out.push(`free-text notes (${s(notes, 'provenance record')})`);
   if (messages) out.push(`version messages (${messages})`);
   if (typed) out.push(`free-text labels (${s(typed, 'annotation')})`);
-  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names)`);
+  if (shapeNames(doc)) out.push(`names typed for ${s(shapeNames(doc), 'shape')}`);
+  const talk = commentsIn(doc.annotations);
+  if (talk.comments) out.push(`the texts of ${commentsText(talk)}`);
+  if (earlierIn(doc.annotations)) out.push(earlierText(earlierIn(doc.annotations)));
+  if (ids.size) out.push(`pseudonymous author ids (${s(ids.size, 'author')}, in label set names and shape ids)`);
   if (signed) out.push(`signing keys and signatures (${s(signed, 'provenance record')})`);
   return out;
 }
@@ -942,7 +1078,7 @@ export function viewSources(ng: ViewState, assets: readonly AssetRow[] = [], dan
     if (l.type !== 'image') continue;
     const txt = JSON.stringify(l.source ?? '');
     // slabs with their strips at corrected places (docs/models/STRIPS.md)
-    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~j/g)].flatMap((m) => (m[1] ?? '').split('+')));
+    const joined = new Set([...txt.matchAll(/slab\/([0-9a-f+-]+)~[jp]/g)].flatMap((m) => (m[1] ?? '').split('+')));
     const ids = [
       ...[...txt.matchAll(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/g)].flatMap((m) => (m[1] ?? '').split('+')),
       ...[...txt.matchAll(/dandiarchive\.s3\.amazonaws\.com\/zarr\/([0-9a-f-]{36})/g)].map((m) => m[1] ?? ''),
@@ -993,7 +1129,7 @@ export async function buildProject(
   const layers: LayerSpec[] = [];
   for (const l of ng.layers ?? []) {
     if (isTraceLayer(l)) continue;
-    if (l.name === TRACE.outlines) {
+    if (l.name === TRACE.outlines || l.name.startsWith(TRACE.beside)) {
       const own = annotationsOf(l).filter((a) => !(isObj(a) && typeof a.id === 'string' && TRACE.annotationId.test(a.id)));
       if (own.length) layers.push({ ...l, annotations: own } as LayerSpec);
       continue;
@@ -1024,6 +1160,7 @@ export async function buildProject(
   const summaries: LabelSummary[] = [];
   const kept: string[] = [];
   let namedDocs = false;
+  let namedShapes = 0;
   for (const item of input.labels ?? []) {
     const name = item.name;
     const text = 'text' in item ? item.text : JSON.stringify(item.doc);
@@ -1051,7 +1188,20 @@ export async function buildProject(
     const saved = JSON.parse(out) as LabelDocJson;
     summaries.push(summarizeLabels(name, saved));
     namedDocs = namedDocs || hasNames(saved);
+    namedShapes += shapeNames(saved);
     for (const k of keptIdentifiers(saved)) kept.push(`"${name}": ${k}`);
+  }
+  // the code that drafted shapes, once each: a run without a layer, so nothing starts it
+  const drafted = [...new Set(summaries.flatMap((x) => x.codes))];
+  const without: string[] = [];
+  let shapeCodes = 0;
+  for (const sha of drafted) {
+    const text = includeCode ? (input.codeOf?.(sha) ?? null) : null;
+    if (text === null || (await sha256Hex(enc.encode(text))) !== sha) without.push(sha);
+    else {
+      runs.push({ layer: null, params: { kind: SHAPE_CODE, code_sha256: sha }, code: await addCode(text) });
+      shapeCodes++;
+    }
   }
   const editor = includeCode && input.editorCode && input.editorCode.trim() ? await addCode(input.editorCode, 'editor') : null;
   // the review queue: checked as a reader checks it; its reviewers are names, its notes free text
@@ -1080,15 +1230,24 @@ export async function buildProject(
   const errs = validateManifest(manifest);
   if (errs.length) throw new ProjectError(errs);
   entries.unshift({ name: PROJECT_MANIFEST, data: enc.encode(JSON.stringify(manifest, null, 1) + '\n') });
-  const pythonRuns = runs.filter((r) => r.code).length;
+  const pythonRuns = runs.filter((r) => r.code && !isShapeCode(r)).length;
   const names = !!manifest.created_by || namedDocs || records.some((r) => r.reviewer !== ANON);
   const reviewOf =
     review && `${reviewSlabText(review.slab as Record<string, unknown>)} (${count((review.items as unknown[]).length, 'item')}`;
   const own = manifest.sources.filter((s) => s.computer === true).length;
+  const talk = { comments: 0, shapes: 0 };
+  for (const x of summaries) {
+    talk.comments += x.talk.comments;
+    talk.shapes += x.talk.shapes;
+  }
   const contains = [
     'view (position, zoom, layers)',
-    ...(runs.length ? [`${runs.length} model run${runs.length > 1 ? 's' : ''} (parameters)`] : []),
+    ...(runs.length > shapeCodes ? [`${runs.length - shapeCodes} model run${runs.length - shapeCodes > 1 ? 's' : ''} (parameters)`] : []),
     ...(summaries.length ? [`painted labels and ${shapesText(summaries.reduce((n, x) => n + x.shapes, 0))}`] : []),
+    ...(shapeCodes ? [`the Python code that drafted shapes (${shapeCodes})`] : []),
+    ...(without.length
+      ? [`not the Python code that drafted some shapes (${without.length}): ${includeCode ? 'this browser does not have it' : 'left out'}`]
+      : []),
     ...(review
       ? [`the review queue of ${reviewOf}, ${count(records.length, 'decision')})`]
       : reviewBad.length
@@ -1105,6 +1264,8 @@ export async function buildProject(
         ? ['no names (file author, annotators, display names)']
         : []),
     ...(!names && kept.length ? [`kept as written: ${kept.join(', ')}`] : []),
+    ...(names && namedShapes ? [`names typed for ${namedShapes} shape${namedShapes === 1 ? '' : 's'}`] : []),
+    ...(names && talk.comments ? [commentsText(talk)] : []),
     ...(own ? [`names of ${own} image file${own === 1 ? '' : 's'} on this computer and of their folder (not the images)`] : []),
     'times',
   ];
@@ -1145,7 +1306,7 @@ export function sniffProject(bytes: Uint8Array): 'zip' | 'project-json' | 'label
 }
 
 /**
- * A project 0.x (the draft single-JSON form of hwseg.labels.to_project: `neuroglancer_state`, `model_runs`, `labels`,
+ * A project 0.x (the draft single-JSON form of allineate.labels.to_project: `neuroglancer_state`, `model_runs`, `labels`,
  * `sources`) -> the inputs of a 1.0 project. Raw `virtual/seg` layers become model runs; free-form 0.x runs are kept as
  * runs without a layer.
  */
@@ -1197,7 +1358,7 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
   if (bytes.length > L.fileBytes) throw new ProjectError(`the file has ${bytes.length} bytes (limit ${L.fileBytes})`);
   const kind = sniffProject(bytes);
   if (kind === 'labels-json')
-    throw new ProjectError('this is a label file (hwseg.labels), not a project: load it with "Load labels" under Trace regions');
+    throw new ProjectError('this is a label file (allineate.labels), not a project: load it with "Load labels" under Trace regions');
   if (kind === 'project-json') {
     if (bytes.length > L.jsonBytes) throw new ProjectError(`the JSON project has ${bytes.length} bytes (limit ${L.jsonBytes})`);
     const text = strictUtf8(bytes);
@@ -1295,7 +1456,7 @@ export async function readProject(bytes: Uint8Array, opts: ReadOptions = {}): Pr
     const de = validateLabelDoc(doc, ref.name, 'entries', L);
     if (de.length) throw new ProjectError(de);
     labelBytes += labelDocBytes(doc);
-    if (labelBytes > L.labelBytes) throw new ProjectError(`label chunks decode to more than ${L.labelBytes} bytes`);
+    if (labelBytes > L.labelBytes) throw new ProjectError(tooManyLabels(labelBytes, L.labelBytes, [...labels.map((l) => l.doc), doc]));
     for (const [set, an, k, a, rec] of chunkRecords(tree)) {
       const arr = doc.label_sets[set]![an as 'labels' | 'prov']!;
       const file = strOf(member(rec, 'file'));
@@ -1375,6 +1536,22 @@ export function shownText(s: string, max = 80): string {
 }
 
 /** A short description of a project for the person loading it ("who" and "when" are what the file says, not verified). */
+/** the Python code of a project file that drafted its shapes: named by a shape, and with the SHA-256 that the run says (that of the text was checked on
+ *  reading). others: runs that say so of code which no shape names, or of other code than the one they hold. Those are not used */
+export function shapeCodes(p: Project): { codes: [sha256: string, code: string][]; others: number } {
+  const named = new Set(p.labels.flatMap((l) => codesOf(l.doc)));
+  const runs = p.manifest.model_runs.filter(isShapeCode);
+  const codes = new Map<string, string>();
+  let others = 0;
+  for (const r of runs) {
+    const sha = r.code!.sha256;
+    const text = p.code.get(r.code!.entry);
+    if (text !== undefined && r.params.code_sha256 === sha && named.has(sha)) codes.set(sha, text);
+    else others++;
+  }
+  return { codes: [...codes], others };
+}
+
 export function describeProject(p: Project): string[] {
   const m = p.manifest;
   const py = m.model_runs.filter((r) => r.code && r.layer).map((r) => shownText(r.layer!));
@@ -1384,16 +1561,19 @@ export function describeProject(p: Project): string[] {
     `view: ${(m.view.neuroglancer.layers ?? []).length} layers, ${m.sources.length - mine} DANDI source${m.sources.length - mine === 1 ? '' : 's'}`,
     ...(mine ? [`${mine} image file${mine === 1 ? '' : 's'} on a computer: the page asks for the folder`] : []),
   ];
-  if (m.model_runs.length)
-    lines.push(
-      `${m.model_runs.length} model run${m.model_runs.length > 1 ? 's' : ''} (segmentations are recomputed from their parameters)`,
-    );
+  const { codes, others } = shapeCodes(p);
+  const drafted = codes.length;
+  const computed = m.model_runs.filter((r) => !isShapeCode(r)).length;
+  if (drafted) lines.push(`Python code that drafted shapes (${drafted}): never run on load`);
+  if (others) lines.push(`other Python code that no shape of the file names (${others}): not used`);
+  if (computed) lines.push(`${computed} model run${computed > 1 ? 's' : ''} (segmentations are recomputed from their parameters)`);
   for (const { name, doc } of p.labels) {
     const s = summarizeLabels(name, doc);
     const sets = Object.entries(s.sets).map(([k, v]) => `${k} (${v.chunks} chunk${v.chunks === 1 ? '' : 's'})`);
     const other = s.annotations - s.shapes;
     const more = other ? ` and ${other} other annotation${other === 1 ? '' : 's'}` : '';
-    lines.push(`labels "${name}": ${sets.join(', ') || 'no label sets'}, ${shapesText(s.shapes)}${more}, level ${s.level}`);
+    const talk = s.talk.comments ? `, ${commentsText(s.talk)}` : '';
+    lines.push(`labels "${name}": ${sets.join(', ') || 'no label sets'}, ${shapesText(s.shapes)}${more}${talk}, level ${s.level}`);
   }
   if (py.length)
     lines.push(`Python code for ${py.length} layer${py.length > 1 ? 's' : ''} (${py.join(', ')}): not run until you approve it`);

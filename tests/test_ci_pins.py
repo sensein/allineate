@@ -96,7 +96,7 @@ def test_python_is_installed_from_the_lock_file():
         assert f'name = "{name}"\nversion = "{version}"\n' in lock, f"{name} {version} is missing from uv.lock: run uv lock"
     assert {"onnx", "onnxruntime", "onnxscript"} <= {n for n, _ in re.findall(r'"([a-z]+)==([\d.]+)"', group)}, group
     pytest_env = [s.get("env") or {} for s in steps if "pytest" in str(s.get("run", ""))]
-    assert pytest_env and pytest_env[0].get("HWSEG_REQUIRE_ONNX") == "1", pytest_env
+    assert pytest_env and pytest_env[0].get("ALLINEATE_REQUIRE_ONNX") == "1", pytest_env
 
 
 def _steps(path):
@@ -269,6 +269,8 @@ def upstream(tmp_path):
         (work / "src/eval.ts").write_text("eval\n")
         (work / "src/codec.ts").write_text("codec\n")
         (work / "src/bar.ts").write_text("bar\n")
+        (work / "src/request.ts").write_text("request\n")
+        (work / "src/worker.ts").write_text("worker\n")
         _git("add", "-A", cwd=work)
         _git("commit", "-q", "-m", name, cwd=work)
         shas.append(_git("rev-parse", "HEAD", cwd=work))
@@ -290,6 +292,8 @@ def root(tmp_path):
     (patches / "no-eval.patch").write_text(_patch("src/eval.ts", "eval", "eval patched"))
     (patches / "zarr3-jpegxl.patch").write_text(_patch("src/codec.ts", "codec", "codec patched"))
     (patches / "scale-bar.patch").write_text(_patch("src/bar.ts", "bar", "bar patched"))
+    (patches / "server-error-retry.patch").write_text(_patch("src/request.ts", "request", "request patched"))
+    (patches / "dropped-requests.patch").write_text(_patch("src/worker.ts", "worker", "worker patched"))
     (patches / "numcodecs-no-eval.patch").write_text(_patch("node_modules/numcodecs/blosc.js", "blosc", "blosc patched"))
     (patches / "no_eval_test.mjs").write_text("")
     (root / "scripts/check_ng_eval.mjs").write_text("")
@@ -406,7 +410,9 @@ def test_build_script_fails_when_the_tree_is_not_clean_after_checkout(tmp_path, 
 
 
 @needs_git_bash
-@pytest.mark.parametrize("patch", ["annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "scale-bar.patch", "numcodecs-no-eval.patch"])
+@pytest.mark.parametrize("patch", ["annotation-to-json.patch", "no-eval.patch", "zarr3-jpegxl.patch", "scale-bar.patch", "server-error-retry.patch",
+                                   "dropped-requests.patch",
+                                   "numcodecs-no-eval.patch"])
 def test_build_script_stops_when_a_patch_does_not_apply(tmp_path, upstream, root, patch):
     (root / "scripts/neuroglancer" / patch).write_text(_patch("src/eval.ts", "not what upstream has", "x"))
     r, calls, _ = _run(tmp_path, upstream, root, upstream["A"])

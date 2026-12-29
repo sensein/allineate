@@ -1,6 +1,6 @@
 # Evaluation harness (issue #16)
 
-`src/hwseg/evaluate/` evaluates a segmentation model on the snapshot bank (#8) and writes a JSON report, a
+`src/allineate/evaluate/` evaluates a segmentation model on the snapshot bank (#8) and writes a JSON report, a
 self-contained HTML report and a Markdown section for the model card. The registry gates (#6) can consume the same
 JSON.
 
@@ -25,7 +25,7 @@ accuracy family, the metrics QA.md lists for instances, boundaries and probabili
 Declared in QA.md or the issue but **not built yet** (details under [What is not done](#what-is-not-done)):
 
 - the inter-annotator agreement ceiling shown next to model numbers: left to the agreement step of #25
-  (`hwseg.evaluate.agreement`, milestone M2 of the merge design, `ANNOTATION-MERGE.md` in PR #57, not merged);
+  (`allineate.evaluate.agreement`, milestone M2 of the merge design, `ANNOTATION-MERGE.md` in PR #57, not merged);
 - a gold-set manifest with a version check (the report records each label document's hash and version, but nothing
   checks them against a released gold set);
 - any accuracy number on real data (no annotations exist).
@@ -60,7 +60,7 @@ ROC-AUC) it is the fewest donors holding any one class present in the split.
 | 2 | **contrast** (`consistency.contrast_consistency`) | each view against itself after a monotone intensity map (gain x0.25 / x4, gamma 0.5 / 2, log-contrast 0.5 / 2, as in the registry) or added noise (total noise x2 / x4) | IoU per foreground class with the untransformed prediction; share of labels changed; ratio of the gate quantity |
 | 3 | **empty views** (`consistency.empty_behavior`) | zeros, flat, dark (I x 0.002), saturated (min(I, q30)) made from each view; the bank's heuristic `empty` stratum | foreground fraction (worst and median); objects found; share over the registry's 0.001 |
 | 4a | **reference agreement** (`consistency.reference_agreement`) | the model and each reference model on the same views | foreground Dice / IoU / Cohen's kappa; Dice per same-name class (or `--class-map`); object F1 at IoU 0.5 and count ratio |
-| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `hwseg.train.metrics`; lenient agreement with any stratum flagged at the center |
+| 4b | **strata agreement** (`consistency.strata_agreement`) | the model's class against the bank's heuristic stratum of the view (view classifiers), or its majority label in a ~100 um box at the view center (dense models) | the imbalance-aware report of `allineate.evaluate.metrics`; lenient agreement with any stratum flagged at the center |
 | 5 | **accuracy** (`accuracy.accuracy`) | the model against human / consensus label documents | per split (never pooled): prevalence, floors and lift, balanced accuracy, macro-F1, per-class precision / recall / F1 (= Dice) / IoU / PR-AUC / ROC-AUC, multiclass and one-vs-rest MCC, with donor-grouped CIs; the false-positive rate on background voxels; positives per class; instance detection (cells, vessel segments) and boundary error (regions, layers) with CIs; the same per stratum (stain x level band x tissue); per-class cutoffs by nested subject-grouped CV |
 
 Definitions used throughout:
@@ -70,10 +70,9 @@ Definitions used throughout:
 - **Objects**: 3-D connected components of an object class (cells, vessel segments), counted when their centroid lies in
   the region. **Density**: objects per mm^3 of data voxels, or per mm^2 for single-plane views.
 - **Gate quantity**: the density of the first object class for cell models, otherwise the foreground fraction
-  (vessels, regions; connected vessel segments merge at coarse levels). This is what `scripts/model_gates/content.py`
-  compares. Set it with `EvalModel(..., gate_quantity="density" | "fg_fraction")`. Pairs where both sides have none of it are counted as
+  (vessels, regions; connected vessel segments merge at coarse levels). This is what the gates compare. Set it with `EvalModel(..., gate_quantity="density" | "fg_fraction")`. Pairs where both sides have none of it are counted as
   `both_empty` and left out of the ratios.
-- **IoU** of two empty masks is 1.0, as in content.py. Such cases are counted.
+- **IoU** of two empty masks is 1.0. Such cases are counted.
 - **log2 ratios** are capped at +-10. A quantity that vanishes (b = 0 < a) counts as -10 and one that appears
   (a = 0 < b) as +10, so these pairs stay in the medians instead of being dropped.
 - **Positives** (accuracy): for cells and vessel segments, the number of truth instances (distinct instance ids, or
@@ -90,9 +89,9 @@ Definitions used throughout:
   so predicting any of them on a truth-background voxel is correct.
 - **Undefined MCC** (constant truth or prediction) is null in the JSON, in both the multiclass and the binary
   metrics, never 0.
-- **Macro PR-AUC**: the estimate is exact; its CI is computed from 512-bin score histograms for speed, so the estimate
-  can sit just outside the interval (`binned_est` gives the binned value).
-- View classifiers (such as hwseg.train's `tiny3d`, which outputs one class per view): scale and contrast report
+- **PR-AUC and ROC-AUC, and their CIs**: one estimator gives the estimate and every bootstrap draw (see
+  [ROC-AUC](#roc-auc) below).
+- View classifiers (such as `tiny3d` of `allineate.evaluate.unet`, which outputs one class per view): scale and contrast report
   whether the predicted class stays the same (`same_top`) and the total-variation distance between the probability
   vectors. Empty-view behavior reports the probability on foreground classes.
 
@@ -104,6 +103,18 @@ views of a split, and given a 95 % cluster-bootstrap CI over the same clusters a
 else acquisitions; never views or voxels). Strata get point estimates. Defaults can be changed with
 `accuracy(..., shape=ShapeOptions(...))` or the CLI options below; the report records them under
 `families.accuracy.settings.shape`.
+
+**Two conventions to know before reading a detection score:**
+
+- **AP_DSB is not COCO AP.** `ap_dsb` is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and
+  StarDist report it: AP(t) = TP / (TP + FP + FN) at IoU threshold t, averaged over the thresholds. The model's
+  instances have no confidence score, so nothing is ranked, and the report does not call it mAP. Reports written before
+  the rename used the key `map`; `instances.summarize` still writes `map` as an alias, and `render` reads either.
+- **Truth without instance ids counts touching objects as one.** Its true instances are then the connected components
+  of the class (26-connected by default). Two cells that touch become one true instance, which changes the positives
+  and every detection score. The report shows a warning for each such class, with the number of views; `report.json`
+  has it in the split's `warnings` and in `views_without_ids` of the detection entry, and `accuracy()` raises a Python
+  warning. To avoid it, give the label set instance ids.
 
 **Instance detection** (`instances.py`), for the instance classes (`nucleus_soma`, `vessel_segment` and the model's
 object classes). The true instances are the instance ids of the label set (or its connected components when it has
@@ -119,7 +130,7 @@ outside the annotated part of a view is neither a hit nor a false positive.
   optimum: instances within one label map are disjoint, so an instance overlaps at most one other with IoU > 0.5
   (and at IoU exactly 0.5 only as two halves inside it, which tie). Below 0.5, the Hungarian algorithm
   (`scipy.optimize.linear_sum_assignment`) runs on each connected group of candidate pairs.
-- **Reuse**: `hwseg.labels.instance_agreement` (used by `hwseg.train.dense_eval` for its instance F1 at IoU 0.5, and by
+- **Reuse**: `allineate.labels.instance_agreement` (used by `allineate.evaluate.voxels` for its instance F1 at IoU 0.5, and by
   the reference-agreement family) matches greedily too. The new matcher gives the same matched / unmatched counts and
   mean IoU at every threshold >= 0.5 (tested on random label maps), so one implementation could serve both without
   changing any training number. `labels.py` and the training code are left unchanged here; pointing
@@ -129,11 +140,7 @@ outside the annotated part of a view is neither a hit nor a false positive.
   5 um, about a soma radius), the most pairs, then the smallest summed distance. A cell is one voxel or less from
   level 2 on, where IoU says little and the centroid still does; raise the distance for coarse levels.
 - **Scores**: precision, recall and F1 at the first threshold (`--iou-thresholds`, default 0.50, 0.55, ..., 0.90, as
-  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb` in `report.json`), the mean over thresholds of AP(t) = TP /
-  (TP + FP + FN). This is the fixed-threshold score of the 2018 Data Science Bowl, as Cellpose and StarDist report it.
-  The model's instances have no confidence score, so it is not the score-ranked AP or mAP of COCO or PASCAL VOC, and
-  the report does not call it mAP. Reports written before the rename used the key `map`; `instances.summarize` still
-  writes `map` as an alias, and `render` reads either.
+  QA.md asks), per threshold, and **AP_DSB** (`ap_dsb`, above).
 - **Splits and merges**: a predicted instance belongs to the true instance that holds more than half of its voxels
   (`--split-merge-fraction`, 0.5 to 1). A true instance with two or more predicted instances is a split. A predicted
   instance holding more than half of each of two or more true instances is a merge. More than half of an instance can
@@ -163,9 +170,9 @@ outside the annotated part of a view is neither a hit nor a false positive.
 - One tolerance in micrometers is used for every level. At levels 5-6 a voxel is 70-230 um, so read the boundary
   F-score per stratum (level band) there.
 
-**ROC-AUC** (`roc.py`), per class one-vs-rest, for models that give probabilities:
+<a id="roc-auc"></a>**ROC-AUC** (`roc.py`), per class one-vs-rest, for models that give probabilities:
 
-- The exact estimate is the Mann-Whitney statistic: the probability that a random positive voxel scores above a
+- The estimate is the Mann-Whitney statistic: the probability that a random positive voxel scores above a
   random negative one, ties counting one half. It is reported next to PR-AUC and its floor (the prevalence), as
   QA.md asks ("ROC-AUC only alongside PR-AUC"), never alone. Macro ROC-AUC (over the classes present) joins macro
   PR-AUC in the split's summary and its CI, and is withheld below the minimum of positives like the other
@@ -175,8 +182,18 @@ outside the annotated part of a view is neither a hit nor a false positive.
   false-positive rate at which false positives equal all the positives (beyond it, precision is below 0.5 even at
   full recall), and **McClish's standardized partial ROC-AUC** over FPR in [0, fpr_max]: 0.5 is chance and 1 is
   perfect, and with balanced classes it equals ROC-AUC.
-- CIs come from 512-bin score histograms per view, as for PR-AUC; `binned_est` gives the binned value next to the
-  exact estimate.
+- **The estimate and its CI use one estimator** (#115), for PR-AUC, ROC-AUC, the partial AUC and their macro averages.
+  Scores are counted per view in groups, and the same function turns the counts of all views, or of a bootstrap draw,
+  into the metric. Each distinct score of a positive is a group, and so are the negatives between two of them. This
+  loses nothing, so the numbers equal the exact ones, ties included (tested on every draw). A class with more than
+  4,096 distinct positive scores uses 4,096 of them at even ranks, in the estimate and the draws alike; ROC-AUC then
+  differs from the exact value by less than 0.00013.
+- Before, the estimate was exact and the draws used 512 fixed bins. A model whose scores all lie near 1 then got an
+  interval of 0.50 to 0.50 around an ROC-AUC of 0.79. Reports written before this change have `binned_est` for the old
+  value.
+- **A percentile interval can still miss its estimate**, when the statistic is biased under resampling. That is
+  information, so the interval is never moved. It did not happen in 800 intervals over 100 random cases, where the 512
+  bins missed 279.
 
 In `report.json`, each accuracy split has `detection` (per instance class), `boundary` (per region class) and `roc`
 (`per_class`) blocks, each with its `ci`, plus `shape_ci` (clusters and replicates). The per-class report gains
@@ -226,13 +243,12 @@ no data. `voxel_um` is (dz, dy, dx) in um. The callable returns one of:
 - `(z, y, x)` integer labels;
 - `(C,)` probabilities or an integer for the whole view.
 
-Wrap it with `hwseg.evaluate.models.EvalModel(fn, classes, background=..., object_classes=...)`.
+Wrap it with `allineate.evaluate.models.EvalModel(fn, classes, background=..., object_classes=...)`.
 
 | `--model` spec | adapter |
 |---|---|
-| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of `python -m hwseg.train` (config.yaml + newest readable checkpoint; `hwseg.train.model.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `hwseg.train.augment.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
+| `torch-run:RUN_DIR` or `torch-run:CKPT.pt` | a run of the former training code (config.yaml + newest readable checkpoint; `allineate.evaluate.unet.build`). The input is normalized as in training (p01 -> 0, p99 -> 1 over data voxels, `allineate.evaluate.normalize`). The spacing input is log2 um, passed when `forward` takes `spacing`. Class names are the bank strata for `data.task: tissue`. `models.torch_model(module, classes, pad_multiple=...)` wraps any module. |
 | `onnx:PATH` | onnxruntime (optional dependency; the adapter raises a clear ImportError without it). Input `x` (1, 1, z, y, x), optional second input spacing (1, 3). Class names come from `--classes` or `PATH.json` (`{"classes": [...]}`). |
-| `program:hier_cells`, `program:hier_vessels`, `program:hier_regions` | the hand-written hierarchical programs, run by the Python executor that the browser engines are tested against. Use them as reference models. The flat programs need the exposure window and are not wrapped. |
 | `builtin:otsu-tissue`, `builtin:log-blobs`, `builtin:voxel-blobs`, `builtin:constant` | baselines and controls. Otsu tissue is a contrast-robust region baseline. log-blobs detects cells at a fixed physical radius (5 um; it finds nothing once sigma is under 0.7 voxels). voxel-blobs uses a fixed voxel scale: it is a negative control that the scale family must flag. constant gives a floor for every metric. |
 | `python:package.module:factory` | any factory that returns an `EvalModel`, for models that need custom code. |
 
@@ -240,17 +256,17 @@ Wrap it with `hwseg.evaluate.models.EvalModel(fn, classes, background=..., objec
 
 ```bash
 # seconds, no data: the committed public sample (21 zoom stacks, levels 0-6, one plane each)
-python -m hwseg.evaluate run --model builtin:otsu-tissue --public-sample --out out/otsu
+python -m allineate.evaluate run --model builtin:otsu-tissue --public-sample --out out/otsu
 
 # ORCD: held-out splits of the bank (default heldout_subject + heldout_slab), with reference models
-python -m hwseg.evaluate run --model torch-run:$HWSEG_WORK/runs/unet-xxxx \
-    --bank-dir $HWSEG_WORK/snapshot-bank/v1 --reference program:hier_regions --levels 0-6 --out out/unet
+python -m allineate.evaluate run --model torch-run:$ALLINEATE_WORK/runs/unet-xxxx \
+    --bank-dir $ALLINEATE_WORK/snapshot-bank/v1 --reference builtin:otsu-tissue --levels 0-6 --out out/unet
 
-# once gold-set label documents exist (directories written by hwseg.labels.write_store, snapshot_id = bank view id)
-python -m hwseg.evaluate run --model onnx:unet.onnx --bank-dir ... --truth gold/ --truth-set regions \
+# once gold-set label documents exist (directories written by allineate.labels.write_store, snapshot_id = bank view id)
+python -m allineate.evaluate run --model onnx:unet.onnx --bank-dir ... --truth gold/ --truth-set regions \
     --tune-truth tune/ --objective mcc --out out/unet-gold
 
-python -m hwseg.evaluate render out/unet/report.json      # re-render HTML / Markdown from the JSON
+python -m allineate.evaluate render out/unet/report.json      # re-render HTML / Markdown from the JSON
 ```
 
 Run bank evaluations in a Slurm job (CPU is enough for the built-ins and programs; use `--device cuda` for large
@@ -268,37 +284,37 @@ models). Useful options:
 
 Outputs in `--out`:
 
-- `report.json`: schema `hwseg.evaluate.report` 1.0.0. It holds per-row details and aggregates for every family, the
+- `report.json`: schema `allineate.evaluate.report` 1.0.0. It holds per-row details and aggregates for every family, the
   model description, a data summary (counts per split, stain, level and stratum; sha256 of the manifest and split
   files), the settings, provenance (git commit, dirty flag, Slurm job, package versions) and the gate mapping. It
-  records no host name and no command line. Paths are made relative: to the repository, else `$HWSEG_WORK/...`, else
+  records no host name and no command line. Paths are made relative: to the repository, else `$ALLINEATE_WORK/...`, else
   `~/...`, else `.../` plus the last two components.
 - `report.html`: one file, inline CSS and SVG, no scripts, nothing fetched. It has a summary table and dot-and-interval
   charts for scale and contrast, with the tables as the table view. It follows the light / dark system setting.
-- `card-section.md`: `## Evaluation (hwseg.evaluate)` with "Consistency, not accuracy" and "Accuracy against human
+- `card-section.md`: `## Evaluation (allineate.evaluate)` with "Consistency, not accuracy" and "Accuracy against human
   annotation" subsections and the limits of the run.
 
 ## Registry gates and model cards
 
-`hwseg.evaluate.report.gate_content(report)` maps a report to the per-model format of
+`allineate.evaluate.report.gate_content(report)` maps a report to the per-model format of
 `docs/models/gates/content.json`, which `scripts/model_gates/report.py` already reads. So a trained model is gated by
-the same rules as the programmed ones, with no change to the gate code:
+the rules of the registry, with no change to the gate code:
 
 ```bash
-python -m hwseg.evaluate run --model onnx:unet.onnx --bank-dir ... --out docs/models/eval/unet \
+python -m allineate.evaluate run --model onnx:unet.onnx --bank-dir ... --out docs/models/eval/unet \
     --gate-content docs/models/gates/content.json --gate-model-id unet
 python scripts/model_gates/report.py --apply   # needs a registry entry with id "unet" and gate_report / card paths
 ```
 
-| gate | harness source | passes when (thresholds from `demo/models/registry.json` `gates`) |
+| gate | harness source | passes when (thresholds from `packages/app/site/models/registry.json` `gates`) |
 |---|---|---|
 | detects_something | overview: every view of the cortex and white-matter strata (tissue interior) | each has a non-empty result |
 | empty | empty family, synthetic kinds in `gates.empty.views` | worst foreground fraction <= `max_foreground_fraction` |
 | intensity | contrast family, transforms in `gates.intensity.transforms` (noise is reported but not gated) | min IoU >= `min_iou` and every ratio in `density_ratio` |
 | levels | scale family, adjacent level pairs within `--levels` | every ratio in `gates.levels.density_ratio` |
 
-Coverage (`coverage.mjs`) and time (`gpu_time.mjs`) measure the browser path and are not produced by the harness. A
-model gated only through the harness therefore stays `experimental`, which is the decision rule of #6.
+Coverage and time measure the browser path and are not produced by the harness; their scripts left with the programs that they measured
+(#646). A model gated only through the harness therefore stays `experimental`, which is the decision rule of #6.
 
 No registry gate uses the accuracy family, including the new detection, boundary and ROC numbers. The registry has
 no accuracy gate, and QA.md sets no pass/fail cutoff on agreement (point 4). They reach the report and the model card,
@@ -307,14 +323,12 @@ not `gate_content`, which is unchanged.
 If `docs/models/eval/<id>/card-section.md` exists, `report.py` appends it to the generated card of model `<id>`. That
 is the only change to `scripts/model_gates/report.py`. No such file exists yet, so the generated cards are unchanged.
 
-How the harness differs from `content.py`:
+What the harness does:
 
-- The harness runs on bank views from several acquisitions and the held-out splits. content.py uses crops of three
-  reference strips.
-- The harness covers every adjacent level pair in the selected range. content.py checks levels 0-1, or 4-5 and 5-6
-  for regions.
-- For 16-plane views, the harness counts objects per mm^3 in 3-D. content.py counts 2-D objects per mm^2 on one plane.
-- The harness keeps the bank's no-data convention: 0 stays 0, and data stays data (raw value at least 1) after an
+- It runs on bank views from several acquisitions and the held-out splits.
+- It covers every adjacent level pair in the selected range.
+- For 16-plane views, it counts objects per mm^3 in 3-D.
+- It keeps the bank's no-data convention: 0 stays 0, and data stays data (raw value at least 1) after an
   intensity map.
 
 ## Tests
@@ -324,7 +338,7 @@ How the harness differs from `content.py`:
 - known-answer synthetic scenes. A scene oracle passes the scale family, the voxel-scale detector fails it, and Otsu
   keeps IoU > 0.95 across levels and monotone intensity maps, where a fixed threshold fails.
 - empty views.
-- reference agreement, including `program:hier_vessels`.
+- reference agreement.
 - strata agreement on the public sample.
 - accuracy from label documents: pseudo labels are refused, the class hierarchy is applied, nested CV folds never
   share groups, tuning-set cutoffs are applied, and fewer than 3 groups gives "not run".
@@ -334,13 +348,13 @@ How the harness differs from `content.py`:
 - false positives on empty views, merged background classes, null MCC where undefined, and the tuning / evaluation
   disjointness check (in the API and the CLI).
 - no host name and no absolute paths in report.json, report.html and the card section.
-- the bootstrap shortcuts against `hwseg.train.metrics`.
+- the bootstrap shortcuts against `allineate.evaluate.metrics`.
 - the torch-run, dense torch and ONNX adapters (ONNX vs torch parity; skipped without onnxruntime).
 - the CLI end to end. The HTML is self-contained, and `render` reproduces it from the JSON.
 - the gate mapping, read back through `scripts/model_gates/report.py`.
 
-`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (34 test
-functions, 48 cases, a few seconds) covers instance detection, boundary error and ROC-AUC:
+`tests/test_evaluate_units.py` covers the helpers and edge branches. `tests/test_evaluate_metrics.py` (40 test
+functions, 94 cases, about 30 seconds) covers instance detection, boundary error and ROC-AUC:
 
 - known answers: a perfect match, a split, a merge, empty prediction or truth (both for detection and boundaries), a
   shift by 1, 2 or 4 voxels along each axis with anisotropic voxels (ASSD = HD95 = k x voxel size, the boundary F-score
@@ -358,6 +372,9 @@ functions, 48 cases, a few seconds) covers instance detection, boundary error an
   spread over five donors (every metric gets its interval); the positives and the detection count the same truth
   instances, with the same minimum flag, for face and full connectivity and for explicit instance ids;
 - the detection score under its name `ap_dsb`, and a report with the earlier key `map` rendering the same page.
+- the estimate and every bootstrap draw against the exact estimators, with tied scores (#115), intervals that contain
+  their estimate on 30 random cases, an interval that is not moved when it misses, and the warning for truth without
+  instance ids.
 
 The tests were run against deliberately broken versions of the code, one change at a time: greedy matching below
 0.5, no IoU tie-break in the Hungarian matching, centroids at voxel corners, ties broken by id in splits and merges,
@@ -370,7 +387,7 @@ nothing at IoU >= 0.5, as the argument above says it must; only the below-0.5 te
 
 One run on the bank's held-out splits (Slurm job 33306507, commit 603ae02, CPU, `--n-boot 1000`, CIs over
 acquisitions). Its outputs are not committed. It is a smoke test of the harness on real views, not a model comparison:
-the held-out splits have 6 acquisitions and 2 donors, so the intervals under-cover.
+the held-out splits have 6 acquisitions and 2 donors, so the intervals under-cover. The two `program:` models have since been taken out (#646).
 
 | model | views | wall time | scale: adjacent-level log2 ratio (median) | in [0.5, 2] | worst contrast IoU | worst synthetic empty fg | gates (detects / empty / intensity / levels) |
 |---|---|---|---|---|---|---|---|
@@ -392,8 +409,8 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 - **No gold-set manifest or version check**: the report cites each label document's content hash and committed
   version, but there is no released gold-set manifest to check them against yet.
 - **Inter-annotator agreement next to model numbers** (the ceiling of QA.md) is left to the agreement step of #25
-  (`hwseg.evaluate.agreement`, from the raw author layers of merged annotations). It can reuse `instances.detect` and
-  `boundary.boundary_stats` for pairwise object and boundary agreement. `hwseg.labels.semantic_agreement` computes the
+  (`allineate.evaluate.agreement`, from the raw author layers of merged annotations). It can reuse `instances.detect` and
+  `boundary.boundary_stats` for pairwise object and boundary agreement. `allineate.labels.semantic_agreement` computes the
   semantic part, but the report does not include it yet. The card section says so under its detection and boundary
   tables.
 - Instance detection and boundary error:
@@ -415,5 +432,5 @@ volume at each coarser level, the same trend as the voxel-scale detector.
 - Bootstrap CIs over the bank's few acquisitions (6 per main stain in train; 3 per held-out split) and 1-2 donors
   under-cover, and with fewer than 5 clusters they are withheld (estimates only). The report says so whenever there
   are fewer than 6 acquisitions or 3 donors.
-- `torch-run:` depends on `hwseg.train`'s config and model registry. When #12 adds the U-Net there, the adapter picks it
-  up if `hwseg.train.model.build(cfg, n_classes)` and the checkpoint layout (`model` state dict) stay as they are.
+- `torch-run:` reads the runs of the training code that was here until December 2026 (#646): `tiny3d` and `unet3d`, from the run's
+  `config.yaml` and its checkpoints (`src/allineate/evaluate/unet.py`).

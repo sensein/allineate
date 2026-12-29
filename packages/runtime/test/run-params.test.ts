@@ -1,20 +1,19 @@
 // Producer side of the shared run schema (issue #133; the reader is the shared-state validator of #88). These are the run
-// parameters a hier_vessels run and an exported network (unet3d_tissue, backend 'onnx', issue #15) write, built the way the
-// hook builds them: planJob on the view, then the tiling the backend chose for a new run (tileOf). They are pinned, values and
-// key order (the order is part of the segmentation volume id), to the files in test/fixtures/run-params/, which the
-// validator's tests read too: a change to the writer breaks this test.
-// After a deliberate change, rewrite the files with WRITE_RUN_PARAM_FIXTURES=1 (then prettier) and say so in the pull request.
+// parameters an exported network (unet3d_tissue, backend 'onnx', issue #15) writes, built the way the hook builds them: planJob
+// on the view, then the tiling the backend chose for a new run (tileOf). They are pinned, values and key order (the order is part
+// of the segmentation volume id), to test/fixtures/run-params/onnx.json, which the validator's tests read too: a change to the
+// writer breaks this test.
+// After a deliberate change, rewrite the file with WRITE_RUN_PARAM_FIXTURES=1 (then prettier) and say so in the pull request.
 import fs from 'node:fs';
-import { imageSource, SegmentationStore, type LayerSpec } from '@hwseg/core';
-import { parseHier } from '@legacy/hier.js';
+import { imageSource, SegmentationStore, type LayerSpec } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import {
-  describeJob,
+  boxAt,
   planJob,
   resolveJob,
   tileOf,
   tilingFor,
-  type DeviceLimits,
+  zSlab,
   type Level,
   type OnnxSpec,
   type RegistryLike,
@@ -22,15 +21,10 @@ import {
 } from '../src/index.js';
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8')) as T;
-const reg = read<RegistryLike>('demo/models/registry.json');
-const index = read<Record<string, { file: string }>>('demo/models/index.json');
+const reg = read<RegistryLike>('packages/app/site/models/registry.json');
 const strip = read<{ strips: { zarr: string; levels: Level[] }[] }>('docs/models/gates/reference_strips.json').strips[0]!;
 const levels = strip.levels;
 const L0 = levels[0]!;
-const prog = parseHier(fs.readFileSync(new URL(`../../../demo/models/${index['hier_vessels']!.file}`, import.meta.url), 'utf8'));
-const entry = reg.models.find((m) => m.id === 'hier_vessels')!;
-/** SwiftShader's buffer limits: also what every larger device is capped to (TILE_BUFFER_BYTES) */
-const limits: DeviceLimits = { maxStorageBufferBindingSize: 2 ** 30, maxBufferSize: 2 ** 30 };
 /** the image layer of a one-strip view, as the page writes it; the hook reads its source with the core's imageSource */
 const layers: LayerSpec[] = [{ type: 'image', name: 'image', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${strip.zarr}/` }];
 /** a 1600 x 900 px view, 4 um per screen pixel, at the strip center (the hook's default depth: 9 planes) */
@@ -42,87 +36,18 @@ const fixture = (name: string) => new URL(`./fixtures/run-params/${name}.json`, 
 const text = (P: SegParams) => JSON.stringify(P);
 const stored = (name: string) => text(JSON.parse(fs.readFileSync(fixture(name), 'utf8')) as SegParams);
 
-/** What the hook stores for a new hier_vessels run before it runs (demo/ng-hook.js detect: planJob, no data-dependent parts). */
-function planned(): SegParams {
-  const { params } = planJob(entry, { prog, levels, view, lz: 101.7, fovW: 1600, limits, nz: 9, src: imageSource(layers) });
-  if (!params) throw new Error('the view was refused');
-  return { ...params };
-}
-/** What the hook stores after the run: the tiling the program backend chose for a new run (backends/local.ts prepare). */
-function tiled(): SegParams {
-  const P = planned();
-  const prep = tilingFor(
-    { ...describeJob(P), fresh: true },
-    { backend: entry.backend, levels, prog, limits, viewIndependent: true, fresh: true },
-  );
-  const tile = tileOf(prep);
-  if (tile) P.tile = tile;
-  return P;
-}
-const opts = { backend: 'webgpu-hier', levels, prog, limits, viewIndependent: true };
-
-describe('run parameters a hier_vessels run writes (fixtures shared with the shared-state validator, #133)', () => {
-  const cases: [string, () => SegParams][] = [
-    ['legacy', planned],
-    ['tiled', tiled],
-  ];
-  for (const [name, make] of cases) {
-    it(`${name}.json is exactly what the writer produces`, () => {
-      const P = make();
-      if (process.env.WRITE_RUN_PARAM_FIXTURES) fs.writeFileSync(fixture(name), JSON.stringify(P, null, 2) + '\n');
-      expect(text(P)).toBe(stored(name));
-    });
-  }
-  it('the writer runs on the backend the registry names, and its fields are the ones the validator checks', () => {
-    expect(entry.backend).toBe('webgpu-hier');
-    const P = tiled();
-    expect(Object.keys(P)).toEqual(['kind', 'family', 'model', 'level', 'box', 'zA', 'zB', 'zA2', 'zB2', 'src', 'tile']);
-    expect(Object.keys(P.tile as object)).toEqual(['core', 'halo', 'align']);
-    expect(P.tile).toMatchObject({ halo: 32, align: 'lattice' });
-    expect(P.src).toEqual({ ids: [strip.zarr], virtual: false, seams: false });
-    expect(Object.keys(planned())).not.toContain('tile');
-  });
-  it('one-pass runs store no tiling', () => {
-    expect(tileOf({ core: null, halo: 0, align: 'box' })).toBeNull();
-  });
-});
-
-describe('a copied link regenerates on the stored tiles (deterministic replay); an old link without tile is the control', () => {
-  it('tiled: the volume id round-trips the tile, and the regeneration uses exactly that tiling', () => {
-    const P = tiled();
-    const back = SegmentationStore.paramsOf(SegmentationStore.idOf(P));
-    expect(text(back)).toBe(text(P));
-    const job = describeJob(back);
-    expect(job.tile).toEqual(P.tile);
-    const t = tilingFor(job, opts);
-    expect(tileOf(t)).toEqual(P.tile);
-    expect(t.replaced).toBeUndefined();
-    // a device with larger buffers regenerates on the same tiles (the memory guard caps every device at 1 GiB)
-    const big = { maxStorageBufferBindingSize: 4294967292, maxBufferSize: 4294967296 };
-    expect(tileOf(tilingFor(job, { ...opts, limits: big }))).toEqual(P.tile);
-  });
-  it('legacy: no tile in the link; the regeneration derives the pilot box-aligned tiles, as before the runtime', () => {
-    const P = planned();
-    const job = describeJob(SegmentationStore.paramsOf(SegmentationStore.idOf(P)));
-    expect(job.tile).toBeNull();
-    const t = tilingFor(job, opts);
-    expect(t.align).toBe('box');
-    expect(t.core).toBe((tiled().tile as { core: number }).core);
-  });
-});
-
 /**
  * An exported network (unet3d_tissue, backend 'onnx'): what the hook stores for a new run with ?precision=fp16 (planJob puts
  * the precision in the parameters), then the tiling the ONNX backend chose (backends/onnx.ts prepare: the entry's fixed tile).
  */
 const unet = reg.models.find((m) => m.id === 'unet3d_tissue')!;
 function onnxRun(precision?: string): SegParams {
-  const input = { levels, view, lz: 101.7, fovW: 1600, limits, nz: 9, src: imageSource(layers), ...(precision ? { precision } : {}) };
+  const input = { levels, view, lz: 101.7, fovW: 1600, nz: 9, src: imageSource(layers), ...(precision ? { precision } : {}) };
   const { params } = planJob(unet, input);
   if (!params) throw new Error('the view was refused');
   const P = { ...params };
   const job = resolveJob(P, reg, { fresh: true });
-  const tile = tileOf(tilingFor(job, { backend: 'onnx', levels, onnx: job.onnx as OnnxSpec, viewIndependent: true, fresh: true }));
+  const tile = tileOf(tilingFor(job, { levels, onnx: job.onnx as OnnxSpec }));
   if (tile) P.tile = tile;
   return P;
 }
@@ -153,6 +78,30 @@ describe('run parameters of an exported network (onnx.json, shared with the shar
     const job = resolveJob(back, reg);
     expect(job.backend).toBe('onnx');
     expect(job.params.precision).toBe('fp16');
-    expect(tileOf(tilingFor(job, { backend: 'onnx', levels, onnx: job.onnx as OnnxSpec, viewIndependent: true }))).toEqual(P.tile);
+    expect(tileOf(tilingFor(job, { levels, onnx: job.onnx as OnnxSpec }))).toEqual(P.tile);
+  });
+  it('a link without a tiling regenerates on box-aligned tiles; one that asks for a larger tile gets the tile of the entry', () => {
+    const spec = { levels, onnx: unet.onnx as OnnxSpec };
+    const P = onnxRun();
+    const bare = resolveJob({ ...P, tile: undefined }, reg);
+    expect(tileOf(tilingFor(bare, spec))).toEqual({ ...spec.onnx.tile, align: 'box' });
+    const huge = { core: 5000, halo: 16, align: 'box' };
+    const t = tilingFor(resolveJob({ ...P, tile: huge }, reg), spec);
+    expect(t).toMatchObject({ ...spec.onnx.tile, replaced: huge });
+  });
+  it('one-pass runs store no tiling', () => {
+    expect(tileOf({ core: null, halo: 0, align: 'box' })).toBeNull();
+  });
+});
+
+describe('geometry helpers', () => {
+  it('boxAt clamps to the level shape', () => {
+    const lv = [{ sp: [1, 1, 1], shape: [4, 100, 80] }];
+    expect(boxAt(lv, 0, [-10, 200], [10, 20], [0, 0, 0])).toEqual([10, 20, 0, 80]);
+  });
+  it('zSlab centers the slab and honors the planes of context', () => {
+    const L = { sp: [5, 1, 1], shape: [40, 10, 10] };
+    expect(zSlab(L, 20, 1, 9)).toEqual({ zl: 20, zA: 16, zB: 25, zA2: 14, zB2: 27 });
+    expect(zSlab(L, 20, 1, 1, 4)).toMatchObject({ zA: 20, zB: 21, zA2: 16, zB2: 25 });
   });
 });

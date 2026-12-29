@@ -6,9 +6,9 @@ plane. Models are tuned per case, and every modeling issue (#156, #157, #158, an
 reports on the benchmark of each case it claims.
 
 This note defines the cases, the benchmark built for each from the snapshot bank (#8), which existing models and
-pseudo-labels apply, what known truth exists, and the evaluation rules. Code: `src/hwseg/cases.py` (case recipes and
-manifests), the `data.case` loader option in `hwseg.train` ([train/README.md](../../train/README.md#use-cases-issue-155)),
-`src/hwseg/evaluate/protocol.py` (evaluation rules) and `src/hwseg/evaluate/cases_bench.py` (the benchmark run).
+pseudo-labels apply, what known truth exists, and the evaluation rules. Code: `src/allineate/cases.py` (case recipes and
+manifests), the `data.case` setting of `src/allineate/evaluate/bank.py`,
+`src/allineate/evaluate/protocol.py` (evaluation rules) and `src/allineate/evaluate/cases_bench.py` (the benchmark run).
 
 ## The cases
 
@@ -48,13 +48,13 @@ What a manifest for one of these would need: the asset (DANDI path and zarr URL,
 the pyramid level, a box per view in voxels and its physical origin, the voxel size and axis order (MRI volumes are
 in RAS or LPS physical space, not z-y-x light-sheet order), the split (a whole specimen is one donor, so a dataset with
 one specimen can only be an external test set, never split), the label asset and its registration to the image when
-truth exists, and the licence and citation per row. The loader needs zarr v3 reading (`hwseg.data` reads zarr v2
-only, `zarr>=2.18,<3`) and NIfTI for the label volumes.
+truth exists, and the licence and citation per row. The loader needs OME-Zarr 0.6 metadata (`allineate.data` reads
+the transforms of 0.4 only, #242) and NIfTI for the label volumes.
 
 ## Benchmark sizes
 
 Each case is a manifest (`bank-manifests/v1/cases/<case>.csv.gz`, one row per view and variant) built by
-`python -m hwseg.cases build`. Images stay in the bank's shards on ORCD; a manifest row is a recipe (kept planes, a
+`python -m allineate.cases build`. Images stay in the bank's shards on ORCD; a manifest row is a recipe (kept planes, a
 missing box) applied when the view is loaded. Splits come from `splits.json` through `snapshot.split_of`, and the
 manifest's own `split` column is checked against it when it is joined to the bank, so the held-out donor (SChmi53)
 and the held-out slab (MITU01 slab 156) stay held out, and the excluded adjacent slabs stay excluded. The benchmark
@@ -78,7 +78,7 @@ split, under the guideline of 30 positives; per-class numbers are rough.
 | model or label | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` |
 |---|---|---|---|---|
 | 3-D U-Net baseline (#12, `unet3d-inlog`): tissue, nuclei, view stratum | yes, as trained (levels 0-6) | runs, but zero-filled gaps degrade it (62 training views had real missing chunks, mostly at levels 5-6); see the first run below | masked: fails (most planes empty); compact: runs without a voxel-size input (`model.spacing_input` is off) and holds up fairly well | compact only: the plane is repeated by `dense_eval.predict`'s edge padding, a degenerate 3-D input |
-| hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; registry) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
+| hand-programmed hierarchical models (`hier_regions`, `hier_cells`, `hier_vessels`; taken out in December 2026, #646) | yes, inside their zoom range (4-160 um/px regions; 0.5-128 cells and vessels) | yes, with the same caveat as the U-Net | 3-D convolutions and pooling: compact stacks only with the true plane spacing | not designed for one plane |
 | tissue rule (`targets.tissue`, bank strata `snapshot.tissue_masks`) | yes | yes (computed from the whole view, so it exists at missing voxels: in-fill can be scored against it) | yes, per kept plane | yes, per plane |
 | nuclei rule (`targets.nuclei`, YO and NN, in-plane voxel <= 5.25 um) | yes | yes | its 3-D blob test needs neighbouring planes: valid on kept planes only for `s2`, otherwise a 2-D variant is needed | needs a 2-D variant |
 | synthetic-data detectors ([#157](SYNTH-DETECT.md): `synth-det3d`, `synth-det2d`, 2-D to 3-D linking) | yes (synthetic F1 0.73 on visible nuclei; CellSeg3D mesoSPIM centroid F1 0.81-0.85, masks poor) | yes: trained with the gap recipes, the only model that keeps detecting on masked gaps | masked: `synth-det3d`; compact: either, `synth-det2d` linked best at s4-s8 in Python (the browser joins planes by watershed, unevaluated) | `synth-det2d` (compact) |
@@ -93,9 +93,9 @@ No case has known truth on DANDI 000108 today. Sources, by case:
 
 | source | `vol3d` | `vol3d_gaps` | `stack2d_gaps` | `plane2d` | status |
 |---|---|---|---|---|---|
-| synthetic volumes with known labels (#157: AnyStar-style nuclei, SynthSeg-style structures; `hwseg.evaluate.views.synthetic_stack`) | yes | yes (apply the same case recipes) | yes | yes | nuclei built in #157 (`hwseg.synth.generator`, visibility-aware truth); SynthSeg-style structures not built; the older synthetic stack has blobs and a tissue edge only |
+| synthetic volumes with known labels (#157: AnyStar-style nuclei, SynthSeg-style structures; `allineate.evaluate.views.synthetic_stack`) | yes | yes (apply the same case recipes) | yes | yes | nuclei built in #157 (`hwseg.synth.generator`, visibility-aware truth); SynthSeg-style structures not built; the older synthetic stack has blobs and a tissue edge only |
 | the bank's own whole views, as truth for the image at missing voxels | no | yes (missing voxels are known) | yes | yes | available now; it is truth about the image, not about labels, so it scores in-fill and degradation, not segmentation accuracy |
-| human annotations from the annotation tool (MVP, #152) | yes, if a volume is traced on many planes | yes | yes: the tool annotates shapes bound to planes, so traced planes are a stack with gaps | yes: one traced plane | none yet; the export (#152 goal 5) feeds `hwseg.evaluate.accuracy` |
+| human annotations from the annotation tool (MVP, #152) | yes, if a volume is traced on many planes | yes | yes: the tool annotates shapes bound to planes, so traced planes are a stack with gaps | yes: one traced plane | none yet; the export (#152 goal 5) feeds `allineate.evaluate.accuracy` |
 | public labeled light-sheet nuclei, 3-D | yes | by applying the recipes | by applying the recipes | by applying the recipes | see the table below |
 | public labeled 2-D nuclei and layers | no | no | partly (sections) | yes | see the table below |
 
@@ -120,8 +120,8 @@ No public light-sheet or Nissl human cortex dataset with layer labels was found.
 
 ## Evaluation rules (all modeling issues)
 
-Implemented in `src/hwseg/evaluate/protocol.py`, on top of `hwseg.train.metrics`, `hwseg.train.dense_eval`,
-`hwseg.evaluate.stats` and `hwseg.evaluate.accuracy` (the harness of #16; PR #65 adds instance detection, boundary
+Implemented in `src/allineate/evaluate/protocol.py`, on top of `allineate.evaluate.metrics`, `allineate.evaluate.voxels`,
+`allineate.evaluate.stats` and `allineate.evaluate.accuracy` (the harness of #16; PR #65 adds instance detection, boundary
 error and ROC-AUC to the same package and does not overlap with this module).
 
 1. **Accuracy only on known truth.** `protocol.truth_kind(source)` gives `accuracy` for synthetic, public, human and
@@ -148,9 +148,9 @@ external test, CV runs on training donors with acquisitions as the fallback unit
 
 ```bash
 # load every case and evaluate a run (consistency only); add data.sha256sums=... for shards rebuilt on ORCD
-python -m hwseg.evaluate.cases_bench --out "$HWSEG_WORK/cases-bench/<run>" --run "$RUN_DIR" \
-    data.sha256sums=$HWSEG_WORK/snapshot-bank/v1/SHA256SUMS
-python -m hwseg.evaluate.cases_bench --out "$HWSEG_WORK/cases-bench/load-only"     # without --run: load only
+python -m allineate.evaluate.cases_bench --out "$ALLINEATE_WORK/cases-bench/<run>" --run "$RUN_DIR" \
+    data.sha256sums=$ALLINEATE_WORK/snapshot-bank/v1/SHA256SUMS
+python -m allineate.evaluate.cases_bench --out "$ALLINEATE_WORK/cases-bench/load-only"     # without --run: load only
 ```
 
 For each case, split and variant, `cases_bench.json` holds the number of views, the observed voxel fraction, the
@@ -161,8 +161,8 @@ kept voxels), `vs_full` (against the same model's whole-view prediction on kept 
 ## First run: the 3-D U-Net baseline on each case (consistency only)
 
 Run `unet3d-inlog` (the regenerated baseline of the model card, step 3000, config hash `e11b00df5e04`) on all
-held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records:
-`docs/models/runs/unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
+held-out views of every case, on CPU (16 cores, about 7 min for both layouts). Records
+(kept outside the repository, see [runs/README.md](runs/README.md)): `unet3d-inlog/cases_bench.json` (masked layout, all cases) and `cases_bench_compact.json` (compact
 layout of `stack2d_gaps` and `plane2d`; the single plane is repeated by edge padding). Each cell is held-out subject /
 held-out slab. Tissue cells are Dice with a 95 % interval over acquisitions (each split has one donor). "vs rule" is
 the tissue rule on kept voxels (`vs_rule`); "vs whole view" is the same model's prediction on the whole 3-D view, on

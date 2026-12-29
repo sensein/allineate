@@ -5,6 +5,7 @@ import {
   inViewerSpace,
   isHwLayer,
   layerSourceUrl,
+  markPart,
   patchLayerSpec,
   removeLayers,
   replaceLayers,
@@ -13,7 +14,6 @@ import {
   sourceUrls,
   upsertLayer,
   viewKey,
-  withExposure,
   type LayerSpec,
   type ViewState,
 } from '../src/index.js';
@@ -54,18 +54,28 @@ describe('layer list edits', () => {
     expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate cells']);
     expect(JSON.stringify(cur)).toBe(frozen);
   });
-  it('an old link: `hwseg ...` result layers are still the app layers, and a new run replaces them with `allineate ...`', () => {
-    const old: LayerSpec = { type: 'segmentation', name: 'hwseg tissue / white-matter segmentation' };
-    expect(isHwLayer(old.name)).toBe(true);
-    expect(isHwLayer('hwseg detections')).toBe(true);
-    expect(isHwLayer('hwsegment notes')).toBe(false);
+  it('`allineate ...` layers are the results of the app, and a new run replaces them', () => {
+    const before: LayerSpec = { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' };
+    expect(isHwLayer(before.name)).toBe(true);
+    expect(isHwLayer('allineate detections')).toBe(true);
+    expect(isHwLayer('allineated notes')).toBe(false);
     expect(isHwLayer('my allineate notes')).toBe(false);
-    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, old, mine] };
+    const s: ViewState = { position: [1, 2, 3], crossSectionScale: 2, layout: 'xy', layers: [image, before, mine] };
     expect(viewKey(s, isHwLayer)).toBe(viewKey({ ...s, layers: [image, mine] }, isHwLayer));
     const out = replaceLayers(s.layers!, (l) => isHwLayer(l.name), [
       { type: 'segmentation', name: 'allineate tissue / white-matter segmentation' },
     ]);
     expect(out.map((l) => l.name)).toEqual(['strip', 'my notes', 'allineate tissue / white-matter segmentation']);
+  });
+  it('the name of a result that covers only part of the view says so, once, and stops saying it when a run covered all (#421)', () => {
+    const cells: LayerSpec = { type: 'segmentation', name: 'allineate cell segmentation' };
+    const marked = markPart([image, cells], (l) => (l === cells ? true : null));
+    expect(marked.map((l) => l.name)).toEqual(['strip', 'allineate cell segmentation (part of the view)']);
+    expect(marked[0]).toBe(image);
+    expect(isHwLayer(marked[1]!.name)).toBe(true);
+    expect(markPart(marked, (l) => l.type === 'segmentation')).toEqual([image, marked[1]]);
+    expect(markPart(marked, () => null)).toEqual(marked);
+    expect(markPart(marked, () => false)).toEqual([image, cells]);
   });
   it('upsert replaces a layer of the same name and puts it last; remove by name or predicate', () => {
     const out = upsertLayer([image, mine, det], { ...mine, annotationColor: '#fff' });
@@ -73,15 +83,6 @@ describe('layer list edits', () => {
     expect(out[2]!.annotationColor).toBe('#fff');
     expect(removeLayers(out, 'my notes').map((l) => l.name)).toEqual(['strip', 'allineate detections']);
     expect(removeLayers(out, (l) => l.type === 'annotation').map((l) => l.name)).toEqual(['strip']);
-  });
-  it('exposure goes on the first image layer, only when its shader has our sliders', () => {
-    const rec = { lo: 4.12345, hi: 8.98765, gamma: 0.7777 };
-    const out = withExposure([image, { ...image, name: 'second' }], rec);
-    expect(out[0]!.shaderControls).toEqual({ lo: 4.12, hi: 8.99, gamma: 0.78 });
-    expect(out[1]!.shaderControls).toBeUndefined();
-    expect(withExposure([{ ...image, shader: 'void main(){}' }], rec)[0]!.shaderControls).toBeUndefined();
-    expect(withExposure([image], null)).toEqual([image]);
-    expect(image.shaderControls).toBeUndefined();
   });
   it('segmentation layer defaults', () => {
     expect(segLayer('allineate x', 'precomputed://u', 0.4, { segmentColors: { 1: '#fff' } })).toEqual({
@@ -124,7 +125,7 @@ describe('layer list edits', () => {
     const m = restampSegSources([multi, a], 'k4');
     expect([m.n, m.layers[0]]).toEqual([1, multi]); // left alone, and not counted as restamped
     const T = 'f'.repeat(32); // URLs with a page token (issue #73)
-    const t = segLayer('hwseg t', `precomputed://http://h/virtual/${T}/seg/TTT.s1`, 0.5);
+    const t = segLayer('allineate t', `precomputed://http://h/virtual/${T}/seg/TTT.s1`, 0.5);
     expect(layerSourceUrl(restampSegSources([t], 'k5', 'TTT').layers[0]!)).toBe(`precomputed://http://h/virtual/${T}/seg/TTT.k5`);
   });
 });

@@ -1,6 +1,6 @@
-"""Reference values for the web app's even illumination (packages/core/test/illumination.test.ts), from hwseg.illumination.
+"""Reference values for the web app's even illumination (packages/core/test/illumination.test.ts), from allineate.illumination.
 
-    python scripts/illumination_parity_golden.py [demo/illumination/<file>.json ...]
+    python scripts/illumination_parity_golden.py [datasets/000108/illumination/<file>.json ...]
 
 For each file: boxes at levels 5, 3 and 1 with made-up counts (the test makes the same ones), in the middle of a strip, at its
 two edges in y and across an overlap; the depths cover both faces of the slab. ``blend`` is the app's cross-fade of strips."""
@@ -12,7 +12,7 @@ import sys
 
 import numpy as np
 
-from hwseg import illumination as IL
+from allineate import illumination as IL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "packages", "core", "test", "fixtures", "illumination.json")
@@ -28,7 +28,7 @@ def counts(strip, box):
 
 
 def blend(parts, n, sy):
-    """The app's cross-fade (Slab.crop in demo/zarr.js) of [(corrected counts, first strip row)], strips of n rows."""
+    """The app's cross-fade (Slab.crop in packages/app/site/zarr.js) of [(corrected counts, first strip row)], strips of n rows."""
     fe = max(2, np.floor(780 / sy + 0.5))
     num = den = 0.0
     for v, y0 in parts:
@@ -78,6 +78,6 @@ def main(files):
 
 
 if __name__ == "__main__":
-    d = os.path.join(HERE, "..", "demo", "illumination")
+    d = os.path.join(HERE, "..", "datasets", "000108", "illumination")
     main(sys.argv[1:] or [os.path.join(d, k + ".json") for k in ("MITU01_20210721h22m29s00_128_YO", "MITU01_20210822h18m19s32_42_LEC",
                                                                  "MITU01h3_20220219h16m37s36_12_NN")])

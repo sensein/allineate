@@ -1,6 +1,6 @@
 // The controls for aligning two images that are open together (issue #242): one line that says the next step, the tools, and the pairs with
 // how far each is off. They drive align3d-views.ts in the Neuroglancer page. createElement and textContent only.
-import type { FitKind, HandAlign, HandFit, VolumeInfo } from '@hwseg/core';
+import type { FitKind, HandAlign, HandFit, VolumeInfo } from '@allineate/core';
 import { h, isTyping } from '../modes/dom.js';
 import type { Align3dInfo, Align3dStart, installAlign3d } from './align3d-views.js';
 
@@ -138,11 +138,14 @@ export function installAlign3dBar(o: Align3dBarOptions) {
     refresh();
   }
   async function finish(): Promise<void> {
-    const hand = now()?.result();
+    const v = now();
+    const hand = v?.result();
     if (!hand) return;
+    const { changed } = v!.info()!;
     const i = target;
     stop();
-    await o.apply(i, hand);
+    // the image lies there already: laid again, it would count as work that is not saved
+    if (changed) await o.apply(i, hand);
   }
   for (const type of ['keydown', 'keyup'] as const)
     doc.defaultView!.addEventListener(

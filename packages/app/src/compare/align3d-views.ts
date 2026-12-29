@@ -22,7 +22,7 @@ import {
   type SlicePanelLike,
   type ViewerCore,
   type VolumeInfo,
-} from '@hwseg/core';
+} from '@allineate/core';
 import { scaleBar } from './arrangement.js';
 import { movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match, type Side } from './match.js';
 import { panelView } from '../structures/overlay.js';
@@ -344,9 +344,9 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
       let plane: HTMLInputElement | null = null;
       if (!flat(side)) {
         plane = el('input');
-        Object.assign(plane, { type: 'range', min: '1', title: 'The plane of this view' });
+        Object.assign(plane, { type: 'range', min: '0', title: 'The plane of this view' });
         plane.setAttribute('aria-label', `Plane of ${w!.names[side]}`);
-        plane.oninput = () => toPlane(side, +plane!.value - 1);
+        plane.oninput = () => toPlane(side, +plane!.value);
         const step = (by: number, text: string, title: string) => {
           const b = el('button', 'al3-step', text);
           Object.assign(b, { type: 'button', title });
@@ -523,7 +523,10 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
       if (e.type !== 'keydown') return false;
       if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) api.undo();
       else if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      else if ((k === 'delete' || k === 'backspace') && w.picked !== null) api.remove();
+      else if (k === 'delete' || k === 'backspace') {
+        // never on to the drawing tools: they would delete the shape that is chosen there
+        if (w.picked !== null) api.remove();
+      }
       // letters are the keys of tools and of the viewer: a layer or a plane must not change here
       else return /^[a-z0-9]$/.test(k);
       return true;
@@ -692,7 +695,7 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
       Object.assign(h.head.style, { left: `${q.left}px`, top: `${q.r.top - HEAD}px`, width: `${q.v.width}px` });
       if (h.plane) {
         const p = planeOf(side);
-        Object.assign(h.plane, { max: String(p.n), value: String(p.at + 1) });
+        Object.assign(h.plane, { max: String(p.n - 1), value: String(p.at) });
       }
       const c = w.cuts[w.joined ? 'other' : side];
       h.head.querySelectorAll<HTMLElement>('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cut === c)));

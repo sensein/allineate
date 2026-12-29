@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Zoom and content survey of the snapshot bank (issue #9).
 
-  python scripts/zoom_survey.py stats     --bank $HWSEG_WORK/snapshot-bank/v1 --out $OUT [--workers 8]
-  python scripts/zoom_survey.py summarize --out $OUT [--figs docs/survey/figs]
+  python scripts/zoom_survey.py stats     --bank $ALLINEATE_WORK/snapshot-bank/v1 --out $OUT [--workers 8]
+  python scripts/zoom_survey.py summarize --out $OUT [--figs DIR]
 
-`stats` computes per-view statistics (hwseg.zoomstats.view_stats) for every view in the bank and writes
+`stats` computes per-view statistics (allineate.zoomstats.view_stats) for every view in the bank and writes
 per_view.csv.gz. `summarize` keeps model-facing choices on the train split only (assert_train_only), summarises per
 stain group x level x tissue with acquisition-level bootstrap CIs, runs a cheap view-level probe of normalisation and
 scale conditioning, reports the held-out sets separately, and writes summary.json plus small figures.
@@ -24,8 +24,8 @@ from multiprocessing import Pool
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
-from hwseg import snapshot as S  # noqa: E402
-from hwseg import zoomstats as Z  # noqa: E402
+from allineate import snapshot as S  # noqa: E402
+from allineate import zoomstats as Z  # noqa: E402
 
 MAIN = ("YO", "NN", "LEC")
 KEEP = ("view_id", "split", "subject", "donor", "stain", "sample", "acquisition", "level", "voxel_z_um", "voxel_y_um",

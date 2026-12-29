@@ -1,7 +1,7 @@
 """Fail on personal paths, cluster host names and PI partitions in tracked files (security review F13, issues #78, #100).
 
 The repository is public, so committed files must not name a cluster user's directories or a compute node. Write
-`$HWSEG_WORK/...` or a placeholder (`<scratch>/...`, `/orcd/scratch/<pi>/<nnn>/<you>/...`) instead, and name the GPU type,
+`$ALLINEATE_WORK/...` or a placeholder (`<scratch>/...`, `/orcd/scratch/<pi>/<nnn>/<you>/...`) instead, and name the GPU type,
 not the node. What is flagged:
 
 * cluster paths under /orcd/ unless every directory before the first placeholder is a generic storage name (scratch,
@@ -12,7 +12,7 @@ not the node. What is flagged:
 * compute and login node names: "node" or "login" followed by three to five digits, also as a Slurm node list
   ("node[" then digits);
 * a PI's own Slurm partition, `pi_<user name>`, where a partition is named (`-p`, `--partition`, `SLURM_JOB_PARTITION`,
-  `"partition":`, `PARTITIONS=`): write `pi_<name>`, or `pi_*` as run records do (src/hwseg/slurm.py);
+  `"partition":`, `PARTITIONS=`): write `pi_<name>`, or `pi_*` as run records do (src/allineate/slurm.py);
 * user names from a private list, as whole words in any case, when a list is given: PERSONAL_NAMES (names separated by
   commas, semicolons or new lines) and PERSONAL_NAMES_FILE (a file, one name per line, `#` starts a comment). Entries
   shorter than three characters are ignored. A finding names the entry's number in the list, never the name, since CI
@@ -282,7 +282,7 @@ def main(argv=None):
     scanned, findings = scan_files(a.files or tracked_files(a.root), a.root)
     if findings:
         print("\n".join(findings))
-        print(f"{len(findings)} personal path(s), node name(s), PI partition(s) or listed name(s): write $HWSEG_WORK/... "
+        print(f"{len(findings)} personal path(s), node name(s), PI partition(s) or listed name(s): write $ALLINEATE_WORK/... "
               "or a placeholder such as <scratch>, name the GPU type instead of the node, write pi_* for a PI partition, "
               "and drop the listed name", file=sys.stderr)
         return 1

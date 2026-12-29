@@ -1,0 +1,34 @@
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { parseEntries } from '../src/entries.js';
+import { samplesOf, slabsOfEntries, parseCatalog } from '../src/modes/catalog.js';
+import { alongTheCut, findSamples, meaningsIn, wordsOf } from '../src/open-cards.js';
+
+const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../datasets/${f}`, import.meta.url), 'utf8'));
+const row = (sub: string, sample: string, stain: string) => ({ sub, sample, stain, sessions: ['s1'], strips: 2, bytes: 1 });
+const slabs = samplesOf(parseCatalog({ slabs: ['133', '33', '3'].flatMap((n) => [row('A', n, 'YO'), row('A', n, 'NN')]) }).slabs);
+
+describe('the cards of "Open an image"', () => {
+  it('a slab is one card with its stains', () => {
+    expect(slabs.map(wordsOf)).toEqual(['3', '33', '133'].map((n) => ({ name: `Slab ${n}`, has: 'YO · NN' })));
+  });
+  it('finds a number, the exact one first, and every word', () => {
+    expect(findSamples(slabs, '33').map((s) => s.sample)).toEqual(['33', '133']);
+    expect(findSamples(slabs, ' slab  33 ').map((s) => s.sample)[0]).toBe('33');
+    expect(findSamples(slabs, 'nn 133').map((s) => s.sample)).toEqual(['133']);
+    expect(findSamples(slabs, 'lec')).toEqual([]);
+    expect(findSamples(slabs, '')).toHaveLength(3);
+  });
+  it('the sections of the site stand along the cut, and their contrasts have words', () => {
+    const { entries } = parseEntries(read('collections/001762.json'), '001762');
+    const l = alongTheCut(samplesOf(slabsOfEntries(entries)));
+    expect(l.slice(0, 4).map((s) => wordsOf(s).name)).toEqual(['Section c09s01', 'Section c19s01', 'Section c09s02', 'Section c19s02']);
+    const m = meaningsIn(read('collections/index.json'), '001762');
+    expect(m.get('DF')).toBe('dark field');
+    expect(findSamples(l, 'dark field', m).every((s) => s.stains.some((x) => x.stain === 'DF'))).toBe(true);
+    expect(meaningsIn({ datasets: [null, { id: 'x', contrasts: [null, { id: 1 }] }] }, 'x').size).toBe(0);
+  });
+  it('samples without a stated place keep their order', () => {
+    expect(alongTheCut(slabs).map((s) => s.sample)).toEqual(['3', '33', '133']);
+  });
+});

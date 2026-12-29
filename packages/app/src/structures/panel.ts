@@ -3,7 +3,10 @@
 // All text of a set is put in as text. Nothing is sent anywhere; the answers are in this browser until the person saves the file.
 import type { ShapeLabel } from '../../../annotate/src/trace.js';
 import { setCamera, setLayersVisible, setLayout, type NgLayoutViewerLike } from '../../../core/src/layout.js';
+import { copyInClick } from '../clipboard.js';
 import { byId, download, h } from '../modes/dom.js';
+import { GUEST_KEY, OPEN_KEY, reviewAsked } from '../modes/first.js';
+import { blocksAround, type Box3, type SliceViewLike } from './around.js';
 import { boxOf, createOverlay, onPlane, thickness, type DrawnShape, type Overlay, type OverlayViewer } from './overlay.js';
 import {
   AXES,
@@ -53,6 +56,8 @@ import {
   lastReview,
   reviewKey,
   setOf,
+  storeIsSlow,
+  StoreSlow,
   tidyReviews,
   type KeptReview,
 } from './store.js';
@@ -76,9 +81,12 @@ export interface ReviewShell {
   readonly imageShown?: string | null;
   /** where the strips of the slab on screen lie (set.ts, otherPlaces); null while that is not known */
   readonly stripPlaces?: string | null;
-  toggleEven?(): void;
+  /** the strips of the slab at the places in the files, or at the corrected ones */
+  toggleFilesPlaces?(): void;
   /** the slab on screen as a set names one; null while it is not there */
   readonly openedSlab?: OpenedSlab | null;
+  /** a dropped file that is a label or project file: loaded as on the other pages (#357); false: it is not one */
+  takeFile?(f: File): Promise<boolean>;
 }
 interface CoreLike {
   viewer: NgLayoutViewerLike & OverlayViewer;
@@ -125,9 +133,8 @@ export interface StructuresApi {
   readonly state: { set: ReviewSet | null; sha256: string; answers: Answers | null; chosen: string | null; ready: boolean };
 }
 
-const OPEN_KEY = 'hw-review-set';
-/** this tab was opened with a review link */
-const GUEST_KEY = 'hw-review-guest';
+/** whose answers this tab holds (reviewKey): a reload goes on with them, also when somebody else answered in another tab since */
+const WHO_KEY = 'hw-review-who';
 const LAYOUT_OF: Record<Axis, string> = { z: 'xy', y: 'xz', x: 'yz' };
 /** the axis that runs down the screen in each cut (Neuroglancer: x-y has y, x-z has z, y-z has y) */
 const DOWN: Record<Axis, Axis> = { z: 'y', y: 'z', x: 'y' };
@@ -179,6 +186,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   let goes = 0; // only the latest choice may move the view
   let saved = true; // the answers are in a file
   let kept = true; // this browser keeps them
+  let slow = false; // if not: only because its store did not answer in time
   let outlinesOn = true;
   const switchedOff = new Set<string>();
   let others = true;
@@ -197,7 +205,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const s = byIdOf(chosen);
     return s ? otherPlaces(imageOf(s), shell.stripPlaces ?? null) : null;
   };
-  /** the picture was waited for with the strips at other places: the switch for even illumination moved them */
+  /** the picture was waited for with the strips at other places: the switch for them moved them */
   let placesWere = '';
   let looking = false; // on the way to a structure: its picture is waited for at the end
   const moved = () => !!shell.stripPlaces && shell.stripPlaces !== placesWere;
@@ -253,6 +261,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const save = h('button', { type: 'button', id: 'hw-set-save', onclick: () => void saveFile() }, 'Save my answers');
   const saveNote = h('p', { className: 'note', id: 'hw-set-kept' });
   const list = h('div', { id: 'hw-set-list' });
+  /** the answer to a button of "More": the note about the answers is written again at any time, and would take its place */
+  const moreSay = h('p', { className: 'note', id: 'hw-set-more-say', role: 'status' });
   const more = h(
     'details',
     { className: 'hw-sec' },
@@ -260,7 +270,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     h('button', { type: 'button', id: 'hw-set-about', onclick: () => showCard('start') }, 'About this review'),
     h('button', { type: 'button', id: 'hw-set-link', onclick: () => void copySet() }, 'Copy a link to this set'),
     h('button', { type: 'button', id: 'hw-set-load', onclick: () => answersFile.click() }, 'Load answers from a file'),
-    h('button', { type: 'button', id: 'hw-set-close', onclick: () => close() }, 'Close this review'),
+    h('button', { type: 'button', id: 'hw-set-close', onclick: () => void close() }, 'Close this review'),
+    moreSay,
   );
   let answersSaid = '';
   const answersFile = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'hw-set-answers' });
@@ -268,6 +279,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const f = answersFile.files?.[0];
     answersFile.value = '';
     if (!f || !set) return;
+    moreSay.textContent = '';
     try {
       const a = readAnswers(await f.text(), set, sha);
       await settleName();
@@ -283,7 +295,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ] as [string, string][]);
       }
       if (!answers || how === null || how === 'no') return;
-      if (how === 'theirs') await become(theirs);
+      if (how === 'theirs' && !(await become(theirs))) return;
       const before = Object.keys(answers.by).length;
       const NONE = 'not named';
       answers =
@@ -297,7 +309,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       await keep();
       render();
     } catch (e) {
-      saveNote.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
+      moreSay.textContent = `The answers could not be loaded: ${e instanceof Error ? e.message : e}.`;
     }
   };
   const left = h(
@@ -393,6 +405,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     maxLength: 4000,
     placeholder: 'For example: more likely the putamen, because ...',
   });
+  const commentLabel = h('label', { htmlFor: 'hw-set-comment' });
   const back = h('button', { type: 'button', id: 'hw-set-prev', onclick: () => step(-1) }, '‹ Back ', h('kbd', {}, 'K'));
   const next = h('button', { type: 'button', id: 'hw-set-next', onclick: () => goNext() }, 'Next › ', h('kbd', {}, '⏎'));
   const maker = h('p', { className: 'note', id: 'hw-set-maker' });
@@ -420,7 +433,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     rule,
     outlineRow,
     unsure,
-    h('label', { htmlFor: 'hw-set-comment' }, 'Comment (optional; Esc leaves it)'),
+    commentLabel,
     comment,
     h('div', { className: 'hw-row' }, back, next),
     notes,
@@ -428,15 +441,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
 
   // ------------------------------------------------------------ below: moving in the image
   const stains = h('div', { className: 'hw-seg', id: 'hw-set-stains', role: 'group', 'aria-label': 'Stain' });
-  const slider = (id: string, label: string, min: string, max: string, value: string, hint: string, f: (v: number) => void) => {
-    const i = h('input', { type: 'range', id, min, max, step: '0.01', value, title: hint, 'aria-label': label });
-    i.oninput = () => f(+i.value);
-    return h('label', { className: 'hw-slide', title: hint }, label, i);
-  };
-  const look = { brightness: 0, contrast: 1 };
-  const applyLook = () => {
-    for (const c of shell.current?.channels ?? []) o.core()?.patchLayer?.(c.layer, { shaderControls: { ...controlsOf(c.layer), ...look } });
-  };
   const controlsOf = (name: string): Record<string, unknown> => {
     const l = (
       o.core()?.viewer.layerManager?.managedLayers.find((m) => m.name === name) as
@@ -444,13 +448,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     )?.layer;
     return (l?.shaderControlState?.toJSON() as Record<string, unknown> | undefined) ?? {};
   };
-  const lookRow = h(
-    'details',
-    { id: 'hw-set-look' },
-    h('summary', {}, 'Brightness'),
-    slider('hw-set-bright', 'Bright', '-0.5', '0.5', '0', 'Brightness of the image', (v) => ((look.brightness = v), applyLook())),
-    slider('hw-set-contrast', 'Contrast', '0.3', '3', '1', 'Contrast of the image', (v) => ((look.contrast = v), applyLook())),
-  );
   const planeText = h('span', { id: 'hw-set-plane', className: 'hw-num' });
   const planeAt = h('input', { type: 'range', id: 'hw-set-plane-at', step: '1', 'aria-label': 'Plane' });
   planeAt.oninput = () => toPlane(+planeAt.value + 0.5);
@@ -516,7 +513,6 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     zooms,
     planes,
     cuts,
-    lookRow,
     loading,
   );
 
@@ -556,10 +552,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const n = Object.keys(answers.by).length;
       const theirs = samePerson(was, to) || !to ? undefined : await keptReview(reviewKey(sha, to));
       if (samePerson(was, to) || (!was && !theirs)) await rename(to);
-      else if (!n) {
-        await become(to);
-        moved_ = true;
-      } else {
+      else if (!n) moved_ = await become(to);
+      else {
         const how = !to
           ? 'stay'
           : await ask(
@@ -570,10 +564,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
                 ['same', was ? `Same person: change the name to ${to}` : `They are of ${to}`],
               ],
             );
-        if (how === 'new') {
-          await become(to);
-          moved_ = true;
-        } else if (how === 'same') await rename(to);
+        if (how === 'new') moved_ = await become(to);
+        else if (how === 'same') await rename(to);
         else reviewer.value = answers?.reviewer ?? was;
       }
     }
@@ -593,15 +585,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     await keep();
     if (kept && old !== reviewKey(sha, to)) await dropReview(old).catch(() => {});
   }
-  /** on to the answers of another person; those of this one stay in this browser */
-  async function become(to: string) {
-    if (!set || !answers) return;
+  /** On to the answers of another person; those of this one stay in this browser. False: the person did not want to lose what is not kept. */
+  async function become(to: string): Promise<boolean> {
+    if (!set || !answers) return false;
     flush();
+    await keep();
     if (!mayDrop()) {
       reviewer.value = answers.reviewer;
-      return;
+      return false;
     }
-    await keep();
     const old = await keptReview(reviewKey(sha, to));
     let next_ = newAnswers(now(), to);
     let saved_ = true;
@@ -623,6 +615,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     } else startText();
     render();
     void choose(firstId());
+    return true;
   }
   const cardBody = h('div', { className: 'hw-card-body' });
   const card = h('div', { id: 'hw-set-card', hidden: true, role: 'dialog', 'aria-label': 'About this review' }, cardBody);
@@ -688,9 +681,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         { className: 'hw-keys' },
         ...(window.matchMedia('(pointer: coarse)').matches
           ? ([
-              ['Two fingers', 'move and zoom the image'],
-              ['One finger', 'up and down: go through the planes'],
-              ['Buttons', 'under the image: stains, outlines, zoom'],
+              ['One finger', 'moves the image'],
+              ['Two fingers', 'zoom, down to single cells'],
+              ['Under the image', 'the planes, stains, outlines and zoom'],
             ] as const)
           : ([
               ['Drag', 'move the image'],
@@ -747,16 +740,21 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
   /** answers that nothing keeps are not dropped without a question */
   const mayDrop = (): boolean => {
-    const n = set && answers && !kept && !saved ? Object.keys(answers.by).length : 0;
+    const all = set && answers && !kept && !saved ? Object.keys(answers.by) : [];
+    const last = all.filter((id) => pendingIds.has(id)); // the others were kept before
+    const what =
+      last.length && last.length < all.length
+        ? `This browser did not keep your last answers (${last.map((id) => byIdOf(id)?.label.text ?? id).join(', ')}), and they`
+        : `This browser keeps nothing, and ${all.length} answers`;
     return (
-      !n ||
-      window.confirm(
-        `This browser keeps nothing, and ${n} answers are not in a file yet. Go on without them?\n\nCancel, and press "Save my answers" to keep them.`,
-      )
+      !all.length ||
+      window.confirm(`${what} are not in a file yet. Go on without them?\n\nCancel, and press "Save my answers" to keep them.`)
     );
   };
   window.addEventListener('beforeunload', (e) => {
-    if (!set || !answers || kept || saved || !Object.keys(answers.by).length) return;
+    flush();
+    if (!set || !answers || saved || !Object.keys(answers.by).length) return;
+    if (kept && (noted || !pendingIds.size)) return;
     e.preventDefault();
     e.returnValue = true;
   });
@@ -776,10 +774,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       complain([e instanceof Error ? e.message : String(e)]);
     }
   }
+  const SLOW = 'This browser is slow to find the review. Load the page again in a moment, before you start over.';
   async function openKept(sum: string, who: string) {
     const text = await keptSet(sum);
     if (text === undefined)
-      return complain(['This browser does not hold the set any more. Open its file again: your answers are still here.']);
+      return complain([
+        storeIsSlow() ? SLOW : 'This browser does not hold the set any more. Open its file again: your answers are still here.',
+      ]);
     if (await openText(text, sum, who)) address(null);
   }
   async function openText(text: string, sum?: string, who?: string): Promise<boolean> {
@@ -790,10 +791,17 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     }
     flush();
     clearTerm();
+    await writing; // the browser may have become full just now
     if (!mayDrop()) return false;
-    await writing;
     const hash = sum ?? (await sha256Of(text));
-    const old = who ? await keptReview(who) : await lastReview(hash);
+    let mine = who;
+    try {
+      const here = sessionStorage.getItem(WHO_KEY);
+      if (here?.startsWith(reviewKey(hash, ''))) mine ??= here;
+    } catch {
+      /* private mode */
+    }
+    const old = (mine ? await keptReview(mine) : undefined) ?? (who ? undefined : await lastReview(hash));
     goes++;
     card.hidden = true; // the first screen of the set before must not start this one
     [set, sha] = [read, hash];
@@ -834,7 +842,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     started = false;
     ready = picture = false;
     windowsOf = '';
-    answersSaid = '';
+    answersSaid = moreSay.textContent = '';
     switchedOff.clear();
     entrySay.textContent = '';
     try {
@@ -877,13 +885,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const NOTE = 'hw-review-note:';
   const tab = Math.random().toString(36).slice(2, 10);
   const pendingIds = new Set<string>();
+  let noted = true; // the last note was written: a page that goes now loses nothing
   function note() {
     if (!set || !answers) return;
     const by = Object.fromEntries([...pendingIds].filter((id) => answers!.by[id]).map((id) => [id, answers!.by[id]!]));
     try {
       localStorage.setItem(`${NOTE}${sha}:${tab}`, exportAnswers(set, sha, { ...answers, by }, now()));
+      noted = true;
     } catch {
-      /* private mode or full: the store is still there */
+      noted = false; // private mode or full: the store is still there
     }
   }
   const dropNote = (k: string) => {
@@ -900,6 +910,30 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return [];
     }
   };
+  const noteAt = (k: string): string => {
+    try {
+      return localStorage.getItem(k) ?? '';
+    } catch {
+      return '';
+    }
+  };
+  /** What other tabs of this person noted and did not bring into the store: a tab that is closed right after a letter has no time for that. */
+  function takeNotes(): [string, string][] {
+    const read: [string, string][] = [];
+    for (const k of noteKeys(sha)) {
+      if (k === `${NOTE}${sha}:${tab}`) continue;
+      try {
+        const text = noteAt(k);
+        const a = readAnswers(text, set!, sha);
+        if (!answers || !samePerson(a.reviewer, answers.reviewer)) continue;
+        answers = mergeAnswers(answers, a);
+        read.push([k, text]);
+      } catch {
+        /* not a note that can be read */
+      }
+    }
+    return read;
+  }
   const keptAs = (id: string, of: ReviewSet, a: Answers, saved_: boolean, at: number): KeptReview => {
     const p = progress(of, a, showing);
     return {
@@ -929,12 +963,22 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (!set || !answers) return writing;
     const [id, of, who] = [sha, set, reviewKey(sha, answers.reviewer)];
     const same = () => sha === id && !!answers && reviewKey(sha, answers.reviewer) === who;
+    try {
+      sessionStorage.setItem(WHO_KEY, who);
+    } catch {
+      /* private mode */
+    }
     busy = true;
     const write = async () => {
       do {
         more_ = false;
         if (!same()) break;
         const goingIn = new Map<string, Answer | undefined>();
+        const written = () => {
+          if (goingIn.size) windows_?.postMessage(id);
+          for (const [q, a] of goingIn) if (same() && answers?.by[q] === a) pendingIds.delete(q);
+          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
+        };
         try {
           await keepReview(who, (now_): KeptReview | null => {
             if (!same()) return null;
@@ -957,11 +1001,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
             return keptAs(id, of, all, saved, Date.now());
           });
           kept = true;
-          if (goingIn.size) windows_?.postMessage(id);
-          for (const [q, a] of goingIn) if (same() && answers?.by[q] === a) pendingIds.delete(q);
-          if (same() && !pendingIds.size) dropNote(`${NOTE}${id}:${tab}`);
-        } catch {
+          written();
+        } catch (e) {
           kept = false;
+          slow = e instanceof StoreSlow;
+          const late = () => {
+            written();
+            if (!same() || pendingIds.size) return;
+            kept = true;
+            renderSaved();
+            startText(); // earlier answers may have come with it
+          };
+          if (e instanceof StoreSlow) e.done.then(late, () => {});
         }
       } while (more_);
       busy = false;
@@ -979,10 +1030,15 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && set) void keep();
   });
-  function close() {
+  async function close() {
     flush();
     clearTerm();
-    if (!mayDrop()) return;
+    const it = set;
+    if (pendingIds.size) {
+      saveNote.textContent = 'One moment: your last answers are being kept.';
+      await writing;
+    }
+    if (!set || set !== it || !mayDrop()) return;
     goes++;
     quiet(false);
     set = null;
@@ -993,6 +1049,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     overlay = null;
     try {
       sessionStorage.removeItem(OPEN_KEY);
+      sessionStorage.removeItem(WHO_KEY);
       sessionStorage.removeItem(GUEST_KEY);
     } catch {
       /* private mode */
@@ -1007,34 +1064,47 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (await settleName()) return; // another person: there is nothing of theirs to save yet
     if (!set || !answers) return;
     flush();
+    const read = takeNotes();
     await keep(); // with what another tab answered
     if (!set || !answers) return;
+    if (kept) for (const [k, text] of read) if (noteAt(k) === text) dropNote(k);
+    if (read.length) render();
     const who = (answers.reviewer || 'answers').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
     download(`review-${set.id}-${who}-${now().slice(0, 10)}.json`, exportAnswers(set, sha, answers, now(), facts), 'application/json');
     saved = true;
     void keep();
   }
   async function copySet() {
-    const word = await packSet(setText);
+    moreSay.textContent = ''; // the same words again are news too
+    const of = sha;
+    const copy = copyInClick(); // now, in the click, before the set is packed
+    const link = packSet(setText).then((word) =>
+      word ? `${new URL('.', o.base).href}#r=${word}` : Promise.reject(new Error('too large')),
+    );
+    const copied = copy(link);
+    const url = await link.catch(() => '');
     let said = 'This set is too large for a link. Send the file.';
-    if (word) {
-      const url = `${new URL('.', o.base).href}#r=${word}`;
+    if (url) {
       try {
-        await navigator.clipboard.writeText(url);
+        await copied;
         said = `The link is copied (without your answers).${url.length > 8000 ? ' It is long: some mail and chat programs cut it.' : ''}`;
       } catch {
         said = 'The link could not be copied.';
       }
     }
-    saveNote.textContent = said;
+    if (set && sha === of) moreSay.textContent = said;
   }
 
   // ------------------------------------------------------------ the image
   const signText = h('p', { role: 'status' });
   const signBtn = h('button', { type: 'button', id: 'hw-sign-again', onclick: () => tryAgain() }, 'Try again');
   const skipBtn = h('button', { type: 'button', id: 'hw-sign-skip', onclick: () => goNext() }, 'Skip');
-  const evenBtn = h('button', { type: 'button', id: 'hw-sign-even', onclick: () => shell.toggleEven?.() }, 'Switch even illumination');
-  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, evenBtn, signBtn, skipBtn);
+  const placesBtn = h(
+    'button',
+    { type: 'button', id: 'hw-sign-places', onclick: () => shell.toggleFilesPlaces?.() },
+    'Switch the places of the strips',
+  );
+  const sign = h('div', { id: 'hw-set-wait', hidden: true }, signText, placesBtn, signBtn, skipBtn);
   let nothing = false; // no picture for a long time
   let failed = '';
   function tryAgain() {
@@ -1055,7 +1125,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           ? `This is not the image of the set: ${why}. Its structures are left out.`
           : failed || (ready && beside()) || (nothing ? 'There is no picture yet. The connection may be slow.' : 'Loading the picture...');
     sign.hidden = !text;
-    evenBtn.hidden = !ready || !/ Switch /.test(beside() ?? '');
+    placesBtn.hidden = !ready || !/ Switch /.test(beside() ?? '');
     signBtn.hidden = !why && !failed && !nothing;
     skipBtn.hidden = !failed && !nothing;
     if (signText.textContent !== text) signText.textContent = text;
@@ -1068,44 +1138,83 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     spatialScales: Map<number, number>;
     value: ArrayLike<number>;
   }
-  const levelCounts = (): LevelCounts[] => {
+  interface DrawnLayer {
+    renderScaleHistogram?: LevelCounts;
+  }
+  const drawnLayers = (): { layer: DrawnLayer; counts: LevelCounts }[] => {
     const on = new Set((shell.current?.channels ?? []).map((c) => c.layer));
     const all = (o.core()?.viewer.layerManager?.managedLayers ?? []) as unknown as {
       name: string;
       visible: boolean;
-      layer?: { renderLayers?: { renderScaleHistogram?: LevelCounts }[] } | null;
+      layer?: { renderLayers?: DrawnLayer[] } | null;
     }[];
     return all
       .filter((m) => m.visible && on.has(m.name))
-      .flatMap((m) => (m.layer?.renderLayers ?? []).map((p) => p.renderScaleHistogram).filter((q) => !!q));
+      .flatMap((m) => m.layer?.renderLayers ?? [])
+      .flatMap((layer) => (layer.renderScaleHistogram ? [{ layer, counts: layer.renderScaleHistogram }] : []));
   };
   const framesDrawn = (): Map<LevelCounts, number> => {
     try {
-      return new Map(levelCounts().map((q) => [q, q.frameNumber]));
+      return new Map(drawnLayers().map(({ counts: q }) => [q, q.frameNumber]));
     } catch {
       return new Map();
     }
   };
+  /** null when this Neuroglancer does not tell which blocks are in view: then its counts for the whole view decide */
+  const aroundOrNull = (...a: Parameters<typeof blocksAround>) => {
+    try {
+      return blocksAround(...a);
+    } catch {
+      return null;
+    }
+  };
+  /** the chosen structure on its outlined plane, with some room around it, along the axes on display */
+  function aroundIt(): Box3 | null {
+    const s = byIdOf(chosen);
+    const c = o.core();
+    if (!s || !c) return null;
+    const m = madeShape(s);
+    const b = boxOf(outlinesWith(s, m));
+    const names = c.dimensionNames();
+    const min = [-Infinity, -Infinity, -Infinity];
+    const max = [Infinity, Infinity, Infinity];
+    const shown = c.viewer.navigationState?.pose.displayDimensions.value?.displayDimensionIndices ?? [];
+    for (let i = 0; i < 3; i++) {
+      const k = IN_PLANE[m.axis].indexOf(names[shown[i] ?? -1] as Axis);
+      if (k !== 0 && k !== 1) continue;
+      const room = (b.max[k] - b.min[k]) * 0.15;
+      [min[i], max[i]] = [b.min[k] - room, b.max[k] + room];
+    }
+    return { min, max };
+  }
   /**
-   * How sharp the picture is: the voxel size (in the viewer's unit) of the finest level that is there all over the view, null when none is.
+   * How sharp the picture is: the voxel size (in the viewer's unit) of the finest level that is there all around the structure, or all over
+   * the view when the structure is not in it; null when none is.
    * With `before`, only what was drawn after that counts: the frame before belongs to another view.
    */
   function pictureNow(before?: Map<LevelCounts, number>): { voxel: number | null; good(need: number): boolean } {
     const layers: { have: number; asked: number }[] = [];
     try {
-      for (const q of levelCounts()) {
+      const box = aroundIt();
+      const views = [...(o.core()?.viewer.display.panels ?? [])].flatMap((p) =>
+        p.sliceView ? [p.sliceView as unknown as SliceViewLike] : [],
+      );
+      for (const { layer, counts: q } of drawnLayers()) {
         if (!q.spatialScales.size && q.frameNumber < 0) continue; // a layer that draws nothing in a cross-section
         let [have, asked] = [Infinity, Infinity];
-        if (before?.get(q) !== q.frameNumber)
+        if (before?.get(q) !== q.frameNumber) {
+          const near = box ? aroundOrNull(views, layer, box) : null;
+          for (const [voxel, n] of near ?? []) if (n.here && !n.missing) have = Math.min(have, voxel);
           for (const [voxel, row] of q.spatialScales) {
             let [here, missing] = [0, 0];
             for (let k = 0; k < q.numBins; k++) {
               here += q.value[row * q.numBins * 2 + k]!;
               missing += q.value[row * q.numBins * 2 + q.numBins + k]!;
             }
-            if (here && !missing) have = Math.min(have, voxel);
+            if (!near?.size && here && !missing) have = Math.min(have, voxel);
             asked = Math.min(asked, voxel);
           }
+        }
         layers.push({ have, asked });
       }
     } catch {
@@ -1200,12 +1309,22 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       return false;
     }
   };
+  /** the view was moved or changed, and the viewer has not drawn it yet: what is on the screen is still the view before */
+  const stale = (): boolean => {
+    try {
+      const panels = [...(o.core()?.viewer.display.panels ?? [])] as unknown as { sliceView?: { renderingStale?: boolean } }[];
+      return panels.some((p) => p.sliceView?.renderingStale === true);
+    } catch {
+      return true; // the frame is starting
+    }
+  };
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
   async function choose(id: string | null, again = false) {
     const s = byIdOf(id);
     if (!s || !set) return;
     flush();
+    answered = null;
     const me = ++goes;
     const was = byIdOf(chosen);
     if (chosen !== id) {
@@ -1216,11 +1335,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     late = nothing = false;
     failed = '';
     chosen = s.id;
+    if (was !== s) comment.value = answers?.by[s.id]?.comment ?? ''; // also when the cursor is still in it
     const im = imageOf(s);
     ready = ready && !again && !!was && imageOf(was) === im && isShown(im, shell.current);
     if (!ready) picture = false; // opened again: what was on screen before says nothing
     notes.open = false;
-    render();
+    drawNow(); // whatever is pressed: the question names the structure that the answers go to
     (list.querySelector('[aria-current]') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
     if (!showing(im)) return;
     const fail = (e: unknown) => {
@@ -1305,7 +1425,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       const waited = performance.now() - start;
       if (waited > 300 && !right.classList.contains('hw-wait')) render();
       // a view that is the one before is not drawn again
-      const now_ = pictureNow(sharp() || waited > 5000 ? undefined : before);
+      const now_ = pictureNow(!stale() && (sharp() || waited > 5000) ? undefined : before);
       if (now_.good(need)) break;
       if (now_.voxel !== null) coarse ||= performance.now();
       late = !!coarse && performance.now() - coarse > PATIENCE;
@@ -1319,6 +1439,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     nothing = false;
     picture = true;
     render();
+    // who sees the next one for a second or longer writes about that one
+    if (answered) setTimeout(() => me === goes && (answered = null), 1000);
   }
   /** move so that `field` (height and width, in voxels of the two axes of the plane) fits into the first panel */
   function frame(axis: Axis, at: number | null, center: Pair, field: Pair) {
@@ -1363,6 +1485,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const good = (same.length ? same : all).filter((q) => points(q) * 4 >= most || q.axis !== p.axis);
     return (good.length ? good : all).reduce((best, q) => (Math.abs(q.at - at) < Math.abs(best.at - at) ? q : best));
   };
+  /** all outlines of a structure on the plane of this one */
+  const outlinesWith = (s: Structure, m: DrawnShape) =>
+    shapesOf(s).flatMap((q) => (q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : []));
   async function lookAt(what: 'structure' | 'place' | 'all') {
     const s = byIdOf(chosen);
     const c = o.core();
@@ -1385,7 +1510,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     const place = { center: [p.center[0] / u, p.center[1] / v] as Pair, field: [p.field[0] / u, p.field[1] / v] as Pair };
     if (what === 'place' && m.axis === p.axis) return frame(p.axis, m.at, place.center, [place.field[0] * 1.6, place.field[1] * 1.6]);
     // several outlines of one structure can lie on this plane: all of them
-    const box = boxOf(shapesOf(s).flatMap((q) => (q.axis === m.axis && Math.abs(q.at - m.at) < 0.5 ? q.rings : [])));
+    const box = boxOf(outlinesWith(s, m));
     const size: Pair = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
     const mid: Pair = [(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2];
     // room around it, so that the border can be judged; a small thing keeps a part of its surroundings
@@ -1521,11 +1646,18 @@ export function installStructures(o: StructuresOptions): StructuresApi {
       clock += Math.min(t - clockAt, 2000);
     clockAt = t;
   };
-  function put(patch: AnswerPatch) {
+  function put(patch: AnswerPatch, typing = false) {
     const s = byIdOf(chosen);
     if (!s || !answers || !showing(imageOf(s))) return;
+    if (asked !== s) {
+      // the question is about another structure: it is drawn anew. A judgment was about that other one; letters are still in the field
+      drawNow();
+      if (patch.comment === undefined) return;
+    }
     tickClock();
-    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab });
+    const before = patch.comment === undefined ? undefined : commentWas;
+    answered = null; // the person is with this one now
+    answers = answer(answers, s, patch, { now: now(), view: seen(), seconds: clock / 1000, window: tab, typing, before });
     clock = 0;
     saved = false;
     pendingIds.add(s.id);
@@ -1533,7 +1665,8 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     void keep();
   }
   function say(patch: AnswerPatch) {
-    if (!canAnswer()) return;
+    // a name that was picked is about the judgment, not about the picture: it also counts while the next stain loads
+    if (!canAnswer() && (patch.name !== undefined || patch.outline !== undefined)) return;
     put(patch);
     if (!takesName(answers?.by[chosen ?? ''])) clearTerm();
     render();
@@ -1564,14 +1697,22 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     });
     soon();
   }
-  /** to the next one, after the person has seen the answer appear */
+  /**
+   * To the next one, after the person has seen the answer appear. Not in the middle of a press, which is about this one, and not when the person
+   * has begun to write about this one.
+   */
   function soon() {
     const at = chosen;
     // a button that was pressed keeps no focus: Space or Enter on the next structure would press it again
     (right.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null)?.blur();
-    setTimeout(() => {
-      if (chosen === at) goNext();
-    }, 260);
+    const go = () => {
+      if (chosen !== at) return;
+      if (pressed) return void setTimeout(go, 50);
+      if (document.activeElement === comment || document.activeElement === search) return;
+      goNext();
+      if (chosen !== at) answered = at;
+    };
+    setTimeout(go, 260);
   }
   function step(d: number) {
     const ids = showable();
@@ -1580,18 +1721,37 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     if (to) void choose(to);
   }
   let guest = false;
-  let commentFor: string | null = null;
-  comment.oninput = () => {
-    commentFor = chosen;
-    flushComment(); // each letter: a reload loses nothing
+  // A comment is kept with each letter, so that a reload loses nothing. It is finished when the person leaves the field or pauses: only a
+  // finished one is kept among the earlier ones when another window writes over it.
+  const PAUSE = 2000;
+  /**
+   * The structure that the page has just left by itself, until the next one is really there. Who clicks the comment by then wants to say something
+   * about this one and was a moment too late: the page goes back to it (#436).
+   */
+  let answered: string | null = null;
+  comment.onfocus = () => {
+    if (answered && !nothing && !failed) void choose(answered);
   };
-  function flushComment() {
+  let commentFor: string | null = null;
+  let commentWas: Answer | undefined; // what was there before the first of these letters
+  let pausing = 0;
+  comment.oninput = () => {
+    if (commentFor !== chosen) commentWas = answers?.by[chosen ?? ''];
+    commentFor = chosen;
+    takeComment(true);
+    clearTimeout(pausing);
+    pausing = window.setTimeout(flushComment, PAUSE);
+  };
+  const flushComment = () => takeComment(false);
+  function takeComment(typing: boolean) {
     if (commentFor === null || commentFor !== chosen || !answers) return;
-    commentFor = null;
-    const text = comment.value.trim();
-    if (text !== (answers.by[chosen]?.comment ?? '')) {
-      put({ comment: text });
+    if (!typing) {
+      clearTimeout(pausing);
+      commentFor = null;
     }
+    const text = comment.value.trim();
+    const was = answers.by[chosen];
+    if (text !== (was?.comment ?? '') || (!typing && was?.comment_open)) put({ comment: text }, typing);
   }
   /** what is typed and not taken over yet: the comment, and a name that was not picked in the list */
   function flush() {
@@ -1701,8 +1861,66 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     ].filter(Boolean);
     return parts.length ? [parts.join(', '), a.name === 'wrong' || a.outline === 'off' ? 'no' : 'unsure'] : ['right', 'yes'];
   };
+  // Nothing is drawn while a button is pressed: the press also leaves the field the person typed in, and if that moved what is under the
+  // pointer, the click would go nowhere, and the next text to the structure before. What is owed is drawn after the click.
+  // The press ends where it is let go. Over the image that is another frame, and the page would not hear of it: until then the frame gets no
+  // part of the mouse (hw-pressing in modes.css).
+  let [pressed, owed] = [false, false];
+  const press = (on: boolean) => document.body.classList.toggle('hw-pressing', (pressed = on));
+  const held = (): boolean => pressed && (owed = true);
+  /** the structure that the question names, and what it named when the last press began: answers are only about that one */
+  let asked: Structure | null = null;
+  let begunOn: { asked: Structure | null; on: Element | null; till: number } | null = null;
+  /** no more waiting for the press: a key, or another structure */
+  const drawNow = () => {
+    press(false);
+    owed = false;
+    render();
+  };
+  const letGo = () => {
+    if (!pressed) return;
+    press(false);
+    // the click comes right after this, and may choose another structure
+    if (owed) setTimeout(() => !pressed && ((owed = false), set && render()));
+  };
+  // (not while a slider is dragged: what it shows follows it; and not for the right button, which no click follows and whose release a menu can keep)
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const at = e.target as HTMLElement;
+      const own = [left, right, below, card, sign].some((box) => box.contains(at));
+      begunOn = set && { asked, on: own ? at.closest('button') : null, till: Infinity };
+      press(!!set && e.button === 0 && !at.matches('input[type="range"]'));
+    },
+    true,
+  );
+  for (const k of ['pointerup', 'pointercancel', 'contextmenu'])
+    window.addEventListener(
+      k,
+      (e) => {
+        letGo();
+        if (!begunOn) return;
+        const { on } = begunOn;
+        begunOn.till = e.timeStamp + 500; // the click comes right after it
+        // let go beside the button: it keeps no focus, or Space would press it (see the clicks above)
+        setTimeout(() => on && document.activeElement === on && (on as HTMLElement).blur());
+      },
+      true,
+    );
+  // a press that began on the structure before (a key was pressed in between) says nothing about this one
+  right.addEventListener(
+    'click',
+    (e) => {
+      if (!e.detail || !begunOn || e.timeStamp > begunOn.till || begunOn.asked === asked) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
+  window.addEventListener('pointermove', (e) => !e.buttons && letGo(), true); // the button was let go outside of the window
+  window.addEventListener('blur', letGo);
   function renderSaved() {
-    if (!answers) return;
+    if (!answers || held()) return;
     save.classList.toggle('hw-main', !saved);
     saveNote.textContent = kept
       ? saved
@@ -1710,7 +1928,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
           ? 'Your answers are in the saved file, and in this browser.'
           : 'Your answers will be kept in this browser.'
         : 'Your answers are kept in this browser. Save the file to send them.'
-      : 'This browser keeps nothing. Save the file before you close the page.';
+      : slow
+        ? 'This browser is slow to keep your answers, and earlier ones may still come. Save the file before you close the page.'
+        : 'This browser keeps nothing. Save the file before you close the page.';
     if (answersSaid) saveNote.textContent = `${answersSaid} ${saveNote.textContent}`;
     saveNote.classList.toggle('hw-warn', !kept);
   }
@@ -1767,7 +1987,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     rows = { of: `${sha} ${refused.size}`, by };
   }
   function renderList() {
-    if (!set || !answers) return;
+    if (!set || !answers || held()) return;
     if (rows.of !== `${sha} ${refused.size}`) buildList();
     const p = progress(set, answers, showing);
     title.textContent = set.title;
@@ -1776,7 +1996,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     for (const [id, { go, badge: mark, on }] of rows.by) {
       const [text, kind] = badge(answers.by[id]);
       if (mark.textContent !== text) mark.textContent = text;
-      mark.title = answers.by[id]?.from ? `Answered by ${answers.by[id].from}` : '';
+      mark.title = [text, answers.by[id]?.from && `answered by ${answers.by[id].from}`].filter(Boolean).join(', ');
       go.dataset.answer = kind;
       if (id === chosen) go.setAttribute('aria-current', 'true');
       else go.removeAttribute('aria-current');
@@ -1798,10 +2018,12 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   const coverageText = (s: Structure) =>
     s.coverage === 'sample' ? `Only some are outlined${s.coverage_note ? `: ${s.coverage_note}` : ''}` : (s.coverage_note ?? '');
   function renderRight() {
+    if (held()) return;
     renderSign();
     const can = canAnswer();
     const s = byIdOf(chosen);
     right.classList.toggle('hw-wait', !can);
+    asked = s;
     if (!s || !set || !answers) {
       right.classList.add('hw-none');
       return;
@@ -1865,7 +2087,9 @@ export function installStructures(o: StructuresOptions): StructuresApi {
     search.hidden = !!c;
     termSay.hidden = !!c;
     if (document.activeElement !== comment) comment.value = a?.comment ?? '';
-    comment.disabled = !can;
+    commentLabel.textContent = `Comment on "${s.label.text}"${twin ? `, ${twin}` : ''} (optional; Esc leaves it)`;
+    // on also while the picture loads: the letters after a click that does nothing would be answers
+    comment.disabled = !showing(im) && document.activeElement !== comment;
     back.disabled = ids.indexOf(s.id) <= 0;
     // what the maker thought stays away until both questions are answered
     const hid = set.hidden[s.id];
@@ -1885,6 +2109,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
   let belowKey = '';
   function renderBelow() {
+    if (held()) return;
     const s = byIdOf(chosen);
     const v = ready ? overlay?.o.view() : null;
     if (!s || !v) return;
@@ -1917,14 +2142,13 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         ),
       ),
     );
-    lookRow.hidden = !slab;
     cuts.hidden = isFlat();
     for (const [k, b] of cutBtns) b.setAttribute('aria-pressed', String(k === lay));
     planes.hidden = n < 2 || !a;
     [planeAt.max, planeAt.min] = [String(n - 1), '0'];
     if (document.activeElement !== planeAt) planeAt.value = String(z);
     const um = a && !isFlat() && imageOf(s).unit === 'um';
-    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z + 1} of ${n}`;
+    planeText.textContent = um ? `${mm((z + 0.5) * unitOf(a))} of ${mm(n * unitOf(a))}` : `plane ${z} (0–${n - 1})`;
     const level = a === m.axis ? outlinedPlanes(s) : [];
     levels.hidden = level.length < 2;
     const near = level.reduce((best, q, k) => (Math.abs(q - v.mid[m.axis]) < Math.abs(level[best]! - v.mid[m.axis]) ? k : best), 0);
@@ -1947,6 +2171,7 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   function key(e: KeyboardEvent): boolean {
     if (!set) return false;
     if (!card.hidden || settling) return false;
+    if (pressed && (e.key.length === 1 || e.key === 'Enter')) drawNow();
     const k = e.key.toLowerCase();
     // Space and Enter press a button only for a person who went to it with the keyboard
     const at = e.target as HTMLElement | null;
@@ -1980,27 +2205,24 @@ export function installStructures(o: StructuresOptions): StructuresApi {
   }
 
   // ------------------------------------------------------------ what the address asks for
-  const named = /^[a-z0-9-]{1,60}$/.exec(new URLSearchParams(o.search).get('review') ?? '')?.[0] ?? null;
-  const word = /(?:^#|&)r=([A-Za-z0-9_-]+)/.exec(o.hash)?.[1] ?? null;
-  let again: string | null = null;
-  guest = !!(named || word);
+  // the same as the page was drawn from its first paint (modes/first.ts, #367)
+  const { named, word, again, pending, guest: byAddress } = reviewAsked(o.search, o.hash);
+  guest = byAddress;
   try {
-    again = sessionStorage.getItem(OPEN_KEY);
-    if (guest) sessionStorage.setItem(GUEST_KEY, '1');
-    else guest = !!again && !!sessionStorage.getItem(GUEST_KEY);
+    if (named || word) sessionStorage.setItem(GUEST_KEY, '1');
   } catch {
     /* private mode */
   }
-  const other = /(^|[#&])(s|id)=/.test(o.hash) || /[?&](sample|data)=/.test(o.search);
-  const pending = !!(named || word || (again && !other));
-  // a set dropped on the page: before the handler of project files sees it
+  // a set dropped on the page: before the handler of project files sees it. A label or project file goes to that loading (#357)
   const drop = (e: DragEvent) => {
     const f = e.dataTransfer?.files?.[0];
     if (!active || !f || !/\.json$/i.test(f.name)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     document.body.classList.remove('proj-drop');
-    void openFile(f);
+    void (async () => {
+      if (!(await o.shell.takeFile?.(f))) await openFile(f);
+    })();
   };
   document.addEventListener('drop', drop, true);
   void renderKept();
@@ -2055,7 +2277,11 @@ export function installStructures(o: StructuresOptions): StructuresApi {
         return;
       }
       const text = again ? await keptSet(again) : undefined;
-      if (text !== undefined) await openText(text, again!);
+      if (text !== undefined) return void (await openText(text, again!));
+      o.onChange(false); // the list of reviews, not an empty one
+      entrySay.textContent = storeIsSlow()
+        ? SLOW
+        : 'This browser does not hold the review any more. Open its file again: the answers that the browser kept come back with it.';
     },
     openText,
     setActive(v) {

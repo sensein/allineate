@@ -1,11 +1,14 @@
-# Prettier formats the TypeScript workspace only; the pilot (demo/, Python, data) keeps its own style until it is migrated.
+# Prettier formats the TypeScript workspace only; the older code (the page in packages/app/site/, Python, data) keeps its own style until it is migrated.
 *
 !packages/
 !packages/**
+packages/app/site/
 !types/
 !types/**
 !scripts/
 !scripts/build.mjs
+!scripts/datasets.mjs
+!scripts/datasets.d.mts
 !scripts/vendor_runtime.mjs
 !scripts/vendor_runtime.d.mts
 !scripts/fetch_weights.mjs
@@ -20,12 +23,15 @@
 !scripts/check_ng_index.d.mts
 !scripts/check_ng_eval.mjs
 !scripts/check_ng_eval.d.mts
+!scripts/check_syntax.mjs
 !scripts/neuroglancer/
 !scripts/neuroglancer/no_eval_test.mjs
+!datasets/
+!datasets/*.json
 !eslint.config.js
 !vitest.config.ts
 !tsconfig.json
-!tsconfig.demo.json
+!tsconfig.site.json
 !package.json
 !.prettierrc.json
 # generated reference data (minified JSON)

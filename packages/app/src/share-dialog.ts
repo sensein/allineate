@@ -1,7 +1,13 @@
 // A small in-page dialog that says what something carries and asks how to go on (issue #76): "Copy link" when the link would
 // carry Python code, "Export labels" before a label file is written. Built with createElement and textContent only, into
-// demo/share.js with the pure logic of share.ts (re-exported here).
+// packages/app/site/share.js with the pure logic of share.ts (re-exported here).
 export * from './share.js';
+export { copyInClick } from './clipboard.js';
+export { draftTime } from './draft-time.js';
+export { Drafts, forgetDeleted } from './drafts.js';
+export { withoutTalk } from '../../annotate/src/comments.js';
+export { SavedShapes, talkWithSets } from './saved-shapes.js';
+export { drawnAsSaved, keepLost, keepStart, keptHash, notesAsSaved, otherAddress, withMode } from './again.js';
 
 export interface ChoiceOptions {
   doc: Document;
@@ -12,6 +18,8 @@ export interface ChoiceOptions {
   intro: string;
   /** what it carries, one line each */
   lines: string[];
+  /** a text to copy by hand: it has the focus and is selected when the dialog opens */
+  field?: { label: string; value: string };
   /** more lists after the first, each with its own sentence (element id `<id>-<section id>`) */
   sections?: { id: string; intro: string; lines: string[] }[];
   /** optional checkboxes, read when a button is clicked */
@@ -39,6 +47,7 @@ dialog.sh-dialog h2 { margin:0 0 6px; font-size:16px; } dialog.sh-dialog ul { ma
 dialog.sh-dialog li { word-break:break-word; }
 dialog.sh-dialog label { display:flex; gap:6px; align-items:flex-start; margin:10px 0 0; color:var(--ink,#1c1c1a); font-size:13px; }
 dialog.sh-dialog label input { width:auto; margin-top:3px; }
+dialog.sh-dialog .sh-field { width:100%; box-sizing:border-box; padding:7px 8px; font:13px ui-monospace,monospace; }
 dialog.sh-dialog .sh-actions { display:flex; flex-wrap:wrap; gap:8px; padding:10px 18px; border-top:1px solid var(--line,#d9d9d3); }
 dialog.sh-dialog .sh-actions button { width:auto; margin:0; padding:5px 12px; }
 dialog.sh-dialog .sh-note { flex-basis:100%; margin:0; color:var(--muted,#6b6b66); font-size:12px; }
@@ -77,6 +86,14 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
   const ul = el('ul');
   for (const line of o.lines) ul.append(el('li', '', line));
   body.append(h, el('p', '', o.intro), ul);
+  const field = o.field && el('input', 'sh-field');
+  if (o.field && field) {
+    field.id = `${o.id}-field`;
+    field.readOnly = true;
+    field.value = o.field.value;
+    field.setAttribute('aria-label', o.field.label);
+    body.append(field);
+  }
   for (const sec of o.sections ?? []) {
     const div = el('div', 'sh-section');
     div.id = `${o.id}-${sec.id}`;
@@ -100,10 +117,19 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
   const act = el('div', 'sh-actions');
   return new Promise<Choice>((resolve) => {
     let done = false;
-    const onClose = () => finish(null);
+    // The browser reports a closed dialog with its next frame, which can be a second later on a busy computer. The question
+    // that was answered before must not close this one then (#414).
+    const onClose = () => {
+      if (!d.open) finish(null);
+    };
+    const onCancel = (e: Event) => {
+      e.preventDefault(); // Escape is an answer, too: it counts now
+      finish(null);
+    };
     const finish = (button: string | null) => {
       if (done) return;
       done = true;
+      d.removeEventListener('cancel', onCancel);
       d.removeEventListener('close', onClose);
       pending.delete(d);
       const checks: Record<string, boolean> = {};
@@ -121,10 +147,12 @@ export function askChoice(o: ChoiceOptions): Promise<Choice> {
       act.append(btn);
     }
     if (o.note) act.append(el('p', 'sh-note', o.note));
-    if (first) first.autofocus = true;
+    if (first && !field) first.autofocus = true;
     d.replaceChildren(body, act);
     d.addEventListener('close', onClose);
+    d.addEventListener('cancel', onCancel);
     d.showModal();
-    first?.focus(); // not a checkbox or the first button by document order: the button asked for
+    if (field) field.select();
+    else first?.focus(); // not a checkbox or the first button by document order: the button asked for
   });
 }

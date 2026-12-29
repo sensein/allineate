@@ -10,7 +10,7 @@ export interface OnnxDecodeThreshold {
   channel?: number;
   threshold?: number;
 }
-/** Blended foreground probability + normalized distance -> instances (hwseg.train.targets.decode_instances, ported). */
+/** Blended foreground probability + normalized distance -> instances (allineate.evaluate.targets.decode_instances, ported). */
 export interface OnnxDecodeInstances {
   kind: 'instances';
   prob?: number;
@@ -188,7 +188,7 @@ export function fileUrl(f: OnnxFile, o: { siteBase: string; weightsBase: string 
   throw new RangeError('a model file needs a path, a url or a name');
 }
 
-// ---- normalization: hwseg.train.targets.acquisition_stats on one coarse level of the source
+// ---- normalization: allineate.evaluate.targets.acquisition_stats on one coarse level of the source
 
 /** scipy.ndimage's Gaussian kernel: radius int(truncate * sigma + 0.5), normalized. */
 export function gaussianKernel(sigma: number, truncate = 4): Float64Array {
@@ -233,7 +233,7 @@ export function gaussianFilter3(
   return cur;
 }
 
-/** Otsu threshold over a 256-bin histogram (hwseg.snapshot.otsu): the center of the bin that maximizes the between-class variance. */
+/** Otsu threshold over a 256-bin histogram (allineate.snapshot.otsu): the center of the bin that maximizes the between-class variance. */
 export function otsu(x: ArrayLike<number>, bins = 256): number {
   const n = x.length;
   if (!n) return 0;
@@ -286,7 +286,7 @@ export function percentilesSorted(a: ArrayLike<number>, ps: readonly number[]): 
 
 const round4 = (v: number): number => Math.round(v * 1e4) / 1e4;
 
-/** Smoothing of the intensity reference (hwseg.train.targets.STATS_SIGMA_UM): the bank labels at ~100 um voxels. */
+/** Smoothing of the intensity reference (allineate.evaluate.targets.STATS_SIGMA_UM): the bank labels at ~100 um voxels. */
 export const STATS_SIGMA_UM = 100;
 
 /**
@@ -320,15 +320,15 @@ export function acquisitionStats(
   };
 }
 
-/** Floor of the view normalization's scale (hwseg.train.augment.normalize): a flat view is not stretched into noise. */
+/** Floor of the view normalization's scale (allineate.evaluate.normalize): a flat view is not stretched into noise. */
 export const VIEW_MIN_SCALE = 0.5;
 
 /**
- * The view normalization of hwseg.train.augment.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
+ * The view normalization of allineate.evaluate.normalize ('view'): center = p01 and scale = max(p99 - p01, 0.5) of the log
  * intensity of the voxels with data (0 is "no data"). Training took p01 / p99 over each 16 x 128 x 128 view; the browser takes
  * them over each tile's own input (its read box over the slab: 128 x 128 in-plane at the registry tiling), so a tile's output
  * depends only on what it reads (tiles are cached and reused across views) and the region matches training's.
- * hwseg.synth.generator.view_stats is the Python counterpart (parity golden).
+ * allineate.evaluate.normalize.view_stats is the Python counterpart (parity golden).
  */
 export function viewStats(v: Float32Array, level?: number): NormStats {
   const s = viewStatsOrNull(v, level);
@@ -447,7 +447,7 @@ export function label3(mask: Uint8Array, dims: readonly number[]): { lab: Int32A
   return { lab, n };
 }
 
-/** numpy's round (half to even) of a float32 value, as hwseg's decoder rounds its costs */
+/** numpy's round (half to even) of a float32 value, as allineate's decoder rounds its costs */
 const roundHalfEven = (v: number): number => {
   const f = Math.floor(v);
   const d = v - f;
@@ -456,7 +456,7 @@ const roundHalfEven = (v: number): number => {
 
 /**
  * scipy.ndimage.watershed_ift (scipy 1.17, default structure) reproduced exactly, quirks included, so that the browser's
- * instances match hwseg's decoder voxel for voxel. Image foresting transform: markers (> 0 objects, < 0 background) start
+ * instances match allineate's decoder voxel for voxel. Image foresting transform: markers (> 0 objects, < 0 background) start
  * at cost 0 in bin 0 (objects in front, in reverse raster order; background behind, in raster order); voxels are taken from
  * the front of the lowest non-empty cost bin, and each neighbor not yet taken whose cost would drop gets the voxel's label
  * at cost max(voxel cost, |input(neighbor) - input(voxel)|) (an arc weight on the input's differences, not its values),
@@ -539,12 +539,12 @@ export function watershedIft(input: Uint16Array, markers: Int32Array, dims: read
 }
 
 /**
- * Instances from the nuclei head, a port of hwseg.train.targets.decode_instances: foreground = prob > fg_thr; seeds =
+ * Instances from the nuclei head, a port of allineate.evaluate.targets.decode_instances: foreground = prob > fg_thr; seeds =
  * 6-connected cores where dist > seed_thr, plus the distance maximum of each foreground component without a core; then
  * scipy's watershed_ift (watershedIft, exact) on cost = round((1 - clip(dist)) * 65000) with the background as a marker
  * of its own, which floods too: foreground voxels it wins end up unlabelled, as in the reference; objects under
  * min_volume_um3 are dropped and the rest renumbered 1..n in seed order. Costs and thresholds are computed in float32 with
- * numpy's rounding, as hwseg does. `objs`: center and half-extent (voxels) of each object, in the array's coordinates.
+ * numpy's rounding, as allineate does. `objs`: center and half-extent (voxels) of each object, in the array's coordinates.
  */
 export function decodeInstances(
   prob: Float32Array,
@@ -581,7 +581,7 @@ export function decodeInstances(
     if (c && !has[c] && (best[c] === -1 || dist[i]! > dist[best[c]!]!)) best[c] = i;
   }
   for (let c = 1; c <= comp.n; c++) if (!has[c]) mk[best[c]!] = ++n;
-  // costs and markers exactly as hwseg computes them (float32 arithmetic, numpy rounding), background marked -1
+  // costs and markers exactly as allineate computes them (float32 arithmetic, numpy rounding), background marked -1
   const cost = new Uint16Array(N);
   for (let i = 0; i < N; i++) cost[i] = roundHalfEven(Math.fround(Math.fround(1 - Math.min(1, Math.max(0, dist[i]!))) * 65000));
   for (let i = 0; i < N; i++) if (!fg[i]) mk[i] = -1;

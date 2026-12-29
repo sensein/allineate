@@ -1,31 +1,55 @@
 // The images of a public dandiset as a collection (issue #269): what a person may paste, the listing from the DANDI API, side files and
 // the files' addresses in the archive's storage. Everything read from the archive is checked: ids, sizes and addresses have one form,
 // texts are cut. `get` is injected, so tests need no network.
-import { ZARR_BASE, zarrIdOf, type Collection, type CollectionItem, type FileRef, type PlaneInfo, type ResolvedItems } from '@hwseg/core';
+import {
+  textUpTo,
+  timeLimit,
+  ZARR_BASE,
+  zarrIdOf,
+  type Collection,
+  type CollectionItem,
+  type FileRef,
+  type PlaneInfo,
+  type ResolvedItems,
+} from '@allineate/core';
 import { bidsProperties, IMAGE_PROPERTIES } from './bids.js';
+import { decoded } from './pasted-link.js';
 import { folderOf, inParts, ownPixel, SideFiles, together } from './side-files.js';
 
 export const API = 'https://api.dandiarchive.org/api';
 const BLOBS = 'https://dandiarchive.s3.amazonaws.com/blobs';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const IS_UUID = new RegExp(`^${UUID}$`);
-export type Get = (url: string, signal?: AbortSignal) => Promise<unknown>;
+/** `most`: the bytes that are read of a file of a dataset at most, whatever size the archive states for it */
+export type Get = (url: string, signal?: AbortSignal, most?: number) => Promise<unknown>;
 
 export class DandiError extends Error {}
 const WAIT = [400, 1500];
-/** JSON from the API; a failure that may pass is tried again */
-export const getJson: Get = async (url, signal) => {
+async function jsonUpTo(r: Response, most: number): Promise<unknown> {
+  const s = await textUpTo(r, most);
+  if (s === null) throw new DandiError(`it is larger than ${+(most / 1e6).toPrecision(2)} MB`);
+  try {
+    return JSON.parse(s) as unknown;
+  } catch {
+    throw new DandiError('it is not JSON, or it is damaged');
+  }
+}
+/** JSON from the API; a failure that may pass is tried again, and so is a request without an answer */
+export const getJson: Get = async (url, signal, most) => {
   for (let t = 0; ; t++) {
     let why: string;
+    const limit = timeLimit(signal);
     try {
-      const r = await fetch(url, { headers: { accept: 'application/json' }, ...(signal ? { signal } : {}) });
-      if (r.ok) return await r.json();
+      const r = await fetch(url, { headers: { accept: 'application/json' }, signal: limit.signal });
+      if (r.ok) return await (most === undefined ? r.json() : jsonUpTo(r, most));
       if (r.status === 404) throw new DandiError('the archive does not have it');
       if (r.status === 401 || r.status === 403) throw new DandiError('it is not public (embargoed)');
       why = `HTTP ${r.status}`;
     } catch (e) {
       if (e instanceof DandiError || signal?.aborted) throw e;
       why = (e as Error).message;
+    } finally {
+      limit.done();
     }
     if (t >= WAIT.length) throw new DandiError(`the DANDI archive did not answer (${why}); try again`);
     await new Promise((r) => setTimeout(r, WAIT[t]));
@@ -35,8 +59,12 @@ export const getJson: Get = async (url, signal) => {
 /** What a person may paste: a dandiset (with a folder or a file in it), or one asset. */
 export type DandiTarget =
   { dandiset: string; version?: string; path?: string } | { asset: string; dandiset?: string; version?: string } | { zarr: string };
+/** the longest path that is asked for, as an address */
+const MOST_PATH = 4000;
+/** a path as it is said in a message */
+export const cutPath = (path: string): string => (path.length > 100 ? `${path.slice(0, 99)}…` : path);
 /** a place inside a Zarr is the Zarr */
-const inZarr = (path: string): string => path.replace(/(\.zarr)\/.*$/i, '$1');
+const inZarr = (path: string): string => path.replace(/(\.zarr)\/[^]*$/i, '$1');
 /** `location` of an address of the archive's file browser: a plus is a plus (names of samples have them), and a Zarr is one image, not a folder */
 function locationOf(query: string): string | undefined {
   const raw = /(?:^|[?&])location=([^&]*)/.exec(query)?.[1];
@@ -56,7 +84,8 @@ function locationOf(query: string): string | undefined {
  */
 export function parseTarget(text: string): DandiTarget | null {
   const t = text.trim();
-  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+(.*))?$/i);
+  // [^] and not `.`, which stops at a line end: a long text would be tried again and again
+  let m = t.match(/^(?:dandi:|dandiset\s*)?(\d{6})(?:\/(draft|\d+\.\d+\.\d+))?(?:\/+([^]*))?$/i);
   if (m) return { dandiset: m[1]!, ...(m[2] ? { version: m[2].toLowerCase() } : {}), ...(m[3] ? { path: inZarr(m[3]) } : {}) };
   if (IS_UUID.test(t)) return { asset: t };
   const zarr = zarrIdOf(t.replace(/\/?$/, '/'));
@@ -76,7 +105,7 @@ export function parseTarget(text: string): DandiTarget | null {
     host === 'gui.dandiarchive.org'
   ) {
     // the site keeps its route after #/ in older links
-    const p = decodeURIComponent(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
+    const p = decoded(u.pathname + (u.hash.startsWith('#/') ? u.hash.slice(1) : ''));
     m = p.match(new RegExp(`/assets/(${UUID})`));
     const a = m?.[1];
     m = p.match(/\/dandisets?\/(\d{6})(?:\/(?:versions\/)?(draft|\d+\.\d+\.\d+))?/);
@@ -207,7 +236,7 @@ export class DandiCollection implements Collection {
     /** only what is under this folder, or this file */
     readonly under = '',
     private readonly get: Get = getJson,
-    private readonly makeThumbnail: (item: DandiItem, px: number, signal?: AbortSignal) => Promise<Blob | null> = async () => null,
+    private readonly makeThumbnail: (item: DandiItem, px: number) => Promise<Blob | null> = async () => null,
   ) {
     this.id = `dandi:${info.id}/${info.version}`;
     this.title = info.title;
@@ -225,6 +254,14 @@ export class DandiCollection implements Collection {
       order: 'path',
     });
     return `${API}/dandisets/${this.info.id}/versions/${this.info.version}/assets/?${q}`;
+  }
+  /** the scene files (scene.ts) of the dandiset, as far as their names say it */
+  async scenes(signal?: AbortSignal): Promise<DandiItem[]> {
+    const r = obj(await this.get(this.url('*scene.json', 1), signal));
+    return (Array.isArray(r.results) ? r.results : [])
+      .map(row)
+      .filter((x): x is Row => !!x?.blob && /scene\.json$/i.test(x.path))
+      .map(item);
   }
   async *items(signal?: AbortSignal): AsyncGenerator<{ items: DandiItem[]; total?: number }> {
     const seen = new Set<string>();
@@ -248,8 +285,8 @@ export class DandiCollection implements Collection {
         if (!r.next) break;
       }
   }
-  thumbnail(i: CollectionItem, px: number, signal?: AbortSignal): Promise<Blob | null> {
-    return this.makeThumbnail(i as DandiItem, px, signal);
+  thumbnail(i: CollectionItem, px: number): Promise<Blob | null> {
+    return this.makeThumbnail(i as DandiItem, px);
   }
   async resolve(items: readonly CollectionItem[], signal?: AbortSignal): Promise<ResolvedItems> {
     const got = await inParts(items, 6, (i) => assetOf(i.id, this.get, signal));
@@ -280,7 +317,7 @@ export class DandiCollection implements Collection {
 }
 
 /** The asset of a Zarr of the archive, known by the id in its address. */
-async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
+export async function assetOfZarr(id: string, get: Get): Promise<{ asset: string; dandiset: string; version: string }> {
   const z = obj(await get(`${API}/zarr/${id}/`));
   const [dandiset, path] = [str(z.dandiset, 10), str(z.name, 1000)];
   if (!/^\d{6}$/.test(dandiset) || !path) throw new DandiError('the archive does not say where this Zarr belongs');
@@ -291,6 +328,38 @@ async function assetOfZarr(id: string, get: Get): Promise<DandiTarget> {
       for (const i of p.items) if (zarrIdOf(i.url) === id) return { asset: i.id, dandiset, version: c.info.version };
   }
   throw new DandiError(`dandiset ${dandiset} does not list this Zarr any more`);
+}
+/**
+ * The files of the images that a scene file names (scene.ts), as far as the dandiset has them; `leave` is told of the others, and why.
+ * `listed`: what is known of the dandiset already, by the id of the Zarr.
+ */
+export async function filesOfScene(
+  images: readonly { zarr: string; name: string }[],
+  c: DandiCollection,
+  listed: ReadonlyMap<string, DandiItem>,
+  get: Get,
+  leave: (name: string, why: string) => void,
+  signal?: AbortSignal,
+): Promise<FileRef[]> {
+  const why: string[] = [];
+  const found = await inParts(images, 6, async ({ zarr }, i) => {
+    try {
+      let item = listed.get(zarr);
+      if (!item) {
+        const t = await assetOfZarr(zarr, get);
+        // only images of this dataset: a file of it may name any other
+        if (t.dandiset !== c.info.id) throw new DandiError(`its image is not in dandiset ${c.info.id}`);
+        item = (await assetOf(t.asset, get, signal)).item;
+      }
+      return (await c.resolve([item], signal)).files;
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      why[i] = (e as Error).message;
+      return [];
+    }
+  });
+  why.forEach((t, i) => leave(images[i]!.name, t));
+  return found.flat();
 }
 /** The collection a target names, and the one image when it names one (without a collection for a bare asset id: then no side file is known). */
 export async function openTarget(
@@ -306,8 +375,11 @@ export async function openTarget(
       item: one,
     };
   }
+  // the server refuses such an address, which would read as an archive that does not answer
+  if (new URLSearchParams({ path: t.path ?? '' }).toString().length > MOST_PATH)
+    throw new DandiError('this path is too long for the archive');
   const collection = new DandiCollection(await dandisetInfo(t.dandiset, t.version, get), t.path ?? '', get, thumb);
   if (!t.path || !IMAGE.test(t.path)) return { collection };
   for await (const p of collection.items()) if (p.items[0]) return { collection, item: p.items[0] };
-  throw new DandiError(`dandiset ${t.dandiset} has no file ${t.path}`);
+  throw new DandiError(`dandiset ${t.dandiset} has no file ${cutPath(t.path)}`);
 }
