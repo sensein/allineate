@@ -150,7 +150,7 @@ Tried or read in the code in December 2026. Look again when the pin moves.
 | Limit | What we do |
 | --- | --- |
 | It does not read the `scene` of OME-Zarr 0.6 | Neuroglancer scenes, with the place of each image as a matrix ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
-| It takes no names or colors from OME-Zarr label images | Colors go into the scene. Names go into a `segment_properties` source ([#419](https://github.com/sensein/allineate/issues/419#issuecomment-8124863723)) |
+| It takes no names or colors from OME-Zarr label images | Colors go into the scene. Names go into a `segment_properties` source ([#419](https://github.com/sensein/allineate/issues/419#issuecomment-8124039371)) |
 | It does not show JPEG photos | A small Zarr copy ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |
 | It does not read JPEG XL in Zarr v3, which the sections of DANDI:001762 use | `zarr3-jpegxl.patch` |
 | It cannot apply a light correction. As a layer on top it is fine for NN, but YO gets dark patches | The page applies it ([#412](https://github.com/sensein/allineate/issues/412#issuecomment-8099675795)) |

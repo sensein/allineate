@@ -28,7 +28,10 @@ derivatives/labels/
 ```
 
 - **DANDI:001762** has this layout.
-- **DANDI:000108** is older and differs: the file is named `desc-labels_SPIM`, and `prov/` and the tables are missing. The change is prepared and not decided.
+- **DANDI:000108** is older, and a reader must expect these differences. The change is prepared and not decided.
+  - The file is named `desc-labels_SPIM`. `prov/`, the tables, and `DatasetLinks` are missing.
+  - In the block `allineate`, `samples` is called `slabs`, and `label_sets` is called `same_for_all_slabs`. There is no `opens_first`.
+  - `images_shown` has the bare path of an image, without `bids:raw:`.
 - **Several brains in one store:** no dataset has this yet. The file then cannot carry the name of one subject, and its path is still open.
 
 | Item | Standard or ours | Rule |
