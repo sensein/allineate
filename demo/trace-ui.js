@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet, fitRuns, freeRuns, boxOfRuns, bytesOfRuns, cellsName, CELL_CHUNKS, MAX_CELL_BYTES } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { placeTags } from './tags.js';
 import { runOf, runProvenance } from './proposals.js';
@@ -362,10 +362,11 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const numbers = new ShapeNumbers(), numbered = function* () { yield* store.shapes; yield* making; for (const x of coming.values()) yield shapeOf(x); };
   try { const f = window.parent !== window && window.parent.__numbersAgain; if (f) numbers.take(f()); } catch (e) { /* another origin above */ }   // the highest ones of the view that comes up
   const nextNumber = (label) => numbers.next(label, numbered()), numberAll = () => numbers.fill(store.shapes, [...making, ...[...coming.values()].map(shapeOf)]);   // all: those of an older file or link
-  const heldByNone = (e) => !e.shape && !e.removed && !!e.data && e.data.length > 0;   // voxels of a file that no shape holds
+  const heldByNone = (e) => !e.shape && !e.removed && !!e.data && (e.data.length > 0 || !!e.cells);   // voxels of a file that no shape holds, and nuclei (#681)
   // the file of a loaded edit, by its doc_id, which stays over a save; read from the file's text, so it comes along wherever that goes. One file is loaded at a time
   let idText = null, idSeen = '';
   const fileOf = (e) => {
+    if (e.cells && !e.loaded) return e.cells.file || doc;                        // nuclei kept here: the file that they were saved in
     const t = bases.get(e.loaded); if (t !== idText) { idText = t; try { const d = JSON.parse(t), lab = d && d.schema === 'allineate.project' ? d.labels : d; idSeen = (lab && typeof lab.doc_id === 'string' && lab.doc_id) || ''; } catch (x) { idSeen = ''; } }
     return idSeen || String(e.loaded);
   };
@@ -425,7 +426,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const blank = (l) => rename(l, mine, NO_NAME, '').some((r) => !r.by);         // records written here under no name: comments, edits, a deletion
   let refreshes = 0;                                                             // how often the layers were rebuilt (a test counts them, #253)
   /** a set that is not painted at first: in Explore, a click on its name shows it, and it stays as it is then */
-  const unseen = (set, layers) => { const l = layers.find((x) => x.name === 'trace: ' + set); return merged.quiet.has(set) && !editsOn().some((e) => !e.loaded && e.data.length && setOf(e) === set) && (!l || l.visible === false); };
+  const unseen = (set, layers) => { const l = layers.find((x) => x.name === 'trace: ' + set); return merged.quiet.has(set) && !editsOn().some((e) => !e.loaded && (e.data.length || e.cells) && setOf(e) === set) && (!l || l.visible === false); };
   /** a file made by a merge: with a set for each person, or only with labels that a reviewer accepted. What is drawn now is neither */
   const apart = () => merged.whose.size > 0 || merged.accepted.size > 0;
   /** the label set that an edit is painted and saved in: in a merged file a new shape goes into the set of who drew it (#453). `omit`: whether a name stays out */
@@ -435,7 +436,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   function refreshLayers(drop = new Set(), { segOnly = false, asWas = false } = {}) {
     refreshes++;
     if (chosen && !store.shapeEdit(chosen) && !making.some((d) => d.id === chosen)) { sel = drag = null; pick(null); } queueMicrotask(() => heard());
-    const tasks = new Set([...editsOn().filter((e) => e.data.length || e.shape).map((e) => setOf(e)), ...Object.keys(TRACE_TASKS).filter((t) => ((!apart() || sets.has(t)) && (core.state().layers || []).some((l) => l.name === 'trace: ' + t)) || [...coming.values()].some((x) => !x.role && x.m.task === t))]);
+    const tasks = new Set([...editsOn().filter((e) => e.data.length || e.shape || (e.cells && !propsHidden)).map((e) => setOf(e)), ...Object.keys(TRACE_TASKS).filter((t) => ((!apart() || sets.has(t)) && (core.state().layers || []).some((l) => l.name === 'trace: ' + t)) || [...coming.values()].some((x) => !x.role && x.m.task === t))]);
     setLayerList((cur) => {
       // annotations kept from the layer (drawn with Neuroglancer's own tools, or pinned from a link) get the properties an older
       // layer did not have, with their defaults: Neuroglancer refuses an annotation whose props do not match the layer's
@@ -446,7 +447,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       if (grid) for (const t of tasks) {
         const list = listOf(t), P = { kind: 'trace', task: t, doc, level: grid.level, src: grid.src, ...(loaded ? { loaded: 1 } : {}) };
         out.push({ type: 'segmentation', name: 'trace: ' + t, source: segSource(segUrl(P, nonce + store.rev + (hideRev ? '.' + hideRev : '')), grid.off, grid.level, grid.z), selectedAlpha: fillAlpha(), notSelectedAlpha: 0, tab: 'rendering', ...(unseen(t, cur) ? { visible: false } : {}),
-          segmentColors: Object.fromEntries(TRACE_TASKS[list].map((c) => [c, colorOfLabel(listLabel(list, c, className(c))) || COLORS[c]])), ...off('trace: ' + t) });
+          ...(TRACE_TASKS[list] ? { segmentColors: Object.fromEntries(TRACE_TASKS[list].map((c) => [c, colorOfLabel(listLabel(list, c, className(c))) || COLORS[c]])) } : {}), ...off('trace: ' + t) });   // nuclei: a color for each, as Neuroglancer picks it
       }
       if (segOnly) return out;
       const od = outlineDims(old), names = Object.keys(od), ann = [...keep, ...(grid ? editsOn().filter(drawable).map((e) => outlineAnnotation(e, names)) : [])];
@@ -1131,7 +1132,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   }
   let keeping = false;
   /** make shapes of proposals (those with `ids`, or all), as one undo step. What cannot be kept stays a proposal */
-  async function keep(ids = null) {
+  async function keepShapes(ids = null) {
     const take = props.filter((p) => !ids || ids.includes(p.id)); if (!take.length || keeping) return 0; if (drawing || drag) { hold(); return 0; }
     keeping = true; refills++; const at = cleared;
     try {
@@ -1149,7 +1150,65 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     } finally { keeping = false; refills--; heard(); }
   }
   /** take proposals away; returns how many */
-  function discard(ids = null) { const rest = ids ? props.filter((p) => !ids.includes(p.id)) : [], n = props.length - rest.length; if (n) setProps(rest); return n; }
+  function discardShapes(ids = null) { const rest = ids ? props.filter((p) => !ids.includes(p.id)) : [], n = props.length - rest.length; if (n) setProps(rest); return n; }
+
+  // ---- many small objects as one entry of the list (#681): the nuclei that a model found. They come as a layer over the image, and as one proposal
+  // beside it (found). Keep makes one edit of all of them (Edit.cells), in the label set `cells`; the layer goes then, since the labels show them.
+  let found = null, nextFound = 1;
+  const CELLS = 'cells', cellsOn = () => editsOn().filter((e) => e.cells), cellsEdit = (id) => cellsOn().find((e) => e.cells.id === id), idsNow = () => [...store.shapes.map((q) => q.id), ...cellsOn().map((e) => e.cells.id)];
+  /** What a run found: { runs, n } (runsOf) on level `level` of the image `src`, or null: nothing. slab, at: the planes of the image and the middle; covered: mm2 of the
+   *  image that were looked at; layers: the result on the image; gone(): takes it off. It takes the place of the one before, as the layer does */
+  function proposeCells(o) { found = o && { ...o, id: 'g' + nextFound++ }; heard(); }
+  const dropFound = () => { const p = found; if (!p) return 0; found = null; p.gone(); heard(); return 1; };
+  /** make one entry of them, as one undo step; 0, and the person is told why, when they stay a proposal */
+  async function keepCells() {
+    const p = found; if (!p || keeping) return 0; if (drawing || drag) { hold(); return 0; }
+    keeping = true; refills++; const at = cleared, no = (why) => { note(`trace: the nuclei were not kept: ${why}`, `Not kept: ${why}.`, 'error'); return 0; };
+    try {
+      await shapesBack({ keep: true }); await linkFirst(); if (at !== cleared || found !== p) return 0;
+      if (editsOn().some((e) => e.unshown)) return no('the open file has more nuclei than this page can show. Save and clear them first');
+      const used = !!grid && !unused(); if (used && grid.asset !== p.src.ids.join('+')) return no('the annotations here are on another image. Save and clear them first');
+      const g = used ? grid : await makeGrid(p.level, p.src), k = 2 ** p.level, fit = g.level === p.level ? { runs: p.runs, n: p.n, lost: 0 } : fitRuns(p, [k, k, k], typeof g.f === 'number' ? [g.f, g.f, g.f] : g.f, g.shape);
+      if (!fit) return no('they are too many for the fine grid of the annotations here. Zoom in, then run again');
+      let top = 0; store.holds((e) => { if (e.cells) top = Math.max(top, e.cells.last, e.cells.top || 0); return false; });
+      const others = cellsOn().map((e) => e.cells), all = others.map((c) => c.runs), free = freeRuns(fit.runs, all, top + 1); if (!free.n) return no(fit.n ? 'all of them lie on nuclei that are in the list already' : 'they are smaller than the voxels of the annotations here');
+      if (bytesOfRuns([...all, free.runs], g.shape, (others.find((c) => c.chunks) || {}).chunks || CELL_CHUNKS) > MAX_CELL_BYTES) return no('they take more room than a file can hold here. Zoom in, then run again on a smaller part');
+      if (at !== cleared || found !== p) return 0; if (g !== grid && !idle()) return no('the annotations changed meanwhile. Try again');
+      if (g !== grid) { if (store.canRedo && !besides.size) { const rev = store.rev; store = new TraceStore(); store.rev = rev + 1; } grid = g; }
+      const left = [free.taken ? `${free.taken.toLocaleString('en-US')} lie on nuclei that are in the list already` : '', fit.lost ? `${fit.lost.toLocaleString('en-US')} are smaller than the voxels of the annotations here` : ''].filter(Boolean);
+      const run = { ...p.run, kept: 'all at once', objects: free.n, covered_mm2: +p.covered.toPrecision(6), ...(free.n < p.n ? { objects_left_out: p.n - free.n } : {}) };
+      const cells = { id: `cells-${top + 1}`, runs: free.runs, n: free.n, first: top + 1, last: top + free.n, cls: 2, ...(p.places ? { places: p.places } : {}) };
+      store.add({ id: store.newId(), task: CELLS, box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, prov: runProvenance({ run }, 'these objects'), cells });
+      dropFound(); refreshLayers();
+      note(`trace: kept ${free.n} of ${p.n} objects that a model found (level ${g.level})`, `${cellsName(cells)} added to the list.${left.length ? ` Left out: ${left.join(', and ')}.` : ''}`, left.length ? 'error' : 'undo');
+      return free.n;
+    } catch (e) { return no(String(e.message || e).replace(/\.$/, '')); } finally { keeping = false; refills--; heard(); }
+  }
+  /** Take a group out: one undo step. One of a file leaves a mark, so that the export takes it out of the file too */
+  function removeCells(id) {
+    const e = cellsEdit(id); if (!e) throw new Error(`no group ${id} in this view`); const { cells: c } = e;
+    if (e.loaded) store.replace(e.id, { id: store.newId(), task: e.task, box: e.box, data: e.data, fill: null, loaded: e.loaded, removed: c.id, dropped: { prov: c.prov_id, cls: c.cls } }); else store.remove(e.id);
+    refreshLayers(); note(`trace: deleted a group of ${c.n} objects`, `${cellsName(c)} deleted.`, 'undo'); return last;
+  }
+  const cellBoxes = new WeakMap(), cellBox = (c) => { if (!cellBoxes.has(c.runs)) cellBoxes.set(c.runs, boxOfRuns(c.runs)); return cellBoxes.get(c.runs); };
+  /** the first and the last plane of the image that a group has something on, and its middle */
+  function cellsAt(c) {
+    const b = cellBox(c); if (!b || !grid) return null; const f = ['z', 'y', 'x'].map((a) => factorAt(grid.f, a)), to = (v, a) => v * f[a] + grid.off[a];
+    return { planes: [Math.floor(to(b[0], 0) + 1e-6), Math.ceil(to(b[1], 0) - 1e-6) - 1], y: (to(b[2], 1) + to(b[3], 1)) / 2, x: (to(b[4], 2) + to(b[5], 2)) / 2 };
+  }
+  /** the groups, as the list shows them. Labeling blind: none, since software found them */
+  function groups() {
+    const z = core.position()[dimIdx().z]; return propsHidden ? [] : cellsOn().map((e) => {
+      const c = e.cells, p = e.prov || {}, run = p.source === 'pseudo' && p.tool === 'allineate.run' ? p.params || {} : null, at = cellsAt(c), planes = at ? at.planes : null;
+      return { id: c.id, name: cellsName(c), n: c.n, source: String(p.source || ''), ...(run ? { model: String(p.tool_version || '').replace(/@[0-9a-f]*$/, '') } : {}), ...(run && run.covered_mm2 > 0 && Number.isFinite(run.covered_mm2) ? { area: run.covered_mm2 } : {}), ...(c.places ? { places: c.places } : {}),
+        ...(planes ? { planes } : {}), here: !!planes && z >= planes[0] && z < planes[1] + 1, hidden: hidden.has(c.id), saved: isSaved(e), ...(e.loaded ? { loaded: true } : {}) };
+    });
+  }
+  /** to a plane of the group, over its middle; a plane on screen that has some of it stays */
+  const toCells = (at) => { const z = core.position()[dimIdx().z], [a, b] = at.planes; return core.moveTo({ y: at.y, x: at.x, ...(z >= a && z < b + 1 ? {} : { z: Math.floor((a + b) / 2) + 0.5 }) }); };
+  /** what the page around calls: single shapes and the group are proposals alike. ids: null: all */
+  async function keep(ids = null) { const all = !ids, own = !!found && (all || ids.includes(found.id)); return (own ? await keepCells() : 0) + (all || ids.some((id) => !/^g/.test(id)) ? await keepShapes(ids) : 0); }
+  function discard(ids = null) { return (found && (!ids || ids.includes(found.id)) ? dropFound() : 0) + discardShapes(ids); }
 
   // ---- a shared link: rebuild the painted layer from the outlines stored in the view state (the fill is this page's default
   // ng.trace.fill, never code from the link). Bounded: whitelisted label sets / classes / modes only, at most LINK_MAX_OUTLINES
@@ -1286,14 +1345,14 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     begin(P, id);
     if (rebuilding) await rebuilding.started.catch(() => {});
     if (P.doc !== doc) return new Uint32Array((x1 - x0) * (y1 - y0) * (z1 - z0));
-    const on = (P.src && P.src.ids && besides.has(P.src.ids.join('+'))) ? P.src.ids.join('+') : null, edits = hidden.size ? editsOn(on).filter((e) => !(e.shape && hidden.has(e.shape.id))) : editsOn(on);   // hidden shapes: not in this view's fill
+    const on = (P.src && P.src.ids && besides.has(P.src.ids.join('+'))) ? P.src.ids.join('+') : null, edits = hidden.size ? editsOn(on).filter((e) => !(e.shape ? hidden.has(e.shape.id) : e.cells && hidden.has(e.cells.id))) : editsOn(on);   // hidden shapes: not in this view's fill
     return renderBox(inSets(edits), P.task, x0 - vo[0], x1 - vo[0], y0 - vo[1], y1 - vo[1], z0 - vo[2], z1 - vo[2]);
   }
 
   // ---- export / import (label schema JSON)
   const dandisetOf = (im) => { const d = [...new Set(im.files.map((f) => (f.dandi && f.dandi.dandiset) || ''))]; return d.length === 1 && d[0] ? { dandiset: d[0] } : {}; };   // of an opened image
   function volumeDict(g = grid) {
-    const at = g === grid ? [...new Set(editsOn().flatMap((e) => (!e.loaded && e.shape && e.shape.params && e.shape.params.places) || []))] : [];   // where the strips of the slab lay (#295)
+    const at = g === grid ? [...new Set(editsOn().flatMap((e) => (!e.loaded && ((e.shape && e.shape.params && e.shape.params.places) || (e.cells && e.cells.places))) || []))] : [];   // where the strips of the slab lay (#295)
     return { shape: g.shape, voxel_size_um: g.vs, origin_um: g.off.map((o, a) => (o + 0.5 * (typeof g.f === 'number' ? g.f : g.f[a])) * g.sp0[a]), level: g.level, ...(g.z.file ? dandisetOf(g.z.file) : { dandiset: '000108' }), asset: g.asset, ...(g.z.file && g.z.file.content ? { content: g.z.file.content } : {}), ...turned(g), ...(pixelAxes(g).length ? { pixel_axes: pixelAxes(g) } : {}), ...(at.length ? { places: at.length > 1 ? 'mixed' : at[0] } : {}) };
   }
   /** how the file says that its planes are turned: all places are those of the turned image, as it is shown (docs/labels/SCHEMA.md) */
@@ -1302,6 +1361,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   // in the provenance, as the author of the shapes drawn here under that name, and as who edited a loaded shape (#254)
   // names: false for a project without names, whose writer removes them; a name must not get into the name of a new label set (#453)
   const pixelAxes = (g) => (g.z.file ? ['z', 'y', 'x'].filter((_, a) => g.z.file.voxel[a] === null) : []);   // axes without a known size: 1 stands for a pixel
+  const voxelsOf = (e) => (e.cells ? new Uint8Array(e.cells.runs.buffer, e.cells.runs.byteOffset, e.cells.runs.byteLength) : e.data);   // as document_js takes them
   async function exportJson({ anonymous = false, names = true, on = null } = {}) {
     if (!grid || !store.edits.length) throw new Error('nothing traced yet');
     const list = editsOn(on), beside = on && besides.get(on);                    // the document of one image; without shapes on the first one, its document says which image it is
@@ -1313,9 +1373,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const shapeOf = (sh) => withRecords(anonymous ? { ...sh, ...(sh.author === who ? { author: 'anonymous' } : {}), ...(sh.edited_by === who ? { edited_by: 'anonymous' } : {}) } : sh, said(sh));
     const records = Object.fromEntries(list.filter((e) => e.loaded && e.shape && recordsOf(e.shape) !== (fromFile.get(e.shape.id) || NO_RECORDS)).map((e) => [e.shape.id, said(e.shape)]));   // comments on shapes of the file
     const given = own.length || numbers.given || Object.keys(records).length ? Object.fromEntries(list.filter((e) => e.loaded && e.shape && e.shape.number).map((e) => [e.shape.id, e.shape.number])) : {};   // for shapes of an older file, which has no numbers. A file nobody changed stays as it is
-    let off = 0; const meta = own.map((e) => { const m = { task: setOf(e, (name) => !names || (anonymous && name === who)), box: e.box, fill: e.fill, offset: off, length: e.data.length, ...(e.shape ? { shape: shapeOf(e.shape) } : {}), ...((q) => (q ? { prov: q } : {}))(e.prov || (e.shape && runProvenance(e.shape.params))),
-      ...(e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}), ...(e.edited ? { edited: true } : {}) } : {}) }; off += e.data.length; return m; });
-    const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(e.data, o); o += e.data.length; }
+    let off = 0; const meta = own.map((e) => { const m = { task: setOf(e, (name) => !names || (anonymous && name === who)), box: e.box, fill: e.fill, offset: off, length: voxelsOf(e).length, ...(e.shape ? { shape: shapeOf(e.shape) } : {}), ...(e.cells ? { cells: { cls: e.cells.cls } } : {}), ...((q) => (q ? { prov: q } : {}))(e.prov || (e.shape && runProvenance(e.shape.params))),
+      ...(e.dropped ? { drop_cells: e.dropped } : e.loaded ? { base_shape: e.removed || e.shape.id, ...(e.removed ? { removed: true } : {}), ...(e.edited ? { edited: true } : {}) } : {}) }; off += voxelsOf(e).length; return m; });
+    const data = new Uint8Array(off); let o = 0; for (const e of own) { data.set(voxelsOf(e), o); o += voxelsOf(e).length; }
     const gone = list.filter((e) => e.gone).reduce((l, e) => joinGone(l, e.gone), []);   // shapes deleted here (#451); document_js adds the file's
     const goneSaid = anonymous ? rename(gone, mine, who, NO_NAME) : gone;
     return pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.document_js;
@@ -1373,6 +1433,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
           vertices: o.vertices, author: o.author || '', created: o.created || '', ...(o.params ? { params: o.params } : {}), ...(shapeColor(o.color) ? { color: shapeColor(o.color) } : {}), ...(shapeName(o.name) ? { name: shapeName(o.name) } : {}), ...(shapeNumber(o.number) ? { number: shapeNumber(o.number) } : {}),
           ...(o.edited_by ? { edited_by: plain(o.edited_by, 200), edited: plain(o.edited || '', 40) } : {}), ...(o.records.length ? { records: o.records } : {}), ...(typeof o.same === 'string' && o.same ? { same: o.same.slice(0, 300) } : {}), ...(o.plane ? { plane: o.plane } : {}), ...own } });
     }
+    const none = () => ({ box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid });
+    if (!on) for (const c of r.meta.cells || []) edits.push(c.unshown ? { id: store.newId(), task: c.task, ...none(), unshown: c.unshown } : { id: store.newId(), task: c.task, ...none(), prov: c.prov,   // on a picture beside the image they are kept in its file
+      cells: { id: `cells-${c.task === CELLS ? '' : `${c.task}-`}${c.first}`, runs: new Uint32Array(piece(c).buffer), n: c.n, first: c.first, last: c.last, cls: c.cls, top: c.top, chunks: c.chunks, prov_id: c.prov_id } });
     for (const e of edits) if (e.shape && e.shape.records) fromFile.set(e.shape.id, e.shape.records);
     if (!edits.length) edits.push({ id: store.newId(), task: Object.keys(TRACE_TASKS)[0], box: [0, 0, 0, 0, 0, 0], data: new Uint8Array(0), fill: null, loaded: bid, ...own });   // keeps the file for export
     return { edits, talk, leftOut };
@@ -1415,6 +1478,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     // (`fixed`: why). All are marked, so export keeps the file as it was (but for the shapes edited here) and links say they
     // cannot carry them
     const have = new Set(store.shapes.map((q) => q.id)), dup = replace ? 0 : r.meta.outlines.filter((o) => have.has(o.id)).length;
+    if (!replace && (r.meta.cells || []).length && store.holds((e) => !!e.cells)) throw new Error('there are nuclei here already, and this file has nuclei too: export (or clear) first');   // two groups must not have the same numbers
     if (dup) throw new Error(`${dup} shapes of this file are already in the view (an export of this session?): clear first`);
     const was = { grid, store, saved, merged, known, away, doc, comingAsks }, had = [numbers.most([]), numbers.given], lists = [hidden, drawnOn, bases, sets, pinned, mine, fromFile, left, coming, own, without].map((m) => [m, [...m]]);
     const undo = (e) => {                                                        // these cannot be shown: all as it was
@@ -1433,11 +1497,11 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     bases.set(bid, text); store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();   // the numbers of shapes that are gone, too
     saved = { ...saved, edits: new Set([...saved.edits, ...edits]) };
     try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
-    const drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
+    const nuclei = edits.filter((e) => e.cells).map((e) => cellsName(e.cells)).join(', '), unshown = edits.reduce((n, e) => n + (e.unshown || 0), 0), drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
     const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
-    const tilted = countTilted(lab), lost = `${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
-    note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${drawn} outlines (level ${grid.level})${others ? `, and keeps ${others} that belong to no labels shown here` : ''}${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(merged.people.length ? [`${changed}${ofPeople(edits)}${elsewhere(vol)}${lost}.`, 'read'] : changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${drawn} outlines${elsewhere(vol)}${lost}.`] : []));
-    return { blocks: r.meta.blocks.length, outlines: drawn, changed: change === 'changed', merged: merged.people.length ? `. ${ofPeople(edits)}` : '' };
+    const tilted = countTilted(lab), lost = `${unshown ? `. ${unshown.toLocaleString('en-US')} nuclei or other objects of this file are too many to show here. Saving keeps them` : ''}${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
+    note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${drawn} outlines${nuclei && `, and ${nuclei}`} (level ${grid.level})${others ? `, and keeps ${others} that belong to no labels shown here` : ''}${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(merged.people.length ? [`${changed}${ofPeople(edits)}${elsewhere(vol)}${lost}.`, 'read'] : changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${drawn} outlines${nuclei && `, and ${nuclei}`}${elsewhere(vol)}${lost}.`] : []));
+    return { blocks: r.meta.blocks.length, outlines: drawn, nuclei, changed: change === 'changed', merged: merged.people.length ? `. ${ofPeople(edits)}` : '' };
   }
 
   /** An image stands beside the first one now: shapes can be on it, in a document of their own (#461). src: as openSource takes it. pixels: its size is not
@@ -1490,8 +1554,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   let outlined = { list: [] };
   /** what an undo or redo did, by name: the shape may be on another plane, and then this line is all that shows it */
   function whatChanged(was, now, what) {
-    const by = (list) => new Map(list.map((e) => [e.shape ? e.shape.id : e.id, e])), a = by(was), b = by(now);
-    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} ${whereOf(s)}`} ${does(list.length > 1)}`]; };
+    const by = (list) => new Map(list.filter((e) => !e.dropped).map((e) => [e.shape ? e.shape.id : e.cells ? e.cells.id : e.id, e])), a = by(was), b = by(now);
+    const tell = (list, does) => { if (!list.length) return []; const s = list[0].shape; if (list.length === 1 && list[0].cells) return [`${cellsName(list[0].cells)} ${does(true)}`]; return [`${list.length > 1 || !s ? `${list.length} shape${list.length > 1 ? 's' : ''}` : `${named(s.label)} ${whereOf(s)}`} ${does(list.length > 1)}`]; };
     const onlyTalk = (x, y) => x !== y && !!x.shape && !!y.shape && x.data === y.data && x.fill === y.fill && recordsOf(x.shape) !== recordsOf(y.shape) && JSON.stringify({ ...x.shape, records: 0 }) === JSON.stringify({ ...y.shape, records: 0 });
     const talked = (list) => (list.length ? [`the comments on ${list.length > 1 ? `${list.length} shapes` : `${named(list[0].shape.label)} ${whereOf(list[0].shape)}`} are ${what === 'undo' ? 'as before the last change' : 'changed again'}`] : []);
     return [...tell([...a].filter(([k]) => !b.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} taken away`), ...tell([...b].filter(([k]) => !a.has(k)).map(([, e]) => e), (n) => `${n ? 'are' : 'is'} back`),
@@ -1547,9 +1611,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     /** what just happened on the page is the next step for undo: { undo, redo }, or null when it no longer counts */
     aside(s) { aside = s && { ...s, store, place: place(), undone: false }; },
     thickness,
-    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); kept = null; without.clear(); comingAsks = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
+    clear() { cleared++; endWork(); for (const s of numbered()) numbers.gone(s.label, s.number); if (drawing) endDrawing(); select(null); setProps([]); found = null; hidden.clear(); drawnOn.clear(); store = new TraceStore(); saved = mark(); grid = null; bases.clear(); sets.clear(); merged = mergedSets(sets); known = new Map(); pinned.clear(); coming.clear(); mine.clear(); fromFile.clear(); left.clear(); away = null; own.clear(); kept = null; without.clear(); comingAsks = false; doc = Math.random().toString(36).slice(2, 10); refreshLayers(); note('trace: cleared; the next shape picks the label level from the zoom', 'Cleared. The next shape decides again how fine the labels are.'); },
     counts: (task = opt.task) => countLabels(inSets(editsOn()), task),
-    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, own: editsOn().length, beside: [...besides.values()].map(({ asset, role }) => ({ asset, role, edits: editsOn(asset).length })), doc, last, loaded: hasLoaded(), drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
+    info: () => ({ grid: grid && { level: grid.level, shape: grid.shape, vs: grid.vs, off: grid.off }, edits: store.edits.length, own: editsOn().length, beside: [...besides.values()].map(({ asset, role }) => ({ asset, role, edits: editsOn(asset).length })), doc, last, loaded: hasLoaded(), groups: cellsOn().length, drawing: !!drawing, placing: drawing && drawing.clicks ? drawing.pts.length : 0, low: !!drawing && drawing.down.y > innerHeight / 2, ready: !!(drawing && drawing.clicks && drawing.pts.length >= minVertices(kindNow(drawing))), byHand: reach > 1, linkNote, lastTry, rebuildLog }),
     bounds: (task = opt.task) => taskBounds(inSets(editsOn()), task),
     valueAt: (task, z, y, x) => renderBox(inSets(editsOn()), task, x, x + 1, y, y + 1, z, z + 1)[0],
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
@@ -1558,7 +1622,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     /** the image has another voxel size now (#269): shapes stay at their pixels, the grid and loaded documents take the new size. The caller
      *  has taken the trace layers out of the view and put the image back with its new size. */
     async rescale() {
-      setProps([]); if (!grid) return; const was = grid; grid = await makeGrid(was.level, was.src); doc = Math.random().toString(36).slice(2, 10);
+      setProps([]); found = null; if (!grid) return; const was = grid; grid = await makeGrid(was.level, was.src); doc = Math.random().toString(36).slice(2, 10);
       const own = new Set(store.edits.filter(onOf).map((e) => e.loaded)); for (const [k, text] of bases) if (!own.has(k)) bases.set(k, rescaleLabels(text, was.vs, grid.vs, pixelAxes(grid)));
       if (store.edits.length) saved = { ...saved, stale: true }; pinned.clear(); refreshLayers();
     },
@@ -1586,7 +1650,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     // take mark() before an export starts and give it to saved() once the file is out: what was drawn in between stays unsaved
     unsaved, mark: () => ({ ...mark(), without: [...coming.values(), ...onlyOutlines()].map(idOf) }),
     /** first: the file has only the labels of the first image; what is on others stays as it was saved before (#461) */
-    saved(m) { saved = m; away = null; own.clear(); without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
+    saved(m) { saved = m; const file = store.edits.find((e) => e.loaded); for (const e of m.edits) if (e.cells && !e.loaded) e.cells.file = file ? fileOf(file) : doc; away = null; own.clear(); without.clear(); for (const id of m.without) without.add(id); fileNow(); heard(); },   // the person was asked about what is away, and about these (shell.js)
     /** goes up when the view that the tab keeps for a reload may have a text of a comment that was deleted since */
     get renew() { return renew; },
     /** how many shapes wait for the person's approval of their layer (#531). Not those that the person has saved without */
@@ -1610,7 +1674,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       const of = [...left], changed = back ? back.changed.filter((id) => left.has(id)) : [], ids = new Set(); awayNow(); let gone = stillAway(away, [...saved.edits].filter((e) => e.shape && !e.loaded).map((e) => recordsOf(e.shape))) || NONE_AWAY;
       const files = [], labels = new Set(gone.labels || []);   // a file, its shapes included, does not come back (#254)
       for (const e of saved.edits) {
-        if (e.loaded) { if (e.shape) files.push(e.shape.id); else if (heldByNone(e)) labels.add(fileOf(e)); }
+        if (e.loaded && e.shape) files.push(e.shape.id); else if ((e.loaded || e.cells) && heldByNone(e)) labels.add(fileOf(e));
         const l = e.shape ? recordsOf(e.shape) : NO_RECORDS; if (!l.length) continue; if (e.loaded) { gone = alsoAway(gone, l); continue; }
         const now = store.lastShape(e.shape.id), v = recordsForView(l, now ? recordsOf(now) : l); of.push([e.shape.id, v.records]); gone = { ...gone, earlier: [...new Set([...gone.earlier, ...v.earlier])] }; if (v.changed || loose.has(e)) changed.push(e.shape.id);
         for (const r of v.records) if (mine.has(r.id)) ids.add(r.id);
@@ -1694,7 +1758,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     at: shapesAt,
     set naming(f) { naming = f; dashSoon(); },
     selection: () => (sel ? { id: sel.id, vertex: sel.vertex } : null),
-    edit: (id, op) => (shapesOut() ? shapesBack().then(() => editShape(id, op)) : editShape(id, op)), deleteKey,
+    edit: (id, op) => (op && op.op === 'remove' && cellsEdit(id) ? (async () => removeCells(id))() : shapesOut() ? shapesBack().then(() => editShape(id, op)) : editShape(id, op)), deleteKey,
     // the regions list (#149): every shape with what the list shows, and whether its plane passes through the current position
     regions() {
       const pos = core.position(), gi = dimIdx(), historyOf = (e) => {                   // a shape of a file: its history (#451); a drawn one: by its author
@@ -1716,21 +1780,25 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     },
     /** hide or show several shapes at once; those that went meanwhile are passed over. One rebuild of the layers for all of them
      *  (a project file may hide up to 200,000 shapes, issue #253): the shapes there are looked up once, not searched for each id */
-    setHiddenAll(ids, on) { const there = new Set(store.shapes.map((s) => s.id)); for (const id of ids) if (there.has(id)) { if (on) hidden.add(id); else hidden.delete(id); } hideRev++; refreshLayers(); return on; },
+    setHiddenAll(ids, on) { const there = new Set(idsNow()); for (const id of ids) if (there.has(id)) { if (on) hidden.add(id); else hidden.delete(id); } hideRev++; refreshLayers(); return on; },
     setHidden(id, on) {                                                          // hide or show a shape in this view (outline and fill); not an edit
-      if (!store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`);
+      if (!store.shapeEdit(id) && !cellsEdit(id)) throw new Error(`no shape ${id} in this view`);
       if (on === hidden.has(id)) return on; if (on) hidden.add(id); else hidden.delete(id); hideRev++; refreshLayers(); return on;
     },
     /** show only these shapes, or all of them (null) */
-    showOnly(ids) { const keep = ids && new Set(ids); hidden.clear(); if (keep) for (const s of store.shapes) if (!keep.has(s.id)) hidden.add(s.id); hideRev++; refreshLayers(); },
+    showOnly(ids) { const keep = ids && new Set(ids); hidden.clear(); if (keep) for (const id of idsNow()) if (!keep.has(id)) hidden.add(id); hideRev++; refreshLayers(); },
     listen(f) { heard = f; },
     // what a model found and the person has not kept yet (Run, #450)
-    propose, keep, discard, drawnOnto,
-    proposals: () => props.map((p) => ({ id: p.id, label: JSON.parse(JSON.stringify(p.spec.label)), color: outlineColor(p.spec), area: p.area, holes: p.holes, cut: p.cut, plane: Math.floor(p.z), here: proposalShown(p), chosen: p.id === chosenProp })),
+    propose, proposeCells, keep, discard, drawnOnto, groups,
+    /** a result was taken off the image: what it proposed goes too */
+    layerGone(name) { if (found && found.layers.includes(name)) { found = null; heard(); } },
+    goToGroup(id) { const e = cellsEdit(id), at = e && cellsAt(e.cells); if (!at) throw new Error(`no group ${id} in this view`); return hold() ? null : toCells(at); },
+    /** single shapes, then the group of many small objects (`objects`: how many) */
+    proposals: () => [...props.map((p) => ({ id: p.id, label: JSON.parse(JSON.stringify(p.spec.label)), color: outlineColor(p.spec), area: p.area, holes: p.holes, cut: p.cut, plane: Math.floor(p.z), here: proposalShown(p), chosen: p.id === chosenProp })), ...(found ? [{ id: found.id, label: { source: 'list', list: CELLS, text: 'nuclei' }, color: '#4dd8ff', area: found.covered, holes: 0, cut: false, plane: found.planes[0], planes: found.planes, here: true, chosen: false, objects: found.n, name: cellsName({ cls: 2, n: found.n }), model: found.run.model }] : [])],
     chooseProposal(id) { chosenProp = props.some((p) => p.id === id) ? id : null; propRev++; if (chosenProp) pick(null); heard(); },
-    goToProposal(id) { const p = props.find((q) => q.id === id); if (!p || hold()) return; api.chooseProposal(id); const at = [0, 1].map((k) => { const v = p.points.map((q) => q[k]); return (Math.min(...v) + Math.max(...v)) / 2; }); core.moveTo({ z: p.z, y: at[0], x: at[1] }); },
+    goToProposal(id) { if (found && found.id === id) { if (!hold()) toCells(found); return; } const p = props.find((q) => q.id === id); if (!p || hold()) return; api.chooseProposal(id); const at = [0, 1].map((k) => { const v = p.points.map((q) => q[k]); return (Math.min(...v) + Math.max(...v)) / 2; }); core.moveTo({ z: p.z, y: at[0], x: at[1] }); },
     /** labeling blind: nothing that software found is on the image */
-    hideProposals(on) { propsHidden = !!on; propRev++; },
+    hideProposals(on) { const was = propsHidden; propsHidden = !!on; propRev++; if (was !== propsHidden && cellsOn().length) refreshLayers(new Set(), { asWas: true }); },
     /** the list picked a shape: it is outlined on the image, and Edit selects it */
     choose(id) { if (!store.shapeEdit(id)) throw new Error(`no shape ${id} in this view`); if (opt.on && opt.tool === 'edit') select(id, null); else pick(id); return id; },
     goTo(id) {                                                                   // move the view to the shape's plane, centred on it

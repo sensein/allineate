@@ -12,6 +12,7 @@
 // Conventions: label-grid voxel indices are local to the volume (0-based, axes z, y, x); a voxel's centre is at its integer
 // index. Neuroglancer's global voxel k spans [k, k + 1), so level-l voxel i covers global [off + i f, off + (i + 1) f), f = 2^l.
 
+import { paintRuns, type Cells } from './cells.js';
 import type { Rec } from './records.js';
 
 export type Axis = 'z' | 'y' | 'x';
@@ -557,7 +558,9 @@ export interface Edit {
   fill: number | null;
   /** the vector shape (the source of truth); data holds its fill, when it has one */
   shape?: Shape;
-  /** blocks from a loaded document: the provenance record of their voxels */
+  /** many small objects in place of voxels of its own (#681): `data` is empty then */
+  cells?: Cells;
+  /** blocks from a loaded document, or objects: the provenance record of their voxels */
   prov?: Record<string, unknown>;
   /** without a shape: the image it is of, as a shape's `on` says it */
   on?: string;
@@ -641,6 +644,10 @@ export function renderBox(
   const out = new Uint32Array(Math.max(0, W * H * (z1 - z0)));
   for (const e of edits) {
     if (e.task !== task) continue;
+    if (e.cells) {
+      paintRuns(e.cells.runs, out, x0, x1, y0, y1, z0, z1);
+      continue;
+    }
     const [ez, ey, ex, nz, ny, nx] = e.box;
     const [zs, ze] = intersect(z0, z1, ez, ez + nz);
     const [ys, ye] = intersect(y0, y1, ey, ey + ny);
@@ -1200,3 +1207,5 @@ export function rescaleLabels(text: string, from: Vec3, to: Vec3, pixelAxes: rea
 
 // shapes on a picture that is cut at an angle to its own axes (#461)
 export * from './tilted.js';
+// many small objects as one annotation (#681)
+export * from './cells.js';

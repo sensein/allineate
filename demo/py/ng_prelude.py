@@ -415,7 +415,9 @@ class trace:
         """Painted edits -> a allineate.labels LabelDocument. volume: dict for VolumeRef; edits: list of dicts with task, box
         [z0, y0, x0, nz, ny, nx], data (uint8, C order), fill (class id, 0 = erase, None = data values), optional shape
         {id, kind, closed, fill, mode, cls, label, axis, index, vertices, author, created, params} (issue #145; an older
-        `stroke` {cls, mode, axis, index, vertices} is a filled freehand shape) and prov (provenance dict of a block).
+        `stroke` {cls, mode, axis, index, vertices} is a filled freehand shape) and prov (provenance dict of a block). An edit
+        with `cells` is a group of objects of an instance set (issue #681, `_add_cells`), and one with `drop_cells` takes a
+        group of `base` out (`_drop_cells`).
 
         Shapes become annotations with the shape's id: closed ones (polygon, freehand) polygons, open lines polylines bound
         to their plane; properties {mode, tool: "trace", level, kind, fill, params}, plus label, author and created.
@@ -481,7 +483,13 @@ class trace:
                 raise L.SchemaError("edits of loaded shapes need the document they were loaded from")
             trace._edit_loaded(doc, changed, prov_for, annotator)
         for e in edits:
-            if e.get("base_shape"):
+            if e.get("drop_cells"):
+                trace._drop_cells(doc, e["task"], **e["drop_cells"])
+        for e in edits:
+            if e.get("base_shape") or e.get("drop_cells"):
+                continue
+            if e.get("cells"):
+                trace._add_cells(doc, e, prov_for(e))
                 continue
             task = e["task"]
             if task not in doc.label_sets:
@@ -515,6 +523,116 @@ class trace:
                                properties=props, ann_id=sid if sid and sid not in doc.annotations else None, **extra)
         L.join_same_shapes(doc.annotations.values())                     # a comment on one copy of a shape is in all (#469)
         return doc
+
+    # ---- groups of many small objects (issue #681): the nuclei that a model found, kept as one annotation. In the document they are instances of
+    # an instance set of task `cells`, each with a number of its own, all with one provenance record; that record and the class are the group
+    CELLS = "cells"
+    CELL_CHUNKS = (4, 128, 128)     # of a new set (cells.ts has the same): a result of a few planes takes no room for 32
+    CELL_GROUPS = 50                # a file with more of them, or with more runs, is kept as it is and not shown
+    CELL_RUNS = 1_000_000
+
+    @staticmethod
+    def _add_cells(doc, e, pid):
+        """Write a group: `cells` {cls, first} and `data`, the bytes of uint32 runs [z, y, x, length, id]. The numbers stay as they are, unless
+        the set has one of them already: then all move up by the same amount."""
+        from allineate import labels as L
+        name, cls = e["task"], int(e["cells"]["cls"])
+        if name not in doc.label_sets:
+            doc.add_label_set(name, name.split(L.MERGE_SET_SEP)[0], chunks=trace.CELL_CHUNKS)
+        ls = doc.label_sets[name]
+        if ls.kind != "instance" or cls not in ls.allowed_classes:
+            raise L.SchemaError(f"label set {name!r} cannot hold a group of objects of class {cls}")
+        runs = np.frombuffer(np.asarray(e["data"], np.uint8).tobytes(), "<u4").reshape(-1, 5)
+        if not len(runs):
+            raise L.SchemaError("a group of objects without voxels")
+        z, y, x, n, ids = runs.T.astype(np.int64)
+        shp = ls.labels.shape
+        if not n.min() or not ids.min() or z.max() >= shp[0] or y.max() >= shp[1] or (x + n).max() > shp[2]:
+            raise L.SchemaError("objects lie outside the label grid")
+        top = max(ls.instances, default=0)
+        if ls.instances and ids.min() <= top:
+            ids = ids + (top + 1 - ids.min())
+        cz, cy, cx = ls.labels.chunks
+        c0, more = x // cx, (x + n - 1) // cx - x // cx + 1              # a run over the side of a chunk is cut there
+        i = np.repeat(np.arange(len(x)), more)
+        c = c0[i] + np.arange(len(i)) - np.repeat(np.cumsum(more) - more, more)
+        a, b = np.maximum(x[i], c * cx), np.minimum((x + n)[i], (c + 1) * cx)
+        ny, nx = -(-shp[1] // cy), -(-shp[2] // cx)
+        key = ((z[i] // cz) * ny + y[i] // cy) * nx + c
+        order = np.argsort(key, kind="stable")
+        for part in np.split(order, np.flatnonzero(np.diff(key[order])) + 1):
+            k = int(key[part[0]])
+            at = (k // (ny * nx), k // nx % ny, k % nx)
+            zs, ys, xs = ls.labels.chunk_slices(at)
+            h, w = ys.stop - ys.start, xs.stop - xs.start
+            ch = ls.labels.data.get(at)
+            ch = np.zeros((zs.stop - zs.start, h, w), np.uint32) if ch is None else np.array(ch)
+            m = b[part] - a[part]
+            start = ((z[i[part]] - zs.start) * h + y[i[part]] - ys.start) * w + a[part] - xs.start
+            vox = np.repeat(start - (np.cumsum(m) - m), m) + np.arange(m.sum())
+            if ch.reshape(-1)[vox].any():
+                raise L.SchemaError("objects of two groups lie on the same voxels")
+            ch.reshape(-1)[vox] = np.repeat(ids[i[part]], m)
+            ls.labels.data[at] = ch
+        for iid in np.unique(ids).tolist():
+            ls.instances[iid] = {"class": cls, "prov": pid}
+
+    @staticmethod
+    def _drop_cells(doc, name, prov, cls):
+        """Take the group with provenance record `prov` and class `cls` out of the set `name`."""
+        from allineate import labels as L
+        ls = doc.label_sets.get(name)
+        ids = [i for i, r in ls.instances.items() if r["prov"] == prov and r["class"] == cls] if ls is not None and ls.kind == "instance" else []
+        if not ids:
+            raise L.SchemaError(f"no such group of objects in label set {name!r} of the loaded document")
+        for key, ch in list(ls.labels.data.items()):
+            gone = np.isin(ch, ids)
+            if gone.any():
+                ls.labels.data[key] = np.where(gone, 0, ch).astype(np.uint32)
+                if not ls.labels.data[key].any():
+                    del ls.labels.data[key]
+        for i in ids:
+            del ls.instances[i]
+        gone = set(ids)
+        for a in doc.annotations.values():
+            if a.label_set == name and a.instance in gone:
+                a.instance = None
+
+    @staticmethod
+    def _cells(doc):
+        """The groups of a document, for display: one for each (set of task `cells`, provenance record, class) as {task, cls, n, first, last, top,
+        chunks, prov_id, prov, data}, data being uint32 runs as `_add_cells` takes them. A set with more groups or runs than the page shows
+        gives {task, unshown: how many objects} instead. Sets of other instances (vessels) are kept and not listed."""
+        out = []
+        for name, ls in sorted(doc.label_sets.items()):
+            if ls.kind != "instance" or ls.task != trace.CELLS or not ls.instances:
+                continue
+            kinds = {}
+            ids = np.array(sorted(ls.instances), np.int64)
+            of = np.array([kinds.setdefault((ls.instances[i]["prov"], ls.instances[i]["class"]), len(kinds)) for i in ids.tolist()])
+            parts, count = [], 0
+            for key in sorted(ls.labels.data) if len(kinds) <= trace.CELL_GROUPS else ():
+                ch, sl = ls.labels.data[key], ls.labels.chunk_slices(key)
+                on = ch != 0
+                other = ch[:, :, 1:] != ch[:, :, :-1]
+                begin, end = on.copy(), on.copy()
+                begin[:, :, 1:] &= other
+                end[:, :, :-1] &= other
+                z, y, x = np.nonzero(begin)
+                count += len(x)
+                if count > trace.CELL_RUNS:
+                    break
+                parts.append(np.stack([z + sl[0].start, y + sl[1].start, x + sl[2].start, np.nonzero(end)[2] - x + 1, ch[begin]], 1).astype(np.uint32))
+            if len(kinds) > trace.CELL_GROUPS or count > trace.CELL_RUNS:
+                out.append({"task": name, "unshown": len(ids)})
+                continue
+            runs = np.concatenate(parts) if parts else np.zeros((0, 5), np.uint32)
+            mine = of[np.searchsorted(ids, runs[:, 4])]
+            for (pid, cls), k in kinds.items():
+                own = ids[of == k]
+                out.append({"task": name, "cls": cls, "n": len(own), "first": int(own[0]), "last": int(own[-1]), "top": int(ids[-1]),
+                            "chunks": list(ls.labels.chunks), "prov_id": pid, "prov": doc.provenance[pid].to_dict(), "data": runs[mine == k]})
+        return out
 
     @staticmethod
     def _shape_annotation(doc, st):
@@ -1227,7 +1345,12 @@ class trace:
 
     @staticmethod
     def load(d):
-        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines), for display. Blocks: one per (task,
+        """What `_load` gives, without the groups of objects."""
+        return trace._load(d)[:3]
+
+    @staticmethod
+    def _load(d):
+        """Label JSON (a document or a project file) -> (volume dict, blocks, outlines, groups of objects: `_cells`), for display. Blocks: one per (task,
         chunk, provenance id) with class values of semantic sets; outlines: every shape on a plane (polygon annotations,
         and polylines bound to a plane) as {id, task, cls, mode, kind, fill, label, author, created, axis, index,
         vertices, prov, params}, in the order they were painted; copies of one shape (#469) also with `same` (the id it had)
@@ -1253,7 +1376,7 @@ class trace:
         blocks, outlines, shown, splits, costs = [], [], 0, {}, trace._costs(doc)
         for name, ls in sorted(doc.label_sets.items()):
             if ls.kind != "semantic":
-                continue                                                 # instance sets pass through on export; not shown here
+                continue                                                 # instance sets pass through on export; `_cells` shows those of nuclei
             sp = splits[name] = trace._split(doc, name, costs)
             touched = sp.get("touched", {})
             for key in sorted(ls.labels.data):
@@ -1306,20 +1429,23 @@ class trace:
             if same["left_out"].get(a.id):
                 o["left_out"] = same["left_out"][a.id]                   # records the join of its copies left out: the page counts them
             outlines.append(o)
-        return doc.volume.to_dict(), blocks, outlines
+        return doc.volume.to_dict(), blocks, outlines, trace._cells(doc)
 
     @staticmethod
     def load_js(text, tilted=False):
-        """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines, concatenated
-        bytes of the blocks, then of the masks)."""
+        """Viewer import: label JSON text -> (JSON of volume / blocks and shape masks without data / outlines / groups of objects,
+        concatenated bytes of the blocks, then of the masks, then of the runs of the groups)."""
         import json
         trace.tilted = bool(tilted)
-        vol, blocks, outlines = trace.load(json.loads(text))
+        vol, blocks, outlines, cells = trace._load(json.loads(text))
         parts, off = [], 0
         for b in [*blocks, *(o["mask"] for o in outlines if "mask" in o)]:  # a shape's voxels: offset / length in its mask
             d = np.ascontiguousarray(b.pop("data"), np.uint8).reshape(-1)
             b["offset"], b["length"] = off, int(d.size); off += d.size; parts.append(d)
-        return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))
+        for c in (c for c in cells if "data" in c):
+            d = np.frombuffer(c.pop("data").astype("<u4").tobytes(), np.uint8)
+            c["offset"], c["length"] = off, int(d.size); off += d.size; parts.append(d)
+        return json.dumps({"volume": vol, "blocks": blocks, "outlines": outlines, "cells": cells}), (np.concatenate(parts) if parts else np.zeros(0, np.uint8))
 
 
 _DEFAULT_FILL = trace.__dict__["fill"]

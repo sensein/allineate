@@ -213,7 +213,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
       try { r = await inViewer(h, besideFile(h, file).then((d) => d || h.trace.loadFile(file))); } catch (e) { if (!e.gone || i || onScreen() !== at) throw e; }   // once more, when the viewer's page alone was loaded again
     }
     state.unopened = null;                                                         // labels are here now: Save no longer asks about those of a project (#526)
-    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`); wrong.delete(NOT_OPENED);
+    say(`loaded labels from ${file.name}: ${r.blocks} label blocks, ${r.outlines} outlines${r.nuclei ? `, ${r.nuclei}` : ''}${r.merged || ''}`); wrong.delete(NOT_OPENED);
   }
   /** "Add only the comments": those of a project or label file go onto the shapes that are on screen, and nothing else of the file comes in (#462) */
   async function addComments(file) {
@@ -237,7 +237,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   /** the labels of a project file in place of those on screen, which stay when these cannot be opened (#526) */
   async function loadLabelText(h, text, what) {
     const r = await inViewer(h, h.trace.loadJson(text, true));
-    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.merged || ''}`;
+    return `${what}: ${r.blocks} label blocks, ${r.outlines} outlines${r.nuclei ? `, ${r.nuclei}` : ''}${r.merged || ''}`;
   }
 
   async function load(file) {
@@ -284,7 +284,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
       // all in one pass, with one rebuild of the layers; the note counts those that are there
       const hide = readAnnotateSettings(p.manifest.view.ui.annotate).settings.hidden || [];
       if (hide.length) h.trace.setHiddenAll(hide, true);
-      const hid = hide.length ? h.trace.regions().filter((r) => r.hidden).length : 0;
+      const hid = hide.length ? [...h.trace.regions(), ...h.trace.groups()].filter((r) => r.hidden).length : 0;
       if (hid) notes.push(`${hid} shape(s) hidden in the list of annotations, as saved`);
       const docs = p.labels.map(({ name, text }) => ({ name, text }));
       nowOpen({ file: file.name, hook: h, doc: h.trace.info().doc, rev: h.trace.rev, active: doc.name, beside: [], docs, id: new Set(docs.map((d) => d.name)) }); await openBeside(h);

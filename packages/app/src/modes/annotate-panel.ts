@@ -45,6 +45,38 @@ export interface PanelRegion extends Region {
   length?: number;
   unit?: 'mm' | 'px';
 }
+/** many small objects as one entry (#681), as `groups()` of demo/trace-ui.js gives them */
+export interface PanelCells {
+  id: string;
+  /** "Nuclei: 1,234" */
+  name: string;
+  n: number;
+  /** the source of its provenance record, and the model when one found them */
+  source: string;
+  model?: string;
+  /** mm2 of the image that the model looked at */
+  area?: number;
+  planes?: [number, number];
+  here: boolean;
+  hidden: boolean;
+  saved: boolean;
+  loaded?: boolean;
+}
+/** where a group is from and where it lies: short for the row, and in full */
+export function cellsFacts(g: PanelCells, from: string): { short: string; full: string } {
+  const who = g.model ? from : g.source === 'human' ? 'marked by a person' : 'from a file';
+  const size = g.area === undefined ? '' : `in ${sizeText({ area: g.area, unit: 'mm' })}`;
+  const [a, b] = g.planes ?? [];
+  const where = a === undefined ? '' : a === b ? `plane ${a}` : `planes ${a} to ${b}`;
+  const full = [
+    who,
+    size && `${size} of the image`,
+    where,
+    g.model ? 'found by software, kept as a whole' : '',
+    g.loaded ? 'from a file' : '',
+  ];
+  return { short: [who, size].filter(Boolean).join(' · '), full: [...new Set(full.filter(Boolean))].join(', ') };
+}
 const labelKey = (l: Label): string => key(l as Parameters<typeof key>[0]);
 export type Filter = 'all' | 'here' | 'new' | 'open';
 
@@ -196,6 +228,11 @@ export const talkText = (r: Pick<PanelRegion, 'comments' | 'open'>): string =>
 
 export interface PanelDeps {
   regions(): PanelRegion[] | null;
+  /** the groups of many small objects, each one row */
+  cells?(): PanelCells[];
+  /** the model of a group, in words */
+  fromModel?(id: string): string;
+  goCells?(g: PanelCells): void;
   /** how many shapes, as last saved, wait for the person's approval of their layer, after a reload (#531) */
   waiting?(): number;
   current(): Label;
@@ -317,7 +354,7 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     const beside = [li?.nextElementSibling, li?.previousElementSibling].map((x) => (x as HTMLElement | null | undefined)?.dataset.id);
     const next = li?.contains(document.activeElement) ? beside.find((x) => x) : undefined;
     try {
-      await d.edit(id, { op: 'remove', called: nameOf(id) });
+      await d.edit(id, { op: 'remove', called: nameOf(id) }); // a group too
     } catch {
       return; // the page says what went wrong (demo/trace-ui.js)
     } finally {
@@ -427,6 +464,33 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
     go.disabled = shown.disabled = !!r.filling;
     del.disabled = !!r.filling || !!kept;
     li.append(go, shown, del);
+    return li;
+  }
+  function cellsRow(g: PanelCells, fresh: boolean): HTMLLIElement {
+    const facts = cellsFacts(g, g.model ? (d.fromModel?.(g.model) ?? g.model) : '');
+    const li = h('li', { className: 'region-cells', dataset: { id: g.id, hidden: g.hidden ? '1' : '0' } });
+    if (fresh) {
+      li.classList.add('new');
+      li.addEventListener('animationend', () => li.classList.remove('new'));
+    }
+    const go = h(
+      'button',
+      { type: 'button', className: 'region-go', title: `${g.name}: ${facts.full}. Go to them`, onclick: () => d.goCells?.(g) },
+      icon('dots'),
+      h('span', { className: 'region-label' }, g.name),
+    );
+    if (!g.saved) go.append(h('i', { className: 'region-saved', role: 'img', title: 'Not saved yet', 'aria-label': 'Not saved yet' }));
+    go.append(h('span', { className: 'region-meta' }, facts.short));
+    const what = `Delete ${g.name}`;
+    li.append(
+      go,
+      eye(g.hidden, g.name, 'Hide or show in this view. Files keep them', () => d.hide([g.id], !g.hidden)),
+      h(
+        'button',
+        { type: 'button', className: 'region-del', title: what, 'aria-label': what, onclick: () => void remove(g.id) },
+        icon('trash'),
+      ),
+    );
     return li;
   }
   /** what the person has typed into the name and not finished is kept, also when the box is for another shape next */
@@ -566,8 +630,16 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
       query,
       colorOf: d.classColor,
     });
-    const unsaved = all.filter((r) => !r.saved).length;
-    const lines = shown.flatMap((g) => [
+    const cells = (found && d.cells?.()) || [];
+    const q = query.trim().toLowerCase();
+    const seen = cells.filter(
+      (g) =>
+        (filter === 'all' || (filter === 'here' ? g.here : filter === 'new' && !g.saved)) &&
+        (!q || `${g.name} ${g.model ? (d.fromModel?.(g.model) ?? g.model) : ''}`.toLowerCase().includes(q)),
+    );
+    const total = all.length + cells.length;
+    const unsaved = [...all, ...cells].filter((r) => !r.saved).length;
+    const shapeLines = shown.flatMap((g) => [
       { key: `label ${g.key}`, from: JSON.stringify([g.label, g.color, g.digit, g.current, g.hidden, g.ids]), draw: () => headOf(g) },
       ...g.rows.map((r) => {
         const name = names.get(r.id)!;
@@ -578,8 +650,12 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
         };
       }),
     ]);
+    const lines = [
+      ...shapeLines,
+      ...seen.map((g) => ({ key: `cells ${g.id}`, from: JSON.stringify({ ...g, here: 0 }), draw: () => cellsRow(g, g.id === fresh) })),
+    ];
     const waits = d.waiting?.() ?? 0;
-    const now = [...lines.map((l) => l.from), all.length, unsaved, filter, waits].join('\n');
+    const now = [...lines.map((l) => l.from), total, unsaved, filter, waits].join('\n');
     let fresh = ''; // one that was just drawn, not many of a link or a file
     if (force || now !== sig) {
       sig = now;
@@ -608,13 +684,13 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
           b.replaceChildren(icon('bub'), String(open));
           return;
         }
-        const n = k === 'all' ? all.length : k === 'new' ? unsaved : 0;
+        const n = k === 'all' ? total : k === 'new' ? unsaved : 0;
         b.textContent = n || k === 'all' ? `${text} ${n}` : text;
       });
       const at = document.activeElement as HTMLElement | null;
       const li = at && ul.contains(at) ? at.closest('li') : null;
       const held = li ? { id: li.dataset.id, label: li.dataset.label, cls: at!.classList[0]! } : null; // the control that has the keyboard keeps it
-      const news = known ? all.filter((r) => !known!.has(r.id)) : [];
+      const news = known ? [...all, ...cells].filter((r) => !known!.has(r.id)) : [];
       if (news.length === 1) fresh = news[0]!.id;
       const top = ul.scrollTop;
       drawRows(lines);
@@ -626,14 +702,14 @@ export function annotatePanel(d: PanelDeps, addButton: HTMLElement): AnnotatePan
         });
         same?.querySelector<HTMLElement>(`.${held.cls}`)?.focus({ preventScroll: true });
       }
-      empty.textContent = !all.length
+      empty.textContent = !total
         ? waits
           ? `${waits} shape${waits === 1 ? '' : 's'} wait${waits === 1 ? 's' : ''} for your approval in the bar above.`
           : 'Nothing here yet. Pick Freehand or Polygon and draw on the image.'
-        : shown.some((g) => g.rows.length)
+        : seen.length || shown.some((g) => g.rows.length)
           ? ''
           : 'Nothing here.';
-      if (found) known = new Set(all.map((r) => r.id));
+      if (found) known = new Set([...all, ...cells].map((r) => r.id));
       const id = all.find((r) => r.chosen)?.id ?? '';
       if (id !== chosen) {
         chosen = id;
