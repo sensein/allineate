@@ -64,10 +64,11 @@ import {
   type ImageSpec,
   type SpecAsset,
 } from './image-spec.js';
-import { factsIn, listedFacts, siteEntries } from './entries.js';
+import { entryIn, listedFacts, siteEntries, type Entry } from './entries.js';
 import { inKnownSpace, knownPixel, NOTHING_KNOWN, readKnown, type Known } from './known.js';
 import { h } from './modes/dom.js';
-import { installCards, type Openers } from './open-cards.js';
+import { installCards, meaningsIn, type Meanings, type Openers } from './open-cards.js';
+import { waysToSee } from './open-several.js';
 import { leftText as leftOfLink, ONLY_IMAGES, readPasted, tooLong, type PastedLink } from './pasted-link.js';
 import { seenIn } from './layer-list.js';
 import { positive, twoWays } from './numbers.js';
@@ -95,6 +96,8 @@ export interface ShownImage {
   places?: (state: Parameters<typeof placesAgain>[0]) => string;
   /** what the person should know about a link or project file that names the image */
   say?: string;
+  /** a stack whose first images the person asked to see side by side */
+  beside?: boolean;
 }
 export interface OpenDataOptions {
   doc: Document;
@@ -333,8 +336,10 @@ export function installOpenData(o: OpenDataOptions) {
   /** what the person said about an image, by its id; the rest comes from its name */
   let said = new Map<string, Facts>();
   /** what the site's own list of the dandiset says (demo/collections), by the image's id */
-  let listed = new Map<string, Facts>();
-  let siteFacts: ReturnType<typeof factsIn> | null = null;
+  let listed = new Map<string, Entry>();
+  let siteEntry: ReturnType<typeof entryIn> | null = null;
+  /** the contrasts of the dandiset in words */
+  let meanings: Meanings = new Map();
   /** images of the dandiset that this list does not have, such as maps made from the others: shown on request */
   let others: Item[] = [];
   /** the images for which it is held in the list only: not in a remembered folder or a project file */
@@ -362,7 +367,7 @@ export function installOpenData(o: OpenDataOptions) {
       ...(s !== undefined ? { section: String(s) } : {}),
       ...(contrast !== undefined ? { contrast: String(contrast) } : {}),
       ...(typeof position === 'number' ? { position } : {}),
-      ...listed.get(i.id),
+      ...listed.get(i.id)?.facts,
       ...said.get(i.id),
     };
   };
@@ -385,8 +390,8 @@ export function installOpenData(o: OpenDataOptions) {
   /** notes what the site's list says about images */
   function lookIn(l: readonly { id: string; path: string }[]): void {
     for (const i of l) {
-      const f = siteFacts?.(i);
-      if (f) listed.set(i.id, f);
+      const e = siteEntry?.(i);
+      if (e) listed.set(i.id, e);
     }
   }
   /** what would be lost with the list, in words */
@@ -409,7 +414,8 @@ export function installOpenData(o: OpenDataOptions) {
     picked = [];
     said = new Map();
     listed = new Map();
-    siteFacts = null;
+    siteEntry = null;
+    meanings = new Map();
     others = [];
     unkept = new Set();
     listKey = {};
@@ -428,7 +434,7 @@ export function installOpenData(o: OpenDataOptions) {
       if (mine.signal.aborted) return false;
       lookIn(part.items);
       // a list of the site shows its images; a folder that the person named shows all it holds
-      const whole = !siteFacts || (c instanceof DandiCollection && !!c.under);
+      const whole = !siteEntry || (c instanceof DandiCollection && !!c.under);
       items.push(...(whole ? part.items : part.items.filter((i) => listed.has(i.id))));
       if (!whole) others.push(...part.items.filter((i) => !listed.has(i.id)));
       const { total } = part;
@@ -467,7 +473,14 @@ export function installOpenData(o: OpenDataOptions) {
       collection = c;
       const own = c ? await siteEntries(COLLECTIONS, c.info.id) : [];
       if (mine.signal.aborted) return;
-      if (own.length) siteFacts = factsIn(own);
+      if (own.length) {
+        siteEntry = entryIn(own);
+        meanings = await fetch(new URL('index.json', COLLECTIONS).href)
+          .then((x) => x.json())
+          .then((x) => meaningsIn(x, c!.info.id))
+          .catch(() => new Map<string, string>());
+        if (mine.signal.aborted) return;
+      }
       if (r.item) lookIn([r.item]);
       if (r.item) {
         await examine([r.item], undefined, link ? leftOfLink(link.zarrs.length - 1 + link.others) : '');
@@ -484,7 +497,7 @@ export function installOpenData(o: OpenDataOptions) {
         });
       if (mine.signal.aborted) return;
       renderScenes();
-      if (items.some((i) => listed.get(i.id)?.position !== undefined)) {
+      if (items.some((i) => listed.get(i.id)?.facts.position !== undefined)) {
         sort = 'position';
         renderList();
       }
@@ -713,6 +726,21 @@ export function installOpenData(o: OpenDataOptions) {
     { type: 'button', id: 'od-open', className: 'od-primary', onclick: () => void examine(inListOrder(picked)) },
     'Open',
   );
+  // several chosen: what the person wants to see, instead of what the files would make of them
+  const onButton = h(
+    'button',
+    { type: 'button', id: 'od-on', onclick: () => void examine(inListOrder(picked), undefined, '', 'layers') },
+    'On each other, to align them',
+  );
+  const besideButton = h(
+    'button',
+    { type: 'button', id: 'od-beside', onclick: () => void examine(inListOrder(picked), undefined, '', 'beside') },
+    'Side by side',
+  );
+  const howMany = h('b', {});
+  const howAsked = h('span', {});
+  const howWhy = h('small', { className: 'od-note' });
+  const howBox = h('div', { id: 'od-how', className: 'od-row' }, howMany, howAsked, onButton, openButton, besideButton, howWhy);
   const facts = factsEditor({
     id: 'od',
     rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),
@@ -752,12 +780,13 @@ export function installOpenData(o: OpenDataOptions) {
     'Show more',
   );
   listBox.append(
-    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all, openButton),
-    h('p', { className: 'od-note' }, 'Pick one image, or several to open them together. Sections become a stack in the order of the list.'),
+    h('div', { className: 'od-row' }, search, sorting, h('label', { className: 'od-check' }, back, 'reversed'), all),
+    h('p', { className: 'od-note' }, 'Pick one image, or several to see them together.'),
     sceneBox,
     facts.element,
     rows,
     h('div', { className: 'od-row' }, moreButton, furtherButton, othersButton),
+    howBox,
     keepBox,
   );
 
@@ -840,6 +869,12 @@ export function installOpenData(o: OpenDataOptions) {
       .filter(Boolean)
       .join(' · ');
   };
+  /** the image in words, where the site's list has it; its file name stands below */
+  const inWords = (i: Item): string => {
+    const f = listed.get(i.id)?.facts;
+    if (!f?.section) return '';
+    return [`Section ${f.section}`, f.contrast && (meanings.get(f.contrast) ?? f.contrast)].filter(Boolean).join(', ');
+  };
   function rowOf(i: Item): HTMLLIElement {
     const c = h('canvas', { width: THUMB.px, height: THUMB.px, dataset: { id: i.id }, 'aria-hidden': 'true' });
     waiting.set(c, i);
@@ -849,7 +884,11 @@ export function installOpenData(o: OpenDataOptions) {
       'aria-label': `Pick ${i.name}`,
       onchange: () => pick(i, tick.checked),
     });
-    return h('li', {}, h('label', {}, tick, c, h('span', { className: 'od-name', title: i.path }, i.name, h('small', {}))));
+    return h(
+      'li',
+      {},
+      h('label', {}, tick, c, h('span', { className: 'od-name', title: i.path }, h('b', {}), h('span', {}, i.name), h('small', {}))),
+    );
   }
   function forgetRows() {
     watch.disconnect();
@@ -866,7 +905,8 @@ export function installOpenData(o: OpenDataOptions) {
         box(li).checked = on.has(i);
         li.className = on.has(i) ? 'on' : '';
         li.querySelector('small')!.textContent = factText(i);
-        li.querySelector('.od-name')!.firstChild!.nodeValue = label(i);
+        li.querySelector('.od-name b')!.textContent = inWords(i);
+        li.querySelector('.od-name span')!.textContent = label(i);
         return li;
       }),
     );
@@ -879,9 +919,21 @@ export function installOpenData(o: OpenDataOptions) {
     const g = c.getContext('2d')!;
     let why = 'the file is too large for a small picture';
     try {
-      const b = await collection?.thumbnail(i, THUMB.px);
+      const small = listed.get(i.id)?.thumb;
+      const own = small && (await fetch(new URL(small, COLLECTIONS).href).then((r) => (r.ok ? r.blob() : null)));
+      const b = own || (await collection?.thumbnail(i, THUMB.px));
       if (b) {
-        const m = await createImageBitmap(b);
+        let m = await createImageBitmap(b);
+        const k = THUMB.px / Math.max(m.width, m.height);
+        if (own && k < 1) {
+          const whole = m;
+          m = await createImageBitmap(whole, {
+            resizeWidth: Math.max(1, Math.round(whole.width * k)),
+            resizeHeight: Math.max(1, Math.round(whole.height * k)),
+            resizeQuality: 'high',
+          });
+          whole.close();
+        }
         g.clearRect(0, 0, THUMB.px, THUMB.px); // what an earlier try left
         delete c.dataset.none;
         c.title = '';
@@ -918,16 +970,33 @@ export function installOpenData(o: OpenDataOptions) {
     count();
   }
   function count() {
-    openButton.disabled = !picked.length;
-    openButton.textContent =
-      picked.length > 1 ? `Open ${picked.length} ${picked.some((i) => /\.zarr$/.test(i.name)) ? 'together' : 'as one stack'}` : 'Open';
+    const n = picked.length;
+    const ways = waysToSee(picked.map((i) => ({ zarr: /\.zarr$/.test(i.name), section: factsOf(i).section })));
+    openButton.disabled = !n;
+    openButton.textContent = n > 1 ? ways.asStack : 'Open';
+    howMany.textContent = n ? `${n} chosen.` : 'Nothing is chosen.';
+    howAsked.textContent = n > 1 ? 'How do you want to see them?' : '';
+    onButton.hidden = besideButton.hidden = n < 2;
+    onButton.disabled = !!ways.notOn;
+    besideButton.disabled = !!ways.notBeside;
+    onButton.title = ways.notOn;
+    besideButton.title = ways.notBeside;
+    howWhy.textContent = n > 1 ? [ways.notOn, ways.notBeside].filter(Boolean).join(' ') : '';
+    onButton.classList.toggle('od-primary', n > 1 && !ways.notOn);
+    openButton.classList.toggle('od-primary', n < 2 || !!ways.notOn);
     all.textContent = picked.length ? 'Pick none' : 'Pick all shown';
   }
 
   // ------------------------------------------------------------ what the files say, and what the person is asked
   /** reads the headers of the picked images, asks what is missing, and shows the image */
-  /** `note`: said with the image once it is on screen */
-  async function examine(list: readonly CollectionItem[], newest: () => boolean = o.turn?.() ?? (() => true), note = '') {
+  /** `note`: said with the image once it is on screen; `how`: sections, too, open on each other (`layers`), or as a stack with its first
+   * images side by side (`beside`) */
+  async function examine(
+    list: readonly CollectionItem[],
+    newest: () => boolean = o.turn?.() ?? (() => true),
+    note = '',
+    how: '' | 'layers' | 'beside' = '',
+  ) {
     if (!list.length) return;
     stop();
     const mine = (busy = new AbortController());
@@ -951,7 +1020,9 @@ export function installOpenData(o: OpenDataOptions) {
       if (cost && !(await agreed(cost))) return tell('');
       if (late()) return;
       if (cost) tell('Loading…');
-      const im: Opened = await (local ? reader.open([...local], { known: r.files }) : openFiles(r.files));
+      const im: Opened = await (local
+        ? reader.open([...local], { known: r.files })
+        : openFiles(r.files, {}, how === 'layers' ? 'together' : undefined));
       if (late()) return im.close();
       const cost_ = im.cost?.();
       if (cost_ && !(await agreed(cost_, 'Open anyway'))) return tell('');
@@ -980,7 +1051,7 @@ export function installOpenData(o: OpenDataOptions) {
           const pixel = im.info.planes?.[i]?.pixel ?? sides[i]?.pixel ?? each[i]?.pixel;
           return { ...sides[i], ...(pixel !== undefined ? { pixel } : {}) };
         }),
-        items_.map((i) => ({ ...listed.get(i.id), ...said.get(i.id) })),
+        items_.map((i) => ({ ...listed.get(i.id)?.facts, ...said.get(i.id) })),
       );
       const sizes = voxel[2] === null && items_.length > 1 ? planes.flatMap((p) => p.pixel ?? []) : [];
       if (sizes.length) {
@@ -992,6 +1063,11 @@ export function installOpenData(o: OpenDataOptions) {
         from = `${few} (${lo === hi ? lo : `${lo} to ${hi}`} µm). Leave this empty to keep them: views side by side are then matched by size. `;
       }
       const info = describe(im.info, { voxel, planes });
+      const beside = how === 'beside' && info.shape === 'sections' && info.size[0] > 1;
+      if (how === 'beside' && !beside)
+        note = [note, 'These images lie in one space, so they are open on each other. Switch one off and on in the list of images.']
+          .filter(Boolean)
+          .join(' ');
       if (k && 'um' in k) info.notes = [...info.notes, `Pixel size: ${k.how}.`];
       const thickness = 'thickness' in r ? r.thickness : undefined;
       const sized = (voxel[1] !== null && voxel[2] !== null) || (!!info.planes?.length && info.planes.every((p) => p.pixel !== undefined));
@@ -1005,10 +1081,10 @@ export function installOpenData(o: OpenDataOptions) {
       handle?.close();
       handle = im;
       if (c) madeOf.set(info.id, { list: listKey, ids: items_.map((i) => i.id) });
-      if (complete) return void (await put(info, r.files, local, late, note));
+      if (complete) return void (await put(info, r.files, local, late, note, beside));
       tell('');
       ask(info, { opened: im.opened, from, ...(thickness ? { thickness } : {}) }, async (answer) => {
-        await put(describe(info, answer), r.files, local, late, note);
+        await put(describe(info, answer), r.files, local, late, note, beside);
       });
     } catch (e) {
       const c = collection;
@@ -1086,12 +1162,19 @@ export function installOpenData(o: OpenDataOptions) {
       if (!late()) tell(`The scene cannot be opened: ${(e as Error).message}${why}`, true);
     }
   }
-  async function put(info: VolumeInfo, files: FileRef[], local: readonly File[] | undefined, late: () => boolean, note = '') {
+  async function put(
+    info: VolumeInfo,
+    files: FileRef[],
+    local: readonly File[] | undefined,
+    late: () => boolean,
+    note = '',
+    beside = false,
+  ) {
     const im = handle!;
     const windows = info.rgb ? [] : await im.window(info.shape === 'volume' ? Math.floor(info.size[0] / 2) : 0);
     if (late()) return;
     dlg.close();
-    await o.show({ info, files, windows, ...(local ? { local } : {}), ...(note ? { say: note } : {}) });
+    await o.show({ info, files, windows, ...(local ? { local } : {}), ...(note ? { say: note } : {}), ...(beside ? { beside } : {}) });
   }
 
   let answered: ((s: Said | null) => void) | null = null;

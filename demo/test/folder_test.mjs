@@ -52,7 +52,7 @@ const near = (a, b, tol = 6) => a.every((v, i) => Math.abs(v - b[i]) <= tol);
 async function color(p, at, want) { let c; const w = want.length === 1 ? [want[0], want[0], want[0]] : want; for (let i = 0; i < 10; i++) { c = await seen(p, ...at); if (near(c, w)) break; } return [near(c, w), JSON.stringify([c, w])]; }
 const shot = (p, n) => p.screenshot({ path: path.join(SHOTS, `folder_${n}.png`) }), say = (p) => p.textContent('#od-say');
 const found = (p, n) => p.waitForFunction((k) => new RegExp(`^${k} images? in the folder`).test(document.getElementById('od-say').textContent), n, { timeout: 30000 });
-const names = (p) => p.$$eval('#od-rows .od-name', (l) => l.map((e) => e.firstChild.textContent.replace(/^[a-z]+_|\.tif$/g, ''))), facts = (p) => p.$$eval('#od-rows small', (l) => l.map((e) => e.textContent));
+const names = (p) => p.$$eval('#od-rows .od-name > span', (l) => l.map((e) => e.textContent.replace(/^[a-z]+_|\.tif$/g, ''))), facts = (p) => p.$$eval('#od-rows small', (l) => l.map((e) => e.textContent));
 const shapes = (p) => p.evaluate(() => window.__shell.hook().trace.shapes().map((s) => [s.index, ...s.vertices.flat().map(Math.round)].join()));
 
 // ---- a directory handle
@@ -152,7 +152,7 @@ await C.setInputFiles('#proj-load', PF); await C.waitForFunction(() => document.
 { const [c] = await Promise.all([C.waitForEvent('filechooser'), C.click('#od-pick-again')]); await c.setFiles(PAIR); } await C.waitForSelector('#imagenote:not([hidden])', { timeout: 60000 }).catch(() => {}); await up(C); t = await C.textContent('#imagenote');
 check('a project finds renamed files by their content, and says which', /2 files have another name than in the project.*sec_1_DF\.tif is now section_01\.tif, sec_2_DF\.tif is now sec_1_DF\.tif/.test(t) && await C.isVisible('#imagenote'), t); check('and that a plane has another section than its name', /The project file says "[^"]+" for the file [^ ]+\./.test(t), t); await shot(C, 'renamed'); 
 const MANY = path.join(TOP, 'Many'); fs.mkdirSync(MANY); for (let i = 1; i <= 503; i++) fs.writeFileSync(path.join(MANY, `x_${i}.tif`), tiff(8, 8, () => [i % 250]));
-await openData(C, 'here'); await pickIn(MANY); await found(C, 503); await C.click('#od-all'); check('"Pick all shown" says where it stops', /The first 500 of 503 images are picked/.test(await say(C)) && /Open 500/.test(await C.textContent('#od-open')), await say(C)); await C.context().close();
+await openData(C, 'here'); await pickIn(MANY); await found(C, 503); await C.click('#od-all'); check('"Pick all shown" says where it stops', /The first 500 of 503 images are picked/.test(await say(C)) && /500 chosen/.test(await C.textContent('#od-how')) && await C.isDisabled('#od-beside'), await say(C)); await C.context().close();
 // ---- three of the six files never get memory for their picture (#407): the others do not wait for them, and their rows say it
 const D = await fresh(false); await D.context().route('**/reader-worker.js', (r) => r.fulfill({ contentType: 'text/javascript', body: `{ const s = Blob.prototype.slice; Blob.prototype.slice = function (...a) { if (/_2_/.test(this.name)) throw new RangeError('Array buffer allocation failed'); return s.apply(this, a); }; }\n${fs.readFileSync(path.join(process.env.SITE, 'reader-worker.js'), 'utf8')}` }));
 await openData(D, 'here'); { const [c] = await Promise.all([D.waitForEvent('filechooser'), D.click('#od-pick')]); await c.setFiles(DISK); } await found(D, 6); const t1 = Date.now();
