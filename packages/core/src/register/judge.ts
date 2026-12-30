@@ -44,8 +44,8 @@ export function moved(
   );
   return { far, turn: (Math.atan2(u - y, x + v) * 180) / Math.PI, stretch: [e + f, e - f] };
 }
-/** why this fit is not used, in words for the person; '' when it is */
-export function notUsed(f: Fitted, p: Pick<Pair, 'w' | 'h' | 'mw' | 'mh'>): string {
+/** why this fit is not used, in words for the person; '' when it is. `kept`: it started from a fit of the software that the person kept */
+export function notUsed(f: Fitted, p: Pick<Pair, 'w' | 'h' | 'mw' | 'mh'>, kept = false): string {
   const { far, turn, stretch } = moved(f.found, f.start, p);
   const wide = Math.max(...stretch, ...stretch.map((s) => 1 / Math.max(s, 1e-9)));
   const start = 'Lay the image roughly by hand first, then try again.';
@@ -54,6 +54,7 @@ export function notUsed(f: Fitted, p: Pick<Pair, 'w' | 'h' | 'mw' | 'mh'>): stri
     return `After the fit the images would hardly lie on each other. ${start}`;
   if (far > LIMITS.jump * Math.hypot(p.w, p.h) || Math.abs(turn) > LIMITS.turn || wide > LIMITS.stretch)
     return `The fit would move, turn, or stretch the image a lot, which is seldom right. ${start}`;
+  if (f.after.score - f.before.score < LIMITS.gain && kept) return 'The images are aligned already, and no better fit was found.';
   if (f.after.score - f.before.score < LIMITS.gain)
     return far < 0.004 * Math.hypot(p.w, p.h)
       ? 'The images lie about as well already. No better place was found.'

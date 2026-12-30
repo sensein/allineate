@@ -272,6 +272,8 @@ export interface ModesApi {
   dropReview(): void;
   /** open the panel with the settings of the image */
   openDisplay(): void;
+  closeDisplay(): void;
+  readonly displayOpen: boolean;
   /** the slab that a view of another sample shows (#306) */
   beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
@@ -2786,6 +2788,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     dropReview,
     openDisplay: () => showDisplay(true),
+    closeDisplay: () => showDisplay(false),
+    get displayOpen() {
+      return !displayPop.hidden;
+    },
     beside: explore.beside,
     notice: decoded.notice,
     structures,

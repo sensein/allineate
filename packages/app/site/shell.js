@@ -185,6 +185,7 @@ function unsaved(next) {
   if (notes.length) out.push(`${some(notes.length, 'annotation')} drawn with Neuroglancer's tools (keep with "Save project")`);
   if (current && current.corrected) out.push('sections, contrasts or positions that you corrected on this image (keep with "Save project")');
   if (current && current.aligned) out.push('how you aligned the images (keep with "Save project")');
+  if (backWaits()) out.push(`what you aligned or corrected on the images before (press "${cameFrom.text}", then "Save project")`);
   if (marking()) out.push('the pairs that you marked to align two images (press "Done", then "Save project")');
   const n = next && !sameView(next) && window.__modes ? window.__modes.unsavedReview : 0; if (n) out.push(decisions(n));
   return out;
@@ -192,7 +193,7 @@ function unsaved(next) {
 /** what "Save project" would keep of the work on screen and no file holds yet: shapes, Neuroglancer's annotations, corrected facts */
 function unsavedCount() {
   const h = hook(); if (!frameAgain && (!h || !h.ready)) return 0;
-  try { const t = frameAgain ? frameAgain.unsaved : h.trace && h.trace.unsaved(), notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
+  try { const t = frameAgain ? frameAgain.unsaved : h.trace && h.trace.unsaved(), notes = h && savedNotes.hook === h ? drawnNotes(h).filter((a) => !savedNotes.has.has(a)).length : 0; return (t ? t.count : 0) + notes + (current && current.corrected ? 1 : 0) + (current && current.aligned ? 1 : 0) + (backWaits() ? 1 : 0) + (marking() ? 1 : 0); } catch (e) { return 0; }
 }
 let answer = () => {};                                                          // settles the question that is open
 // The answer counts at once: the browser reports a closed dialog only with its next frame, which can be a second later on a busy computer (#414)
@@ -222,7 +223,7 @@ let firstView = null, startOver = false;
 function viewNow() {
   if (otherLink()) return null;                                                  // a link typed into this tab: the reload opens it
   const m = window.__modes; if (!m || (from.again && !startOver) || frameAgain) return undefined; if (m.structures.open || isLocal(current && current.image)) return null;
-  const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) };
+  const again = { explore: document.body.dataset.hwExplore, corrected: !!(current && current.corrected), aligned: !!(current && current.aligned) || backWaits() };
   const as = (ng) => keptHash(linkText(ng)), search = '';
   try {
     const h = hook(); if (h && h.unread && h.unread()) return undefined;         // the frame was loaded again and has not read its view yet: what was kept stays
@@ -401,7 +402,8 @@ const layersFor = (all, i) => { const from = all.findIndex((q) => q.beside === i
 // aligning two of them by software (#654): the button in the list and the tool in Run come to the same bar. The work and its views are in the Neuroglancer page (packages/app/src/compare/auto-views.ts)
 let autoBar = null, autoOn = null;                                               // its promise, and the bar once it is there
 const autoViews = () => { const h = hook(); return (h && h.ready && h.autoAlign) || null; };
-const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, busy: (on, bar) => { document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
+let shutAfter = null;                                                             // Display was closed when the alignment began, so it closes with the bar; null: none runs
+const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, busy: (on, bar) => { if (window.__modes) { if (bar) shutAfter ??= !window.__modes.displayOpen; else { if (shutAfter) window.__modes.closeDisplay(); shutAfter = null; } } document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
 async function alignAuto(i, told) {
   const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image, no = !im || !im.beside || !im.beside[i] ? 'This image is not open.' : laying() || byHand.waits ? 'Finish aligning by hand first.' : ''; if (no) { bar.refuse(no); return { error: no }; }
   const all = besideLayers(im), names = namesOf(im, all), r = await bar.start({ info: im, beside: i, layers: layersFor(all, i), names: { own: names[all.findIndex((q) => q.beside === i)], other: names[0] } }, told); banner.log(`align automatically: ${r.error || r.no || (r.hand ? 'a fit was found' : 'stopped')}. ${(r.say || []).join(' ')}`, r.error ? 'error' : undefined); return r;
@@ -409,6 +411,8 @@ async function alignAuto(i, told) {
 // "Align two images": the same button wherever images are on screen, and the tool in Run. Both have the images from one list (packages/app/src/compare/open-images.ts). Two
 // that do not lie on each other yet, such as two of a stack, are opened on each other first; `cameFrom` is the way back, and what was kept there goes along
 let layerNames = null, cameFrom = null;                                          // the module with that list, once an image is open
+/** two images are open to be aligned, and what was done on the images before is in no file yet */
+const backWaits = () => { if (current && cameFrom && cameFrom.pair === current) for (let f = cameFrom; f; f = f.before) if (f.aligned || f.corrected) return true; return false; };
 const layerNamed = () => (layerNames ? Promise.resolve(layerNames) : import('./open-data.js').then((m) => { layerNames = m; if (window.__modes) window.__modes.updatePlane(); refreshTwo(); return m; }));
 const NO_IMAGES = { shown: 'one', images: [], software: 'The images are loading.', hand: 'The images are loading.' };
 let onesOf = [];
@@ -420,11 +424,11 @@ async function alignTwo(stays, moves, how, told) {
   let at = m.inPlace(all, stays, moves);
   if (at === null && how === 'hand' && all.shown === 'stack') { await (await compareBar).openAlign({ stays, moves }); return {}; }
   if (at === null) {
-    const h = hook(), v = comparing(), two = m.twoOf(im, stays, moves), ng = h.core.state(), given = [stays, moves].map((k) => m.lookOf(im, ng.layers, k)), was = { aligned: !!c.aligned, corrected: !!c.corrected }, from = { info: im, ng, given, arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), ...was, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
+    const h = hook(), v = comparing(), display = window.__modes.displayOpen, two = m.twoOf(im, stays, moves), ng = h.core.state(), given = [stays, moves].map((k) => m.lookOf(im, ng.layers, k)), was = { aligned: !!c.aligned, corrected: !!c.corrected }, from = { info: im, ng, given, arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), ...was, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
     // they open where they lie now and as they are shown now. What was kept before waits on the way back, so nothing asks about it here
-    c.aligned = c.corrected = false; await openEntry({ ...two, how: 'layers', arrive: (o) => ({ ...o, info: m.laidAsBefore(o.info, m.placedNow(im, stays, moves)) }), dress: (s, info) => { s.layers = given.reduce((l, k, i) => m.withLook(info, l, i, k), s.layers); return given.some((k) => k && k.gray); } });
-    if (current === c) Object.assign(c, was); if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
-    Object.assign(current, was); cameFrom = { ...from, pair: current, laid: current.image.beside[0] }; refreshTwo(); at = 0;
+    const way = cameFrom; cameFrom = null; c.aligned = c.corrected = false; await openEntry({ ...two, how: 'layers', arrive: (o) => ({ ...o, info: m.laidAsBefore(o.info, m.placedNow(im, stays, moves)) }), dress: (s, info) => { s.layers = given.reduce((l, k, i) => m.withLook(info, l, i, k), s.layers); return given.some((k) => k && k.gray); } });
+    if (current === c) { Object.assign(c, was); cameFrom = way; } if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
+    cameFrom = { ...from, display, pair: current, laid: current.image.beside[0] }; refreshTwo(); at = 0;
   }
   if (how === 'hand') { const l = m.besideLayers(current.image), names = m.namesOf(current.image, l); await byHand.start(at, { own: names[l.findIndex((q) => q.beside === at)], other: names[0] }); return {}; }
   return alignAuto(at, told);
@@ -434,8 +438,8 @@ async function goBack() {
   const f = cameFrom, c = current; if (!f || !c || f.pair !== c) return; if (autoOn) autoOn.end();
   const m = await layerNamed(), b = c.image.beside[0], fit = JSON.stringify(b.matrix) !== JSON.stringify(f.laid.matrix) || b.hand?.by !== f.laid.hand?.by ? m.broughtBack(f.info, f.stays, f.moves, b) : { info: f.info, say: '' }, bad = typeof fit === 'string'; if (bad && !await ask('The fit cannot be taken along:', [fit])) return;
   const h = hook(), ng = m.viewMoved({ ...f.ng, layers: h && h.ready ? m.looksBack({ ...f, layers: f.ng.layers }, c.image, h.core.state().layers) : f.ng.layers }, bad ? undefined : fit.moved), was = { aligned: c.aligned, corrected: c.corrected };
-  c.aligned = c.corrected = false; await leave(imageAt(f.info), () => openSpec(specOf(bad ? f.info : fit.info), ng, 'link', f.arrangement, bad ? '' : fit.say));
-  if (current === c) { Object.assign(c, was); return; } if (!current) return; current.corrected = f.corrected; current.aligned = f.aligned || !bad && fit.info !== f.info; if (f.before) cameFrom = { ...f.before, pair: current }; refreshTwo();
+  cameFrom = null; c.aligned = c.corrected = false; await leave(imageAt(f.info), () => openSpec(specOf(bad ? f.info : fit.info), ng, 'link', f.arrangement, bad ? '' : fit.say));
+  if (current === c) { Object.assign(c, was); cameFrom = f; return; } if (!current) return; if (!f.display) window.__modes.closeDisplay(); current.corrected = f.corrected; current.aligned = f.aligned || !bad && fit.info !== f.info; if (f.before) cameFrom = { ...f.before, pair: current }; refreshTwo();
 }
 const alignRun = {
   images: openOnes, first: firstOnes,
@@ -1741,7 +1745,7 @@ const runCodes = new RunCodes((() => { try { return localStorage; } catch (e) { 
 async function keepNow() { const t = traceApi(), n = t && t.draftNow, ok = !n || !(n.unsaved || n.making) || (await drafts.whole()); keepView(); return ok; }
 window.__shell = { keptWork, align: alignRun, loadProject: (f) => window.__project.load(f), warnings, runCodes, keepNow, regions, toggleFill: () => fill.toggle(), middle: slabMiddle, middleText: () => $('slabdepth').textContent, chooseLabel, dropPicked, currentLabel, classLabel, stainOf, goToShape, openImage: (spec) => openSpec(spec, null, Array.isArray(spec.files) && spec.files[0] && !('asset' in spec.files[0]) ? 'project file' : 'link'), get openedSlab() { return openedSlab(); }, toggleEven, toggleFilesPlaces, tell, stainButtons: () => setBar.stains(), showStain: (s) => setBar.showStain(s), get unsavedCount() { return unsavedCount(); }, get ownsLayout() { return !!(current && current.image && isStack(current.image)) || setsOn() || !!laying() || !!(autoViews() && autoViews().on); }, showBeside, get viewSetOn() { return setsOn(); }, beforeMode(to) { const h = hook(); if (setsOn() && !SET_MODES.includes(to)) h.sets.stop(); }, modeViews, get stripPlaces() { const h = hook(); return h && h.placesOnScreen ? h.placesOnScreen() : null; }, get imageShown() { const h = hook(); return h && h.imageOnScreen ? h.imageOnScreen() : null; }, open, openSample, openEntry, showImage, dataPanel, hook, shareUrl, shareInfo, sharedView: (choice) => JSON.parse(shareView(choice).text), uiState, restore, linkNotice, askReview, askShape, review, offerEditorCode, refreshInfo: updateInfo, channels, get current() { return current; }, get lastCopied() { return lastCopied; } };
 // the project file (issue #22): save / load / drop one; the modes UI shows its controls under the top bar's "Project" button
-const project = installProject({ $, images: (files, folder) => void dataPanel().then((p) => p.drop(files, folder)).catch((e) => tell(`The files cannot be opened: ${e.message}`, 'error')), codes: runCodes, imageName, shapesDone, shapesHere, askName, askAway, sayNames, failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
+const project = installProject({ $, images: (files, folder) => void dataPanel().then((p) => p.drop(files, folder)).catch((e) => tell(`The files cannot be opened: ${e.message}`, 'error')), codes: runCodes, imageName, shapesDone, shapesHere, askName, sayNames, askAway: (also, inFile) => askAway([also, backWaits() && `The file would hold only these two images, and not what you aligned or corrected on the images before. To save all of it, press "${cameFrom.text}" first`].filter(Boolean).join('. '), inFile), failed: (text, close) => { failure = text ? { text, close } : null; if (text || $('told').dataset.kind === 'error') tell(''); }, sources: imageSources, hook, uiState: projectUi, applyAnnotate: applyAnnotateSettings, restore, onScreen: () => current, unsaved, savePoint, banner, assets, offerEditorCode, modes: () => window.__modes || null, marking, tell: (t, ms) => tell(t, '', '', ms) });
 window.__shell.takeFile = (f) => project.takes(f);                             // a label or project file dropped in Review (#357)
 // a project file that comes while the page starts waits until the start's own view has begun (that view gives way to the file's),
 // or until the start is over: a review set and a list open images one after the other (#387)

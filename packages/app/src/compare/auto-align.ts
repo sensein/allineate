@@ -172,10 +172,10 @@ export function sizeNote(sizes: readonly number[]): string {
   return text && `${text[0]!.toUpperCase()}${text.slice(1)}: look closely.`;
 }
 const time = (s: number) => (s < 0.95 ? `${Math.max(0.1, +s.toFixed(1))} s` : s < 9.5 ? `${+s.toFixed(1)} s` : `${Math.round(s)} s`);
-export function resultOf(p: Plan, r: FitAnswer, b: Lying, a: Under): AutoResult {
+export function resultOf(p: Plan, r: FitAnswer, b: Lying & Pick<BesideImage, 'hand'>, a: Under): AutoResult {
   const size = { w: p.fixed.w, h: p.fixed.h, mw: p.moving.w, mh: p.moving.h };
   const ran = r.on === 'gpu' ? `Ran with WebGPU in ${time(r.seconds)}.` : `Ran on the CPU, without WebGPU, in ${time(r.seconds)}.`;
-  const no = notUsed(r, size);
+  const no = notUsed(r, size, b.hand?.by === 'software');
   const hand = no ? null : recordOf(p, r.found, b, a);
   if (!hand) return { no: no || 'No fit was found.', say: [ran] };
   const { far, turn, stretch } = moved(r.found, r.start, size);

@@ -140,6 +140,14 @@ describe('resultOf', () => {
     expect(sizeNote([0.93, 1.02])).toBe('Shrunk by 7 % in one direction: look closely.');
     expect(sizeNote([0.94, 1.08])).toBe('Stretched by 8 % in one direction and shrunk by 6 % in the other: look closely.');
   });
+  it('says that they are aligned already when it started from a fit that was kept', () => {
+    const from = (by?: 'software') => {
+      const hand = { kind: 'affine' as const, points: [], ...(by ? { by } : {}) };
+      return resultOf(p, fit({ after: { score: 0.505, part: 0.9 } }), { ...slide, hand }, under);
+    };
+    expect([from('software').hand, from('software').no]).toEqual([undefined, 'The images are aligned already, and no better fit was found.']);
+    expect(from().no).toMatch(/agree hardly better/); // laid by hand, it may lie badly
+  });
   it('gives no place for a fit that is not plausible', () => {
     const s = startOf(p);
     for (const [o, why] of [
