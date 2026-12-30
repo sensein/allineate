@@ -317,6 +317,10 @@ the cortex. The set **regions** is coarser there than on a slab (0.48 mm), and i
 itself lies about 1 mm off the slab (median of all slabs), so the pointer does not mark exactly the same place in the two views. The warning
 sign says so. The photo has the regions of the slab.
 
+**From the brain to one slab, and back.** Open **Slabs on MRI**: all slabs of one brain at their places in its MRI. The bar at the bottom names the slab under
+the pointer. Click it to open that slab beside its MRI and photo, at the point that you clicked. A drag moves the view and opens nothing. Without the mouse,
+move the cross and press **Open slab**. The button **All slabs**, at the bottom right of the slab, leads back to the same point of the brain. The places were found by software, and nobody has checked them. **Macaque sections in the template** works the same way for the sections of one macaque brain in dark field, bright field, and Nissl, with **All sections**. Bright field covers dark field, because both show the same sections. The template is another brain. Each section is flat. Where sections cross or lie close together, the page can name a neighbor.
+
 **Regions over all slabs on the MRI.** The view of all slabs on their MRI has the same line **Regions**, with the regions of the MRI. Outlines and names
 show in the xy, xz and yz views, over the MRI and over the stains. A slanted cut and the sections in the 3-D view show regions with **Fill** only, without names.
 The outlines come coarse and get finer as you zoom in. The slabs lie about 1 mm off the MRI, so over a stain the regions can be off by that much.

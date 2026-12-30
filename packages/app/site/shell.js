@@ -650,10 +650,14 @@ async function otherFile({ url, bytes, called }) {
 }
 /** reads the places for the image on screen; what went wrong is said in place of the picture */
 async function readRef(c, checks = false) {
-  await readDatasets(); const r = refOf(c); if (!r) return; const { file } = r.places;
-  if (!refAsked.has(file)) refAsked.set(file, fetch(file, { signal: AbortSignal.timeout(20000) }).then((q) => (q.ok ? q.json() : Promise.reject(new Error(String(q.status))))).then((list) => { refFiles.set(file, { list }); }, (e) => { refAsked.delete(file); refFiles.set(file, { failed: `The page could not read where the ${r.name.toLowerCase()} lies. Reload the page to try again.` }); banner.log(`the places in the ${r.name.toLowerCase()} are not available: ${e.message}`, 'error'); }));
-  await refAsked.get(file); const has = refFiles.get(file); if (!checks || !has || !has.list || has.checked) return;
+  await readDatasets(); const r = refOf(c); if (!r) return; const { file } = r.places; await readPlacesOf(r); const has = refFiles.get(file); if (!checks || !has || !has.list || has.checked) return;
   const no = await (has.checks ||= otherFile(has.list.mri)); has.checked = true; if (no) has.failed = no;   // its size, only when a view is about to show it
+}
+/** the list of places of a reference, read once */
+async function readPlacesOf(r) {
+  const { file } = r.places;
+  if (!refAsked.has(file)) refAsked.set(file, fetch(file, { signal: AbortSignal.timeout(20000) }).then((q) => (q.ok ? q.json() : Promise.reject(new Error(String(q.status))))).then((list) => { refFiles.set(file, { list }); }, (e) => { refAsked.delete(file); refFiles.set(file, { failed: `The page could not read where the ${r.name.toLowerCase()} lies. Reload the page to try again.` }); banner.log(`the places in the ${r.name.toLowerCase()} are not available: ${e.message}`, 'error'); }));
+  await refAsked.get(file); return (refFiles.get(file) || {}).list || null;
 }
 /** the image on screen as the list of places has it, and as a slab is described (slab-mri.ts) */
 const pieceNow = (c, r) => { const p = pieceOf(r.list, r.at.path); return p && { ...p, session: '', sp: c.sp, off: [0, 0, 0], flat: true }; };
@@ -746,13 +750,23 @@ async function showBeside(role) {
   setBar.say('Opening the other sample…'); const b = await nearSlab(role, c, h).catch((e) => ({ no: `The other sample cannot be shown: ${e.message}.` })); await undrawn(h); if (current !== c || !h.sets.on) return;
   setBar.say(b.no || (h.sets.info().set.views.length > 3 ? 'Four views at most.' : '')); if (!b.no) { h.sets.bring(b); h.sets.add([role]); }
 }
-// the stack of all slabs over the MRI, and one slab: which slab is at a point, and there and back (#267, packages/app/src/compare/stack-chip.ts)
-const stackChip = installStackChip({ root: document.querySelector('main'), core: () => { const h = hook(); return h && h.ready && h.core || null; }, places: () => readPlaces().then(() => places),
-  now() { const c = current; if (!c) return null; if (c.image) { const v = c.image.voxel; return { image: { paths: filesIn(c.image).map((f) => (f.dandi ? f.dandi.path : '')), voxel: [v[2], v[1], v[0]], corrected: !filesPlaces() } }; }
-    return isSlab(c) ? { slab: { ...c.at, sp: c.sp, off: c.off, corrected: !!c.joins && !filesPlaces() } } : {}; },
-  openSlab: async (o) => !!await openSample(o), failed: (why) => tell(`It could not be opened: ${why}.`, 'error'),
-  async openStack(at) { const d = await fetch('collections/index.json').then((r) => r.json()).then((j) => j.datasets, () => []), e = d.find((q) => q.features && q.features.slabs && q.front && q.front.view), v = e && e.front.view; if (!v) return; const m = v.ng.dimensions, p = at(['x', 'y', 'z'].map((k) => m[k][0] * 1e6));
-    await openEntry({ assets: [...v.ui.image.files, ...v.ui.image.beside || []], facts: [], view: { ...v, ng: { ...v.ng, position: p } } }); } });
+// the stack of all slabs over the MRI, or of all sections in a template, and one of them: which one is at a point, and there and back (#267, packages/app/src/compare/stack-chip.ts)
+/** a dataset with `features.slabs` is such a stack: its card is the view to go back to. Its pieces are slabs, or the images of the dataset with a reference that it belongs to */
+const stacksHere = () => (datasetsHere || (readDatasets(), [])).filter((d) => d.features && d.features.slabs && d.features.slabs.file).map((d) => {
+  const base = datasetsHere.find((q) => q !== d && q.features && q.features.reference && d.id.startsWith(`${q.id}-`)), r = base && { ...base.features.reference, at: { dandiset: base.id, version: 'draft', path: '' }, entries: base.entries };
+  return { file: d.features.slabs.file, dataset: base ? base.id : '', places: r ? () => readPlacesOf(r) : () => readPlaces().then(() => places), show: (at) => openStack(d, at),
+    open: r ? async (o) => { const list = await readPlacesOf(r); if (!list) return false; return withReference(async () => { await openSection({ ...r, list }, o.sample, [o.stain]); const now = current; return !!(now && now.image && (pieceOf(list, ((filesIn(now.image)[0] || {}).dandi || {}).path || '') || {}).sample === o.sample); }); } : (o) => withReference(async () => !!await openSample(o)) };
+});
+/** what is opened from the stack stands beside its MRI or template, also when the person looked at something else before; when it does not open, the views stay as they were */
+async function withReference(f) { const was = viewSet; if (!wantsMri(viewSet)) viewSet = withLooks(readViewSet({ v: 2, set: 'mri', views: [{ show: ['stains'] }] })); let ok = false; try { ok = await f(); } finally { if (!ok) viewSet = was; } return ok; }
+async function openStack(d, at) {
+  const v = d.front && d.front.view; if (!v) return; const m = v.ng.dimensions, p = at && at(['x', 'y', 'z'].map((k) => m[k][0] * 1e6));
+  await openEntry({ assets: [...v.ui.image.files, ...v.ui.image.beside || []], facts: [], view: p ? { ...v, ng: { ...v.ng, position: p } } : v });
+}
+const stackChip = installStackChip({ root: document.querySelector('main'), core: () => { const h = hook(); return h && h.ready && h.core || null; }, stacks: stacksHere, opens: () => modeNow() === 'explore' && !laying(),
+  now() { const c = current; if (!c) return null; if (c.image) { const r = refOf(c), at = r && r.list && pieceNow(c, r), s = at && stacksHere().find((q) => q.dataset === r.at.dandiset); if (s) return { slab: { ...at, sub: (/(?:^|\/)sub-([^/_]+)/.exec(r.at.path) || [])[1] || '', stack: s.file } }; const v = c.image.voxel; return { image: { paths: filesIn(c.image).map((f) => (f.dandi ? f.dandi.path : '')), voxel: [v[2], v[1], v[0]], corrected: !filesPlaces() } }; }
+    return isSlab(c) ? { slab: { ...c.at, stack: 'stack-slabs.json', sp: c.sp, off: c.off, corrected: !!c.joins && !filesPlaces() } } : {}; },
+  failed: (why) => tell(`It could not be opened: ${why}.`, 'error') });
 const withoutPlaces = (set) => set && { ...set, views: set.views.map(({ show, over, color }) => ({ show, ...(over ? { over } : {}), ...(color === undefined ? {} : { color }) })) };   // where views look by themselves is kept for this slab only
 /** the gray values of the reference (MRI, template) are kept from image to image, but not for another reference: there they mean something else */
 const graysOf = (file) => { if (seenRef !== null && seenRef !== file && viewLooks && viewLooks.mri) { const { mri: _, ...l } = viewLooks; viewLooks = l; if (viewSet) viewSet = withLooks(viewSet); } seenRef = file; };

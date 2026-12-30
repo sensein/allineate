@@ -115,3 +115,52 @@ it('a position counts from the edge of the first voxel, um from its middle', () 
   expect(mriPoint([0.5, 0.5, 0.5], v, origin)).toEqual([origin.x, origin.y, origin.z]);
   near(mriPosition(mriPoint([12, 700.25, 33], v, origin), v, origin), [12, 700.25, 33], 1e-6);
 });
+
+describe('the section at a point of the template', () => {
+  const list = file<StackSlabs>('stack-sections.json');
+  const all = file<SlabPlaces>('section-places.json');
+  /** where the stack shows a place in the section, um from the middle of its tissue */
+  const at = (key: string, dx = 0, dy = 0): Point => {
+    const b = list.slabs[key]!.box_um;
+    const [x, y] = [(b[0]![0] + b[0]![1]) / 2 + dx, (b[1]![0] + b[1]![1]) / 2 + dy];
+    const { stain, sp, off } = { stain: list.slabs[key]!.stains[0]!, sp: [1, 1, 1], off: [0, 0, 0] };
+    return inMri(all, { sample: key, session: '', stain, sp, off, flat: true }, [x + 0.5, y + 0.5, 0.5])!;
+  };
+  it('is that section, in the series on screen, and in no other', () => {
+    for (const [key, stain, other] of [
+      ['c19s30', 'FS_DF', 'nissl_BF'],
+      ['c09s29', 'nissl_BF', 'FS_DF'],
+    ] as const) {
+      expect(slabAt(list, at(key), [stain])?.sample).toBe(key);
+      expect(slabAt(list, at(key, 3000, -2000), ['FS_DF', 'nissl_BF'])?.sample).toBe(key);
+      expect(slabAt(list, at(key), [other])?.sample).not.toBe(key);
+      expect(slabAt(list, at(key), [])).toBeNull();
+    }
+  });
+  // voxels of the stacked volumes, and the section that the volume gives them
+  const VOXELS: [string, string, Point][] = [
+    ['c19s22', 'FS_DF', [11075.0, 19075.0, 27175.0]],
+    ['c19s46', 'FS_DF', [-19775.0, 1225.0, 14525.0]],
+    ['c19s49', 'FS_DF', [-3875.0, -7975.0, 29175.0]],
+    ['c19s33', 'FS_DF', [-15625.0, 14025.0, 12025.0]],
+    ['c09s31', 'nissl_BF', [-3925.0, 9725.0, 30025.0]],
+    ['c09s07', 'nissl_BF', [8375.0, 33125.0, 27775.0]],
+    ['c09s38', 'nissl_BF', [-3925.0, 8175.0, 12525.0]],
+    ['c09s47', 'nissl_BF', [-15025.0, 325.0, 15575.0]],
+  ];
+  it.each(VOXELS)('names %s (%s) at a voxel of it', (key, stain, p) => expect(slabAt(list, p, [stain])?.sample).toBe(key));
+  it('bright field shows the sections of dark field', () => {
+    expect(list.images.map((f, i) => [/stacked_(.F)|template/.exec(f)?.[1], list.image_stains![i]])).toEqual([
+      [undefined, ''],
+      ['DF', 'FS_DF'],
+      ['BF', 'FS_DF'],
+      ['BF', 'nissl_BF'],
+    ]);
+  });
+  it('is one that the page can open: each has a place in the list of the sections', () => {
+    for (const [key, { stains }] of Object.entries(list.slabs)) {
+      expect(all.slabs[key]?.stains[stains[0]!]?.slab_from_mri_um, key).toBeTruthy();
+      expect(list.image_stains).toContain(stains[0]);
+    }
+  });
+});
