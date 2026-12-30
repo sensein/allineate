@@ -139,6 +139,20 @@ def test_bright_field_lies_on_dark_field_and_its_glass_is_empty(made):
     assert (out["b"]["1"][0] > 0).any()
 
 
+def test_the_settings_add_to_a_warning_and_name_the_template_in_the_sidecar(made):
+    said = json.loads((made / "settings.json").read_text())
+    said["stack"]["sections"]["warnings"] = {"s1": "does not match", "s3": "nor this"}
+    said["stack"]["spatial_reference"] = "bids::template/t.ome.zarr"
+    said["stack"]["volumes"]["a"]["description"] = "what it is"
+    (made / "settings.json").write_text(json.dumps(said))
+    s = S.settings(made / "settings.json", "a")
+    S.pieces(s)
+    S.volume(s)
+    named = zarr.open_group(made / "out" / f"{s['name']}.ome.zarr", mode="r")["labels/sections"].attrs["ome"]["image-label"]["properties"]
+    assert [r["warning"] for r in named] == ["does not match", "order in question nor this"]
+    assert json.loads((made / "out" / f"{s['name']}.json").read_text()) == {"Description": "what it is", "SpatialReference": "bids::template/t.ome.zarr"}
+
+
 def test_a_coarse_voxel_needs_as_many_voxels_with_data_as_the_settings_say():
     v = np.zeros((2, 2, 6), np.uint16)
     v[0, 0, 0] = 90

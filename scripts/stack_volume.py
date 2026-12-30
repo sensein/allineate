@@ -431,6 +431,9 @@ def volume(s):
     g.attrs["ome"] = dict(version="0.6", multiscales=[write(g, V, s["levels"], lambda v: mean_of_data(v, s["mean_needs"]), step, first, name, "mean of voxels with data",
                                                             f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data", empty=True)], omero=channel(s["channel"], np.iinfo(V.dtype).max))
     if about:
+        for r in about["sections"]:                                           # what the store does not say about a section
+            if r["sample"] in s["sections"].get("warnings", {}):
+                r["warning"] = " ".join(filter(None, [r.get("warning"), s["sections"]["warnings"][r["sample"]]]))
         text = {k: s[k] for k in ("space", "description") if k in s}
         g.attrs["allineate"] = dict(text, no_data=0, sections=len(files), left_out=about["left_out"])
         L = g.create_group("labels")
@@ -440,8 +443,12 @@ def volume(s):
         q.attrs["ome"] = {"version": "0.6", "multiscales": [write(q, W, s["levels"], most, step, first, "sections", "most frequent label", "most frequent of 2 x 2 x 2 voxels; no data only where all have none", False)],
                           "image-label": {"source": {"image": "../../"}, "properties": named,
                                           "colors": [{"label-value": i + 1, "rgba": c} for i, c in enumerate(colors(len(named)))]}}
-        q.attrs["allineate"] = dict(store=s["sections"].get("store_name"), field=s["sections"]["field"])
+        used = dict(field_use="points moved square to the plane fitted to them, onto that plane") if s["sections"].get("flat") else {}
+        q.attrs["allineate"] = dict(store=s["sections"].get("store_name"), field=s["sections"]["field"], **used)
     swap(part, out)
+    if s.get("spatial_reference"):                                            # the BIDS sidecar: a space that BIDS does not list has to be named
+        side = dict(Description=s["description"], SpatialReference=s["spatial_reference"])
+        (out.parent / f"{name}.json").write_text(json.dumps(side, indent=1) + "\n")
     one = V[0] if V.ndim == 4 else V
     print(name, "voxels with data:", int((one > 0).sum()), "of", one.size, "bytes:", sum(f.stat().st_size for f in out.rglob("*") if f.is_file()))
 

@@ -34,6 +34,9 @@ With `flat` in the part `sections`, a section is bent only within its plane, as 
 (least squares, as `scripts/section_places.py` does), and each point of the field is moved square to the plane until it lies in it. Then every voxel
 that the plane goes through is traced back to its point in the section, so no voxel is missed. Without `flat`, the field is used in full.
 
+- How far the points were moved, 001762: median 0.23 mm, 99 % within 1.0 mm, at most 1.5 mm.
+- Where two sections of a volume share a voxel, the stronger stain wins: the brighter one in dark field, the darker one in Nissl and bright field.
+
 - What it costs, 001762, all sections: the atlas agrees with the section's own labels at 0.88 (tracer) and 0.87 (Nissl) of the points, before at 0.93 and
   0.92. Neighbors share few voxels: 1,741 of 23 million (tracer) and 25,662 of 25 million (Nissl).
 - Volume `bright` holds the bright field in three colors (uint8). It has the place of the dark field and the matrix from there that the store states.
@@ -43,9 +46,10 @@ that the plane goes through is traced back to its point in the section, so no vo
 - `ending`, `take`: for images that have a space of their own: how their names end, and which one to take where a section has several.
   001762, section c19s24: both of its images show the same section and fit its dark field equally well (likeness of the borders 0.712 and 0.709). The
   second one is used, because its space in the store has the number of the section.
+- `warnings`: a sentence for a section, added to the warning that the store has for it.
+- `spatial_reference`: the template, for the BIDS sidecar that is written beside the volume.
 - `glass_below`: a pixel is tissue when it is darker than the glass by this much in one color. Glass is no data.
 - The value 0 means that nothing is there. The arrays say so with `_FillValue`, and a page can draw it clear.
-
 - `voxel_um`: a section is one voxel thick in the volume. Its true thickness is not used.
 - `mean_needs`: how many of 8 voxels must have data for a voxel of the next level. Thick slabs: 2. Thin sections need 1, or they vanish in the coarse levels; there they look thicker than they are.
 - `jump_um`: where neighboring points of the field are further apart than this, nothing is drawn between them.
@@ -55,7 +59,7 @@ that the plane goes through is traced back to its point in the section, so no vo
 
 - 000108: all five levels of NN, YO and LEC are equal to those of the earlier program, voxel by voxel.
 - `through_voxel_um`: a point of a section goes to its voxel and back. The median should be below half a voxel.
-- `right_section`: how often the voxel names the right section. Where two sections cross, the brighter one wins.
+- `right_section`: how often the voxel names the right section. Where two sections cross, the stronger stain wins.
 - `same_label`: how often the atlas in the template gives the region that the section's own labels give. Differences lie at borders and where the atlas has no region.
 - Two runs of `pieces` on one processor give the same values. An AMD and an Intel processor did not: about 0.02 % of the voxels of the tracer series differed, by at most 0.3 gray levels.
 - Look at the pictures. The numbers only test the steps, not whether a section was placed well.
