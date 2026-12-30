@@ -2,7 +2,7 @@
 
 One row per (subject, sample, stain) of packages/app/site/assets.json, from the DANDI API listing (asset paths and sizes) and each slab's
 BIDS sidecar (the *_SPIM.json next to its first strip): sessions, strips, bytes, voxel size, the body part the sidecar
-states, the sidecar's blob id, and the strips whose zarr has no `.zattrs` on S3 (a few uploads are incomplete: the page
+states, the sidecar's blob id, and the strips whose zarr has no metadata on S3: neither `.zattrs` nor `zarr.json` (a few uploads are incomplete: the page
 leaves them out of thumbnails and of the slab it opens). The page lists the dandiset live from the DANDI API and uses this
 snapshot when the API does not answer; either way it takes the voxel size, region and incomplete strips from here, and
 fetches the sidecars themselves (on S3) and the zarr metadata as it shows a slab.
@@ -69,21 +69,24 @@ def listing(glob):
     raise RuntimeError(f"listing: more than {MAX_PAGES} pages for {glob!r}")
 
 
-def has_zattrs(zarr):
+def has_metadata(zarr):
+    """whether a zarr has the metadata of an image: `.zattrs` (Zarr v2), or `zarr.json` (Zarr v3)"""
     if not UUID.match(zarr):
         raise ValueError(f"not a zarr id: {zarr!r}")
-    req = urllib.request.Request(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/.zattrs", method="HEAD")
+    for name in (".zattrs", "zarr.json"):
+        req = urllib.request.Request(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/{name}", method="HEAD")
 
-    def once():
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status == 200
+        def once(req=req):
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.status == 200
 
-    try:
-        return retry(once)
-    except urllib.error.HTTPError as e:
-        if e.code in (403, 404):
-            return False
-        raise
+        try:
+            if retry(once):
+                return True
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 404):
+                raise
+    return False
 
 
 def blob_url(blob):
@@ -120,7 +123,7 @@ def main():
     for x in assets:
         groups.setdefault((x["sub"], x["sample"], x["stain"]), []).append(x)
     with cf.ThreadPoolExecutor(16) as pool:
-        ok = dict(zip([x["zarr"] for x in assets], pool.map(has_zattrs, [x["zarr"] for x in assets])))
+        ok = dict(zip([x["zarr"] for x in assets], pool.map(has_metadata, [x["zarr"] for x in assets])))
     rows = []
     for (sub, sample, stain), xs in sorted(groups.items()):
         xs.sort(key=lambda x: (x["session"], x["chunk"]))
@@ -147,13 +150,13 @@ def main():
         "version": "draft",
         "source": f"{API}/assets/",
         "built": built,
-        "note": "voxel: the sidecar's PixelSize (um, x y z); region: its BodyPartDetails, else BodyPart (null if not stated); broken: strips without .zattrs on S3",
+        "note": "voxel: the sidecar's PixelSize (um, x y z); region: its BodyPartDetails, else BodyPart (null if not stated); broken: strips without metadata on S3",
         "slabs": rows,
     }
     with open(a.out, "w") as f:
         json.dump(cat, f, separators=(",", ":"))
         f.write("\n")
-    print(sum(not v for v in ok.values()), "strips without .zattrs;", len(rows), "slabs;", sum(1 for r in rows if r["sidecar"]), "with a sidecar;", sum(1 for r in rows if r["region"]), "state a region")
+    print(sum(not v for v in ok.values()), "strips without metadata;", len(rows), "slabs;", sum(1 for r in rows if r["sidecar"]), "with a sidecar;", sum(1 for r in rows if r["region"]), "state a region")
 
 
 if __name__ == "__main__":

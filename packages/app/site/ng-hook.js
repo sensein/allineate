@@ -4,7 +4,7 @@
 // tiling, cancellation, tile cache) and writes the results back as layers. Triggered by a button, or automatically (debounced)
 // once the view settles; moving the view cancels a run in progress.
 import { loadRegistry, runProblems, runSettings } from './registry.js';
-import { Zarr, Slab, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
+import { Zarr, Slab, replaced, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
 import { installTrace } from './trace-ui.js';
@@ -80,6 +80,7 @@ const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.u
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
+try { const m = window.parent !== window && window.parent.__replaced; if (m) for (const [id, r] of m) replaced.set(id, r); } catch (e) { /* another origin above */ }   // images stored anew (#242): the page around has read the slab already
 // values: false = the stored counts, 'joined' = even illumination (issue #236) with the strips at corrected places (issue #295), true = the former seam correction (links made with it),
 // 'places' = the stored counts at corrected places, each from one strip (even illumination off, #374; and what models and Python read)
 const slabKey = (ids, values) => ids.join('+') + (values === true ? 's' : '');  // the even slab is a view of the stored one: same strips, same chunk cache
@@ -95,10 +96,10 @@ const slabOf = (id) => { const a = checkSlabId(id, runCtx ? runCtx.zarrIds : und
 const slabArgs = (id) => { const a = slabOf(id); if (!a) throw new VolumeError(400, `not a stitched slab of DANDI zarrs this site lists: ${id.slice(0, 80)}`); return a; };
 const evenFields = new EvenFields(new URL('./', import.meta.url).href, () => siteAssets()), evenOf = new WeakMap();   // stored slab -> its answer (illumination.js)
 const evenKnown = new Map(), keepAnswer = (ids, p) => p.then((a) => { evenKnown.set(slabKey(ids), { ok: !!a.field, retry: !!a.retry }); });   // the answers in hand, by slab: for what must not wait
-const stripsOf = (z) => z.members.map((m, i) => ({ id: z.ids[i], levels: m.levels }));
+const stripsOf = (z, members = z.members, ids = z.ids) => members.map((m, i) => ({ id: ids[i], levels: m.levels, was: m.was, filled: m.filled }));
 function evenAnswer(z) {
   let p = evenOf.get(z);
-  if (!p) { p = evenFields.of(stripsOf(z)); evenOf.set(z, p);
+  if (!p) { p = evenFields.of(stripsOf(z), stripsOf(z, z.spare, z.dropped)); evenOf.set(z, p);
     p.then((a) => { if (a.field) a.slab = z.even(a.field); else { if (a.retry) evenOf.delete(z); } }); }
   return p;
 }
@@ -385,8 +386,8 @@ async function openSource({ ids, virtual, seams, joined }) {
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
   // zarr sources: Neuroglancer places each zarr at its OME translation (global voxel = local index + translation / voxel size);
-  // the virtual volume's own grid starts at 0.
-  const L0 = z.levels[0], off = virtual ? [0, 0, 0] : (ids.length > 1 ? L0.origin : L0.tr).map((o, a) => o / L0.sp[a]);
+  // the virtual volume counts from the slab's zero point, and its grid can start before it (zarr.js, widen).
+  const L0 = z.levels[0], first = L0.start || [0, 0, 0], off = virtual ? [...first] : (ids.length > 1 ? L0.origin : L0.tr).map((o, a) => o / L0.sp[a] + first[a]);
   return Object.assign(Object.create(null), { z, off });
 }
 
@@ -926,10 +927,10 @@ function imageOnScreen() {
 }
 window.__hwNg.imageOnScreen = imageOnScreen;
 // how the strips of a slab are placed (#295), for the note: { known, seams, unknown: pairs of strip numbers that could not be measured, left: strips without a known
-// place, over: zarr ids of the strips that the archive states on top of others, which the slab leaves out, back: those of them that it shows at corrected places, far: numbers of the strips that the archive states at another strip's place, copies: strips that hold a copy of another stain, and which, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
+// place, other: numbers of the strips whose files carry another place than the table, over: zarr ids of the strips that the archive states on top of others, which the slab leaves out, back: those of them that it shows at corrected places, far: numbers of the strips that the archive states at another strip's place, copies: strips that hold a copy of another stain, and which, height: stated and used voxel height, turned, version of the places, um: the largest move (z, y, x), stretch: the largest change of size along y }, or { known: false, failed: why the table can't be used }
 window.__hwNg.places = async (ids) => {
   const z = await getSlab(ids, false), j = await joinOf(z), over = z.dropped;
-  return j ? { over, known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, copies: j.copies, back: j.strips.map((s) => s.id).filter((id) => over.includes(id)), far: j.far, um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, over, back: [], far: [], copies: await joins.copies(z).catch(() => []), strips: z.ids.length, failed: joinFailed.get(z.asked) || '' };
+  return j ? { over, known: true, seams: j.seams.length, unknown: j.unknown, left: j.left, other: j.other, copies: j.copies, back: j.strips.map((s) => s.id).filter((id) => over.includes(id)), far: j.far, um: j.largest, stretch: j.stretch, height: j.height, turned: j.turned, version: j.version } : { known: false, over, back: [], far: [], copies: await joins.copies(z).catch(() => []), strips: z.ids.length, failed: joinFailed.get(z.asked) || '' };
 };
 // which places the slabs on screen use, for a label: 'corrected <version>', 'stated' (as the archive states them), 'mixed', or null (no slab, or not known yet)
 function placesOnScreen() {

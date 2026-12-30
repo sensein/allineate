@@ -133,6 +133,15 @@ describe('the slab on screen', () => {
   it('may leave out strips that the page knows and does not use', () => {
     expect(wrongSlab(im, on({ strips: { YO: YO.slice(1), NN, LEC }, leftOut: [YO[0]!] }))).toBeNull();
   });
+  it('is the same one when the archive stored a strip anew, but not when that one got room for missing camera images', () => {
+    const now = '00000000-0000-4000-8000-000000000001';
+    const o = (filled: boolean, was = [YO[0]!]) =>
+      on({ strips: { YO: [now, ...YO.slice(1)], NN, LEC }, replaced: { [now]: { was, filled } } });
+    expect(wrongSlab(im, o(false))).toBeNull();
+    expect(wrongSlab(im, o(false, [YO[0]!, '00000000-0000-4000-8000-000000000002']))).toBeNull();
+    expect(wrongSlab(im, o(true))).toContain('room for camera images that are missing');
+    expect(wrongSlab(im, o(false, []))).toContain('1 more here, 1 not here');
+  });
   it.each([
     ['another dandiset', im, { dandiset: '000109' }, 'dandiset'],
     ['another session', im, { session: '20200101' }, 'session'],
