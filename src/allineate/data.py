@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from allineate.strip_meta import Place, describe
+
 API = "https://api.dandiarchive.org/api"
 DANDISET = "000108"
 
@@ -87,20 +89,24 @@ class StreamedZarr:
             self._cache_dir, self._cache_mb = cache_dir, cache_mb
             store = _kept_on_disk(url, cache_dir)
         self.grp = zarr.open_group(store, mode="r")
-        ms = self.grp.attrs["multiscales"][0]
+        self.meta = describe(dict(self.grp.attrs))
         self.levels = []
-        self.arrays = [self.grp[ds["path"]] for ds in ms["datasets"]]
-        for li, ds in enumerate(ms["datasets"]):
-            cts = ds.get("coordinateTransformations") or []
+        self.arrays = [self.grp[p] for p in self.meta.paths]
+        for li, (path, at) in enumerate(zip(self.meta.paths, self.meta.levels)):
             # some assets carry no per-dataset transforms: fall back to unit spacing doubling per level
-            sc = next((t["scale"] for t in cts if t["type"] == "scale"), None)
-            if sc is None:
+            if at is None:
                 import warnings
-                warnings.warn(f"{url}: dataset {ds['path']} has no scale transform; assuming 1 um voxels doubling per level "
+                warnings.warn(f"{url}: dataset {path} has no scale transform; assuming 1 um voxels doubling per level "
                               "(spacing and origin of this asset are NOT physical)", stacklevel=2)
-                sc = [1.0, 1.0] + [2.0 ** li] * 3
-            tr = next((t["translation"] for t in cts if t["type"] == "translation"), [0, 0, 0, 0, 0])
-            self.levels.append(Level(ds["path"], tuple(self.arrays[li].shape), tuple(sc[-3:]), tuple(tr[-3:])))
+                at = Place((2.0 ** li,) * 3, (0, 0, 0))
+            self.levels.append(Level(path, tuple(self.arrays[li].shape), at.scale, at.translation))
+
+    def as_stated(self):
+        """The same strip where it was stated, when its file carries a correction (the page lays out the strips of a slab like this too)"""
+        if self.meta.before:
+            was, now = self.meta.before, self.meta.levels[0]
+            self.levels = [Level(v.path, v.shape, tuple(a / b * c for a, b, c in zip(v.spacing_um, now.scale, was.scale)), was.translation) for v in self.levels]
+        return self
 
     def level_for_spacing(self, target_um: float) -> int:
         """Coarsest level whose finest axis spacing <= target (or finest available)."""
@@ -117,9 +123,12 @@ class StreamedZarr:
 
     def has_chunk(self, level: int, index) -> bool:
         """Is the chunk at ``index`` (z, y, x) of a level in the store? One that is not reads as zeros."""
+        a = self.arrays[level]
+        if a.shards:                                            # many chunks in one file: a chunk of zeros is not stored
+            return bool(np.any(a[(0, 0, *(slice(i * n, (i + 1) * n) for i, n in zip(index, a.chunks[-3:])))]))
         import fsspec
         fs, path = fsspec.url_to_fs(self.url.rstrip("/"))
-        return fs.exists("/".join((path, self.levels[level].path, self.arrays[level].metadata.encode_chunk_key((0, 0, *index)))))
+        return fs.exists("/".join((path, self.levels[level].path, a.metadata.encode_chunk_key((0, 0, *index)))))
 
     def _evict(self):
         d = getattr(self, "_cache_dir", None)
@@ -149,7 +158,7 @@ class StreamedSlab:
         # `members`: the strips of zarr_ids already opened, for example with corrected places
         if not zarr_ids:
             raise ValueError("StreamedSlab needs at least one strip")
-        members = list(members) if members else [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir) for i in zarr_ids]
+        members = list(members) if members else [StreamedZarr(base.rstrip("/") + "/" + i, cache_dir=cache_dir).as_stated() for i in zarr_ids]
         ids = list(zarr_ids)
         top = len(members[0].levels) - 1
         yr = lambda m: (m.levels[top].tr[1], m.levels[top].tr[1] + m.levels[top].shape[-3 + 1] * m.levels[top].spacing_um[1])

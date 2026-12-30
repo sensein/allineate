@@ -10,7 +10,9 @@ same rules as packages/core/src/join.ts. Only the standard library and NumPy are
     chunk, voxel = slab.voxel_at((z, y, x))       # a voxel of the page -> strip and stored voxel
     slab.to_stated((z, y, x))                     # -> voxel of the slab with the strips as the archive states them
 
-``strips``: number of each strip -> (translation in um, voxel size in um, shape), all z, y, x, of its level 0."""
+``strips``: number of each strip -> (translation in um, voxel size in um, shape), all z, y, x, of its level 0.
+As stated: for a file that carries its correction (issue #242), the place before it. A fourth value, (true place in um, voxel height in um), is the
+corrected place that the file carries; it is used in place of the table's, so that no correction is applied twice."""
 from __future__ import annotations
 
 import math
@@ -43,11 +45,14 @@ class StripPlaces:
         except KeyError:
             raise KeyError(f"no measured places for {slab} {stain}: its strips are shown where the archive states them") from None
         self.knots, self.h = np.array(entry["knots"], float), float(own["h"])
-        self.strips = {int(c): (np.array(t, float), np.array(s, float), tuple(n)) for c, (t, s, n) in strips.items()}
+        self.strips = {int(c): (np.array(t, float), np.array(s, float), tuple(n)) for c, (t, s, n, *_) in strips.items()}
         self.sp = slab_scale([v[1] for v in self.strips.values()])
         self.origin = np.min([s[0] for s in self.strips.values()], axis=0)
         self.place = {int(r[0]): np.array(r[1:4], float) for r in own["strips"] if int(r[0]) in self.strips}
         self.height = {int(r[0]): float(r[4]) if len(r) > 4 else self.h for r in own["strips"]}
+        for c, s in strips.items():
+            if len(s) > 3 and s[3]:
+                self.place[int(c)], self.height[int(c)] = np.array(s[3][0], float), float(s[3][1])
         self.order = sorted(self.place, key=lambda c: self.place[c][1])
         self.cuts = []   # row of the slab from which on the next strip is shown
         cut = {(int(r[0]), int(r[1])): r[2] for r in own["seams"]}

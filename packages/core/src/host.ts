@@ -429,9 +429,9 @@ export function slabProvider(open: () => Promise<SlabLike>): VolumeProvider {
       const z = await open();
       const [x0, x1, y0, y1, z0, z1] = box;
       const l = Number(scale.key);
-      return z.counts
-        ? z.counts(l, z0, z1, y0, y1, x0, x1, signal)
-        : countsFromLog(await z.crop(l, z0, z1, y0, y1, x0, x1, undefined, signal));
+      const [dz = 0, dy = 0, dx = 0] = z.levels[l]?.start ?? []; // the slab counts from the start of its grid
+      const b = [z0 - dz, z1 - dz, y0 - dy, y1 - dy, x0 - dx, x1 - dx] as const;
+      return z.counts ? z.counts(l, ...b, signal) : countsFromLog(await z.crop(l, ...b, undefined, signal));
     },
   };
 }

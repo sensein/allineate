@@ -16,6 +16,8 @@
  * `voxelAt`, `pageOf`, `trueOf` and `statedOf` convert between them (in Python: allineate.places). No value is interpolated: whole
  * voxels are moved, row by row.
  *
+ * A file can carry its corrected place itself (issue #242). Then that place is used, and nothing is added to it.
+ *
  * Where nothing could be measured, a strip follows the one above it by the stated step (`unknown`). A strip that the table does not
  * know stays as stated, below the others (`left`).
  *
@@ -86,7 +88,20 @@ export interface JoinStrip {
   chunk: number;
   um: Vec3;
   shape: Vec3;
+  /** the place that its file carries, which is used and not the table's */
+  placed?: PlacedByFile;
 }
+/**
+ * The corrected place that a strip's file carries (issue #242): of its first voxel (um; z, y, x), and its voxel height (um). `filled`: the
+ * file has room for camera images that were missing, so it starts elsewhere along x than the file that the table was made from.
+ */
+export interface PlacedByFile {
+  at: readonly number[];
+  h: number;
+  filled: boolean;
+}
+/** from this difference on (um), the place of a file is another one than the table's: the table is rounded to 0.1 um */
+const OTHER_UM = 1;
 
 interface Seam {
   /** row of the slab where the lower strip takes over */
@@ -126,6 +141,11 @@ export class StripJoin {
   readonly order: readonly number[];
   /** seams[k]: between order[k] and order[k + 1] */
   readonly seams: readonly Seam[];
+  /**
+   * strips whose files carry another place than the page showed them at before, from the table or, without a row there, as stated; and how far
+   * from it the tissue is now, at most (um). Not along x where the file has room for missing images, since it starts elsewhere then
+   */
+  readonly other: { id: string; chunk: number; um: number }[] = [];
   private readonly org: Vec3;
   /** true places by position in `strips`; null: as stated, below the others */
   private readonly places: (Placed | null)[];
@@ -149,6 +169,20 @@ export class StripJoin {
     this.org = org ?? ([0, 1, 2].map((a) => Math.min(...strips.map((s) => at(s.um, a)))) as Vec3);
     this.places = strips.map((s, i) => {
       const r = stain.strips.find((q) => q[0] === s.chunk);
+      // a file with its own correction says where it lies; the table's place, which is the same correction, is not added
+      if (s.placed) {
+        const { at: own, h, filled } = s.placed;
+        // without a row it lay as stated on the page, without the warp: compared at its first, middle, and last row, where it is furthest off
+        const rows = r ? [0] : [0, s.shape[1] / 2, s.shape[1]];
+        const ways = rows.map((n) => {
+          const w = this.warp(this.pageY(at(own, 1) + n * h));
+          const had = r ? r.slice(1, 4) : s.um.map((v, a) => v + w[a]! + (a === 1 ? n * (sp[1] - h) : 0));
+          return own.map((v, a) => (filled && a === 2 ? 0 : v - had[a]!));
+        });
+        const off = ways.reduce((a, b) => (Math.hypot(...b) > Math.hypot(...a) ? b : a));
+        if (off.some((v) => Math.abs(v) > OTHER_UM)) this.other.push({ id: s.id, chunk: s.chunk, um: Math.hypot(...off) });
+        return { i, at: [...own] as Vec3, h };
+      }
       return r ? { i, at: [r[1], r[2], r[3]], h: r[4] ?? stain.h } : null;
     });
     const top = this.places.filter((p): p is Placed => !!p).sort((a, b) => a.at[1] - b.at[1]);
@@ -233,6 +267,35 @@ export class StripJoin {
       );
     }
     return end;
+  }
+
+  /**
+   * From where to where the strips reach at level `l`, per axis, in voxels of the page: all of every strip, also what lies before the
+   * first voxel of the page (then it is negative), and rows that another strip covers.
+   */
+  reach(l: number): { from: Vec3; to: Vec3 } {
+    const f = 2 ** l;
+    const from: Vec3 = [0, 0, 0];
+    const to: Vec3 = [0, 0, 0];
+    this.strips.forEach((s, i) => {
+      const n = at3((a) => Math.ceil(at(s.shape, a) / f));
+      const p = this.places[i];
+      const row = (y: number) => (y - this.org[1]) / this.sp[1] / f;
+      const y0 = p ? Math.floor(row(this.pageY(p.at[1]))) : this.shift(i, l, 0)[1];
+      const y1 = p ? Math.ceil(row(this.pageY(p.at[1] + s.shape[1] * p.h))) : y0 + n[1];
+      // sideways and in depth the warp is flat or runs one way between two knots, so its ends are at the knots
+      const knots = p ? this.knots.flatMap((k) => [Math.floor(row(k[0])) - 1, Math.floor(row(k[0])), Math.floor(row(k[0])) + 1]) : [];
+      for (const y of [y0, y1 - 1, ...knots.filter((q) => q > y0 && q < y1 - 1)]) {
+        const d = this.shift(i, l, y);
+        for (const a of [0, 2] as const) {
+          from[a] = Math.min(from[a], d[a]);
+          to[a] = Math.max(to[a], d[a] + n[a]);
+        }
+      }
+      from[1] = Math.min(from[1], y0);
+      to[1] = Math.max(to[1], y1);
+    });
+    return { from, to };
   }
 
   /** The strip shown at row `y` of level `l`: the one with the larger share. */
@@ -356,6 +419,7 @@ export interface SlabStrips {
   spare?: readonly StripLevels[];
 }
 interface StripLevels {
+  placed?: PlacedByFile;
   levels: readonly { tr: readonly number[]; sp: readonly number[]; shape: readonly number[] }[];
 }
 
@@ -396,9 +460,15 @@ export function joinOf(slab: SlabStrips, table: JoinTable, assets: readonly Join
   if (fault) throw new Error(`joins.json: ${key} ${first.stain}: ${fault}`);
   const strip = (id: string, m: StripLevels): JoinStrip => {
     const L = m.levels[0]!;
-    return { id, chunk: asset(id)?.chunk ?? NaN, um: [...L.tr] as Vec3, shape: [...L.shape] as Vec3 };
+    return {
+      id,
+      chunk: asset(id)?.chunk ?? NaN,
+      um: [...L.tr] as Vec3,
+      shape: [...L.shape] as Vec3,
+      ...(m.placed && { placed: m.placed }),
+    };
   };
-  const known = (s: JoinStrip) => stain.strips.some((r) => r[0] === s.chunk);
+  const known = (s: JoinStrip) => !!s.placed || stain.strips.some((r) => r[0] === s.chunk);
   const all = slab.members.map((m, i) => strip(slab.ids[i]!, m));
   const org = at3((a) => Math.min(...all.map((s) => at(s.um, a))));
   const own = (s: JoinStrip) => !stain.copies?.some(([c]) => c === s.chunk);

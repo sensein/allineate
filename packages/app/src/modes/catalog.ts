@@ -33,7 +33,7 @@ export interface CatalogSlab {
   voxel: [number, number, number] | null;
   /** the body part the sidecar states (BodyPartDetails, else BodyPart), or null */
   region: string | null;
-  /** zarr ids of its strips that have no metadata (.zattrs) on S3: incomplete uploads, left out of thumbnails and views */
+  /** zarr ids of its strips that have no metadata on S3: incomplete uploads, left out of thumbnails and views */
   broken: string[];
   /** an image of another dataset (entries.ts); left out for the built-in one */
   entry?: Entry;

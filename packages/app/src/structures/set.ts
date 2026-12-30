@@ -436,6 +436,8 @@ export interface OpenedSlab {
   strips: Record<string, string[]>;
   leftOut: string[];
   voxel: number[];
+  /** strips that took the place of others in the archive (issue #242): the ids before, and whether they have room for missing camera images now */
+  replaced?: Record<string, { was: string[]; filled: boolean }>;
 }
 /**
  * Why the slab on screen is not the one of the set, or null. The outlines count from the corner of the joined slab, so another strip, another
@@ -450,8 +452,13 @@ export function wrongSlab(im: SlabImage, o: OpenedSlab): string | null {
   for (const [stain, ids] of Object.entries(im.stains)) {
     const on = Object.hasOwn(o.strips, stain) ? o.strips[stain] : undefined;
     if (!on) return `it has no stain ${stain}`;
-    const other = on.filter((id) => !ids.includes(id));
-    const gone = ids.filter((id) => !on.includes(id) && !o.leftOut.includes(id));
+    const before = (id: string) => (Object.hasOwn(o.replaced ?? {}, id) ? o.replaced![id]! : { was: [], filled: false });
+    const same = (id: string, set: string) => id === set || before(id).was.includes(set);
+    const other = on.filter((id) => !ids.some((q) => same(id, q)));
+    const gone = ids.filter((q) => ![...on, ...o.leftOut].some((id) => same(id, q)));
+    const filled = on.filter((id) => !ids.includes(id) && before(id).filled).length;
+    if (filled && !other.length && !gone.length)
+      return `the set was made before ${filled} of the strips of ${stain} got room for camera images that are missing`;
     const how = [other.length && `${other.length} more here`, gone.length && `${gone.length} not here`].filter(Boolean).join(', ');
     if (how) return `the strips of ${stain} are not the ones of the set (${how})`;
   }

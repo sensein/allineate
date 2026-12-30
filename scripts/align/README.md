@@ -1,6 +1,6 @@
 # Fitting slab, photo and MRI (issue #234)
 
-These are the scripts as they were run, kept so that the numbers in [docs/models/ALIGNMENT.md](../../docs/models/ALIGNMENT.md) can be traced. They are not a library. `ALIGN_DIR` names a working folder with `data/mri` (EPIC volumes of DANDI:000026), `data/photos` and corrected center surfaces of the slabs. FireANTs 1.5.1 and a GPU are needed for `gsearch*`, `affine`, `slab2photo` and `five`.
+These are the scripts as they were run, kept so that the numbers in [docs/models/ALIGNMENT.md](../../docs/models/ALIGNMENT.md) can be traced. They are not a library. They read the first form of the images only (OME-Zarr 0.4 in Zarr v2), not the files that replace them (#242). `ALIGN_DIR` names a working folder with `data/mri` (EPIC volumes of DANDI:000026), `data/photos` and corrected center surfaces of the slabs. FireANTs 1.5.1 and a GPU are needed for `gsearch*`, `affine`, `slab2photo` and `five`.
 
 | Step | Scripts |
 |---|---|

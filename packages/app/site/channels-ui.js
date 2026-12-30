@@ -253,13 +253,13 @@ export function installChannels(o) {
     }
     const info = await (await fetch(vol.url + '/info', { signal })).json(), r0 = info.scales[0].resolution;
     const levels = info.scales.map((sc) => ({ factor: sc.resolution[0] / r0[0], size: [sc.size[0], sc.size[1]] }));
-    const b = sampleBox(range(ix, vol.offset[0]), range(iy, vol.offset[1]), levels); if (!b) return new Float32Array(0);
-    const sc = info.scales[b.level], [cx, cy, cz] = sc.chunk_sizes[0], D = sc.size[2], [bx0, bx1, by0, by1] = b.box;
-    const z = Math.max(0, Math.min(D - 1, Math.floor((pos[iz] - vol.offset[2]) / (sc.resolution[2] / r0[2]))));
+    const [ox, oy] = info.scales[0].voxel_offset, b = sampleBox(range(ix, vol.offset[0] + ox), range(iy, vol.offset[1] + oy), levels); if (!b) return new Float32Array(0);   // counted from the first voxel of the scale
+    const sc = info.scales[b.level], [sx, sy, sz] = sc.voxel_offset, [cx, cy, cz] = sc.chunk_sizes[0], D = sc.size[2], [bx0, bx1, by0, by1] = b.box;
+    const z = Math.max(0, Math.min(D - 1, Math.floor((pos[iz] - vol.offset[2]) / (sc.resolution[2] / r0[2])) - sz));
     const z0 = Math.floor(z / cz) * cz, z1 = Math.min(D, z0 + cz), parts = [];
     for (let y = Math.floor(by0 / cy) * cy; y < by1; y += cy) for (let x = Math.floor(bx0 / cx) * cx; x < bx1; x += cx) {
       const x1 = Math.min(sc.size[0], x + cx), y1 = Math.min(sc.size[1], y + cy), w = x1 - x, n = w * (y1 - y);
-      parts.push(fetch(`${vol.url}/${sc.key}/${x}-${x1}_${y}-${y1}_${z0}-${z1}`, { signal }).then(async (r) => {
+      parts.push(fetch(`${vol.url}/${sc.key}/${sx + x}-${sx + x1}_${sy + y}-${sy + y1}_${sz + z0}-${sz + z1}`, { signal }).then(async (r) => {
         if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
         const a = new Uint16Array(await r.arrayBuffer()), out = [];
         for (let yy = Math.max(y, by0); yy < Math.min(y1, by1); yy++)                // the plane, inside the box
