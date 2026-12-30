@@ -1,7 +1,23 @@
-import { colorDisplay, colorShader, grayShader, type BesideImage, type LayerSpec, type VolumeInfo } from '@allineate/core';
+import {
+  applied,
+  colorDisplay,
+  colorShader,
+  compose,
+  grayShader,
+  groupOf,
+  inverse,
+  laidText,
+  layByHand,
+  readHand,
+  type Affine,
+  type BesideImage,
+  type LayerSpec,
+  type VolumeInfo,
+} from '@allineate/core';
 import { describe, expect, it } from 'vitest';
-import { apply, invert, laidTogether, poseOf, readAlign, stackImages } from '../src/compare/align.js';
+import { apply, laidTogether, poseOf, readAlign, stackImages } from '../src/compare/align.js';
 import { handOf } from '../src/compare/auto-align.js';
+import { besideLayers } from '../src/layer-list.js';
 import {
   ALONE,
   backTo,
@@ -15,6 +31,7 @@ import {
   notApart,
   openImages,
   placedNow,
+  takenBack,
   SLAB,
   twoOf,
   viewMoved,
@@ -162,44 +179,11 @@ describe('images on each other, shown side by side', () => {
   };
   const [b, c] = on.beside!;
   const v = { ...on, beside: [laid(b!, 10, 'software'), c!] } as VolumeInfo;
-  it.each([
-    [0, 1],
-    [0, 2],
-    [1, 0],
-    [1, 2],
-    [2, 0],
-    [2, 1],
-  ])('three, none aligned: %i stays, %i moves, and all lie as they were kept', (stays, moves) => {
-    const m = [[1, 0, 0, 0], [0, 1.1, 0.05, 5], [0, -0.05, 0.97, 9]] as unknown as BesideImage['matrix']; // prettier-ignore
-    const kept = broughtBack(on, stays, moves, { matrix: m, how: 'hand', hand: handOf(m, [1, 100, 200], 'software') });
-    if (typeof kept === 'string') throw new Error(kept);
-    const s = laidApart(kept.info, { ...stack, planes: stack.planes!.map((p) => ({ name: p.name! })) });
-    const [im, al] = [stackImages(s), s.planes!.map((p) => readAlign(JSON.parse(JSON.stringify(p.align))))]; // as from a project
-    const at = (k: number, [x, y]: readonly [number, number]) => {
-      const q = k ? kept.info.beside![k - 1]!.matrix : [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]; // prettier-ignore
-      return [q[2]![2]! * x + q[2]![1]! * y + q[2]![3]!, q[1]![2]! * x + q[1]![1]! * y + q[1]![3]!] as const;
-    };
-    for (const k of [0, 1, 2])
-      for (const p of [
-        [0, 0],
-        [200, 0],
-        [33, 71],
-      ] as const)
-        // prettier-ignore
-        apply(invert(poseOf(im[0]!, al[0])), apply(poseOf(im[k]!, al[k]), p)).forEach((q, i) => expect(q).toBeCloseTo(at(k, p)[i]!, 3));
-    expect(laidTogether(al, stays, moves)).toBe(true);
-    const again = placedNow(s, stays, moves)!;
-    again.matrix.forEach((r, i) => r.forEach((q, k) => expect(q).toBeCloseTo(m[i]![k]!, 4)));
-    expect(again.by).toBe('software');
-    // the one that nothing placed says so; where the first one moved, both others were laid on it anew
-    const third = 3 - stays - moves;
-    if (moves) expect([al[third]!.how, laidTogether(al, stays, third), placedNow(s, stays, third)]).toEqual(['center', false, null]);
-  });
   it('each lies where it lay, and one that nothing places is not aligned', () => {
     const s = laidApart(v, { ...stack, planes: stack.planes!.map((p) => ({ name: p.name! })) });
     const [im, al] = [stackImages(s), s.planes!.map((p) => p.align)];
-    expect([al[1]!.how, al[1]!.set === al[0]!.set, al[2]!.how]).toEqual(['software', true, 'center']);
-    expect(laidApart(on, stack)).toBe(stack);
+    expect([al[1]!.how, al[1]!.set === al[0]!.set, al[2]]).toEqual(['software', true, undefined]);
+    expect(laidApart(on, stack)).toEqual(stack);
     const want = apply(poseOf(im[0]!, al[0]), [0.9 * 30 + 10, 1.1 * 70 + 4]);
     apply(poseOf(im[1]!, al[1]), [30, 70]).forEach((q, i) => expect(q).toBeCloseTo(want[i]!, 3));
     expect(s.voxel).toEqual(stack.voxel);
@@ -212,6 +196,108 @@ describe('images on each other, shown side by side', () => {
     const but = (o: object) => notApart({ ...on, beside: [b!, { ...c!, ...o }] } as VolumeInfo);
     expect([notApart(on), notApart(stack), notApart(null), but({ size: [9, 5, 5] })]).toEqual(['', null, null, null]);
     expect(but({ rgb: true })).toMatch(/^Only images of one kind/);
+  });
+});
+describe('images that were aligned with each other stay together', () => {
+  const SAME: Affine = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]; // prettier-ignore
+  const FITS: Affine[] = [
+    [[1, 0, 0, 0], [0, 1.1, 0.05, 5], [0, -0.05, 0.97, 9]],
+    [[1, 0, 0, 0], [0, 0.96, -0.1, -12], [0, 0.09, 1.02, 4]],
+    [[1, 0, 0, 0], [0, 1, 0.2, 7], [0, -0.2, 0.98, -15]],
+  ]; // prettier-ignore
+  const size: [number, number, number] = [1, 100, 200];
+  const open = (n: number) => ({ ...on, beside: ['b', 'c', 'd'].slice(0, n - 1).map((x) => beside(x, 0)) }) as unknown as VolumeInfo;
+  const apart = (n: number) =>
+    ({
+      ...stack,
+      size: [n, 100, 200],
+      files: ['a', 'b', 'c', 'd'].slice(0, n).map(file),
+      planes: ['a', 'b', 'c', 'd'].slice(0, n).map((name) => ({ name })),
+    }) as unknown as VolumeInfo;
+  const json = (x: unknown): unknown => JSON.parse(JSON.stringify(x ?? null));
+  /** as a link or a project gives them back */
+  const read = (v: VolumeInfo): VolumeInfo =>
+    v.beside
+      ? {
+          ...v,
+          beside: open(v.beside.length + 1).beside!.map(
+            (b, i) => layByHand(b, readHand(json(v.beside![i]!.hand)) ?? null, v) as BesideImage,
+          ),
+        }
+      : { ...v, planes: v.planes!.map((p) => ({ name: p.name!, align: readAlign(json(p.align)) }) as (typeof v.planes & object)[number]) };
+  const laid = (v: VolumeInfo): Affine[] => {
+    if (v.beside) return [SAME, ...v.beside.map((b) => b.matrix)];
+    const im = stackImages(v);
+    return v.planes!.map((p, i) => {
+      const q = poseOf(im[i]!, p.align);
+      return [[1, 0, 0, 0], [0, q.d, q.b, q.y], [0, q.c, q.a, q.x]]; // prettier-ignore
+    });
+  };
+  const on_ = (l: readonly Affine[], a: number, b: number) => compose(inverse(l[a]!)!, l[b]!);
+  const PLACES = [[0.5, 0, 0], [0.5, 100, 200], [0.5, 71, 33]] as const; // prettier-ignore
+  const off = (a: Affine, b: Affine) => Math.max(...PLACES.flatMap((p) => applied(a, p).map((q, i) => Math.abs(q - applied(b, p)[i]!))));
+  const pairs = (n: number) => Array.from({ length: n * n }, (_, i) => [Math.floor(i / n), i % n] as const).filter(([a, b]) => a !== b);
+  /** what has to come of it: where each lies on the others, and which belong together */
+  const ideal = (n: number) => ({ at: Array.from({ length: n }, () => SAME), group: Array.from({ length: n }, (_, i) => i) });
+  function align(m: ReturnType<typeof ideal>, stays: number, moves: number, fit: Affine) {
+    const [g, from] = [m.group[stays]!, m.group[moves]!];
+    const now = compose(m.at[stays]!, fit);
+    const step = compose(now, inverse(m.at[moves]!)!);
+    const goes = (k: number) => k === moves || (g !== from && m.group[k] === from);
+    return { at: m.at.map((q, k) => (goes(k) ? compose(step, q) : q)), group: m.group.map((q) => (q === from ? g : q)) };
+  }
+  it.each([3, 4])('%i images, any three alignments one after the other, on each other, in a stack, and from one to the other', (n) => {
+    let [worst, tried] = [0, 0];
+    const wrong: string[] = [];
+    const see = (v: VolumeInfo, m: ReturnType<typeof ideal>, what: string) => {
+      const [l, al] = [laid(v), v.planes?.map((p) => p.align) ?? []];
+      for (const [a, b] of pairs(n)) {
+        const one = m.group[a] === m.group[b];
+        const said = v.beside ? groupOf(v.beside, a) === groupOf(v.beside, b) : laidTogether(al, a, b);
+        if (said !== one) wrong.push(`${what}: ${a} and ${b} ${said ? 'are' : 'are not'} said to be aligned`);
+        if (one) worst = Math.max(worst, off(on_(l, a, b), on_(m.at, a, b)));
+      }
+      tried++;
+    };
+    const go = (v: VolumeInfo, s: VolumeInfo, m: ReturnType<typeof ideal>, path: string, depth: number): void => {
+      for (const [stays, moves] of pairs(n)) {
+        const fit = FITS[depth]!;
+        const by = (depth + moves) % 2 ? ('software' as const) : undefined;
+        const b = { matrix: fit, how: 'hand' as const, hand: handOf(fit, size, by) };
+        const [r, q] = [broughtBack(v, stays, moves, b), broughtBack(s, stays, moves, b)];
+        if (typeof r === 'string' || typeof q === 'string') throw new Error(`${path}: ${String(r)} ${String(q)}`);
+        const [v2, s2, m2, name] = [read(r.info), read(q.info), align(m, stays, moves, fit), `${path} ${moves}>${stays}`];
+        see(v2, m2, `on each other${name}`);
+        see(s2, m2, `stack${name}`);
+        see(read(laidApart(v2, apart(n))), m2, `side by side${name}`);
+        const [x, y] = [placedNow(v2, stays, moves)!, placedNow(s2, stays, moves)!];
+        if (x.on || (by && (x.by !== by || y.by !== by))) wrong.push(`${name}: who fitted it is lost`);
+        worst = Math.max(worst, off(x.matrix, fit), off(y.matrix, fit));
+        if (depth < 2) go(v2, s2, m2, name, depth + 1);
+      }
+    };
+    go(open(n), apart(n), ideal(n), '', 0);
+    expect(wrong.slice(0, 5)).toEqual([]);
+    expect(worst).toBeLessThan(0.01);
+    expect(tried).toBe(3 * (n * (n - 1) + (n * (n - 1)) ** 2 + (n * (n - 1)) ** 3));
+  });
+  it('one that goes back to the place of its file leaves the others together', () => {
+    const fit = (matrix: Affine) => ({ matrix, how: 'hand' as const, hand: handOf(matrix, size, 'software') });
+    const step = (v: VolumeInfo, stays: number, moves: number, m: Affine) =>
+      (broughtBack(v, stays, moves, fit(m)) as { info: VolumeInfo }).info;
+    const v = step(step(step(open(4), 1, 2, FITS[0]!), 2, 3, FITS[1]!), 3, 1, FITS[2]!);
+    const [l, back] = [laid(v), takenBack(v, 1)];
+    expect([1, 2, 3].map((k) => groupOf(back.beside!, k))).toEqual([1, 2, 2]);
+    expect(off(on_(laid(back), 2, 3), on_(l, 2, 3))).toBeLessThan(0.01);
+    expect(back.beside![0]!.hand).toBeUndefined();
+  });
+  it('says of one that was only moved out of the way that it is not aligned', () => {
+    const r = broughtBack(open(3), 2, 0, { matrix: FITS[0]!, how: 'hand', hand: handOf(FITS[0]!, size, 'software') }) as {
+      info: VolumeInfo;
+    };
+    expect(laidText(r.info.beside, 'a')).toMatch(/One image is fitted by software, not checked\. One image is not aligned with a\./);
+    expect(besideLayers(r.info).map((q) => q.aligned)).toEqual([true, false, true]);
+    expect(placedNow(r.info, 0, 1)).toMatchObject({ on: 1 });
   });
 });
 describe('a second alignment starts from the place that was kept', () => {

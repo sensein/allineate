@@ -69,7 +69,7 @@ export function besideLayers(v: Shown): LayerItem[] {
       of(
         b,
         b.zarr.zarr,
-        ['space', 'hand', 'scene'].includes(b.how),
+        ['space', 'hand', 'scene'].includes(b.how) && b.hand?.on !== i + 1,
         (c) => besideName(i, c),
         other(b),
         b.how === 'hand' ? b.hand : null,

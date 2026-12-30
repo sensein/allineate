@@ -8,6 +8,7 @@ import {
   colorDisplay,
   colorSetOf,
   compose,
+  groupOf,
   inverse,
   isColorShader,
   isColorStack,
@@ -17,6 +18,7 @@ import {
   type Affine,
   type BesideImage,
   type ColorDisplay,
+  type HandAlign,
   type LayerSpec,
   type PlaneInfo,
   type VolumeInfo,
@@ -113,20 +115,24 @@ const laidAt = (v: VolumeInfo, k: number): Affine => (k ? v.beside![k - 1]!.matr
 const flatOf = ([, y, x]: Affine): Pose => ({ a: x![2]!, b: y![2]!, c: x![1]!, d: y![1]!, x: x![3]!, y: y![3]! });
 const affineOf = (p: Pose): Affine => [[1, 0, 0, 0], [0, p.d, p.b, p.y], [0, p.c, p.a, p.x]]; // prettier-ignore
 
+/** the images on each other that belong to that at `k`, by the first of them */
+const groupIn = (v: VolumeInfo, k: number) => groupOf(v.beside ?? [], k);
 /**
  * Where `moves` lies on `stays` when the page or a person laid it there; null: only the files say it, or nothing does, and the two open with
- * that. The two are opened on each other there, so that a second fit starts from what was kept.
+ * that. The two are opened on each other there, so that a second fit starts from what was kept. `on`: 1 when each was laid on other images only.
  */
-export function placedNow(v: VolumeInfo, stays: number, moves: number): { matrix: Affine; by?: 'software' } | null {
+export function placedNow(v: VolumeInfo, stays: number, moves: number): { matrix: Affine; by?: 'software'; on?: number } | null {
   if (v.beside?.length) {
     const hands = [stays, moves].flatMap((k) => (k ? (v.beside![k - 1]!.hand ?? []) : []));
     const back = inverse(laidAt(v, stays));
     if (!hands.length || !back) return null;
-    return { matrix: compose(back, laidAt(v, moves)), ...(hands.some((h) => h.by) ? { by: 'software' } : {}) };
+    const matrix = compose(back, laidAt(v, moves));
+    if (groupIn(v, stays) !== groupIn(v, moves)) return { matrix, on: 1 };
+    return { matrix, ...(hands.some((h) => h.by) ? { by: 'software' } : {}) };
   }
   const aligns = (v.planes ?? []).map((p) => p.align);
   const [a, b] = [aligns[stays], aligns[moves]];
-  if (!a || !b || a.set !== b.set || [a, b].every((x) => x.how === 'file' || x.how === 'center')) return null;
+  if (!a || !b || a.set !== b.set || (a.how === 'file' && b.how === 'file')) return null;
   const images = stackImages(v);
   const pose = after(invert(poseOf(images[stays]!, a)), poseOf(images[moves]!, b));
   return { matrix: affineOf(pose), ...([a, b].some((x) => x.how === 'software') ? { by: 'software' } : {}) };
@@ -135,7 +141,7 @@ export function placedNow(v: VolumeInfo, stays: number, moves: number): { matrix
 export function laidAsBefore(pair: VolumeInfo, at: ReturnType<typeof placedNow>): VolumeInfo {
   const b = pair.beside?.[0];
   if (!at || !b) return pair;
-  const laid = layByHand(b, handOf(at.matrix, b.size, at.by), pair);
+  const laid = layByHand(b, { ...handOf(at.matrix, b.size, at.by), ...(at.on ? { on: at.on } : {}) }, pair);
   return typeof laid === 'string' ? pair : { ...pair, beside: [laid, ...pair.beside!.slice(1)] };
 }
 
@@ -147,22 +153,47 @@ export interface Back {
 }
 export const FIRST_MOVED =
   'The image that moved is the one that places are counted in. It stands still on the screen, and the others are laid on it anew.';
+/** The image at `k`, not the first one, back where its file says. Those that were laid on it stay together. */
+export function takenBack(v: VolumeInfo, k: number): VolumeInfo {
+  const left = v.beside!.findIndex((_, i) => i !== k - 1 && groupIn(v, i + 1) === k) + 1;
+  const beside = v.beside!.map((q, i) => {
+    if (i === k - 1) return layByHand(q, null, v) as BesideImage;
+    const g = groupIn(v, i + 1);
+    return q.hand ? { ...q, hand: { ...q.hand, on: g === k ? left : g } } : q;
+  });
+  return { ...v, beside };
+}
 /**
  * The place found while the two were open on each other, in the images as they were open before. `b`: the image that moved, laid on the one that
- * stayed. Every other image keeps its place on the one that stayed.
+ * stayed. Images that were laid on the one that moved go along, unless the two were together already: then it alone is corrected. Every other
+ * image keeps its place on the one that stayed. A stack has the same rule (lay in align.ts).
  */
 export function broughtBack(v: VolumeInfo, stays: number, moves: number, b: Pick<BesideImage, 'matrix' | 'hand' | 'how'>): Back | string {
   const by = b.hand?.by;
   if (v.beside?.length) {
-    const put = (k: number, matrix: Affine): BesideImage | string => {
-      const own = v.beside![k - 1]!;
-      return layByHand(own, handOf(matrix, own.size, by), v);
-    };
+    if (b.how === 'center' && moves) return { info: takenBack(v, moves), say: '' };
+    const [g, from] = [groupIn(v, stays), groupIn(v, moves)];
+    const goes = (k: number) => k === moves || (g !== from && groupIn(v, k) === from);
+    const was = inverse(laidAt(v, moves));
     const now = compose(laidAt(v, stays), b.matrix);
-    // the first image is the one that places are counted in: where it moves, all others go the other way
-    const moved = moves ? null : inverse(now);
-    if (!moves && !moved) return 'The fit has no way back.';
-    const beside = v.beside.map((q, i) => (moved ? put(i + 1, compose(moved, q.matrix)) : i === moves - 1 ? put(moves, now) : q));
+    const step = was && compose(now, was);
+    // the first image is the one that places are counted in: where it moves, all that do not go along go the other way
+    const moved = step && goes(0) ? inverse(step) : null;
+    if (!step || (goes(0) && !moved)) return 'The fit has no way back.';
+    const beside = v.beside.map((q, i): BesideImage | string => {
+      const k = i + 1;
+      if (goes(k) === !!moved) return q;
+      const own = groupIn(v, k);
+      const together = own === g || own === from;
+      const on = !together ? own : moved ? 0 : g;
+      // who made the fit is said with the image that moved, or, where the first one did, with the one that it lies on
+      const who = k === (moved ? stays : moves) || (!q.hand && together) ? by : q.hand?.by;
+      // laid on the first image, the places that a person marked stay as they are
+      const hand = k === moves && !stays && b.hand ? b.hand : handOf(k === moves ? now : compose(moved ?? step, laidAt(v, k)), q.size, who);
+      const said: HandAlign = { ...hand, on };
+      if (!on) delete said.on;
+      return layByHand(q, said, v);
+    });
     const bad = beside.find((q) => typeof q === 'string');
     if (bad !== undefined) return bad as string;
     return { info: { ...v, beside: beside as BesideImage[] }, ...(moved ? { moved } : {}), say: moved ? FIRST_MOVED : '' };
@@ -268,17 +299,15 @@ export function laidApart(v: VolumeInfo, s: VolumeInfo): VolumeInfo {
     const planes = (s.planes ?? pixels.map(() => ({}))).map((p, i) => ({ ...p, ...(pixels[i] ? { pixel: pixels[i]! } : {}) }));
     out = { ...s, voxel: [s.voxel[0], null, null], planes };
   }
-  // nothing says where any of them lies
-  if (v.beside!.every((b) => b.how === 'center')) return out;
   const images = stackImages(out);
   const planes: readonly PlaneInfo[] = out.planes ?? images.map(() => ({}));
   let aligns = planes.map((p) => p.align);
-  const set = 1 + Math.max(0, ...aligns.map((a) => a?.set ?? 0));
-  aligns[0] ??= { set, m: [1, 0, 0, 1], x: 0, y: 0, how: 'center' };
-  // one that is only in the middle gets its place too: another one may have been laid on it
   v.beside!.forEach((b, i) => {
-    const how = b.how === 'center' ? 'center' : b.how !== 'hand' ? 'file' : (b.hand?.by ?? 'hand');
-    aligns = lay(images, aligns, i + 1, 0, after(poseOf(images[0]!, aligns[0]), flatOf(b.matrix)), how);
+    const g = groupIn(v, i + 1);
+    const back = inverse(laidAt(v, g));
+    if (g === i + 1 || !back) return; // laid on none
+    const how = b.how === 'hand' ? (b.hand?.by ?? 'hand') : 'file';
+    aligns = lay(images, aligns, i + 1, g, after(poseOf(images[g]!, aligns[g]), flatOf(compose(back, b.matrix))), how);
   });
   return { ...out, planes: withAligns(planes, aligns) };
 }

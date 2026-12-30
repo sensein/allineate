@@ -100,6 +100,7 @@ export {
   notApart,
   openImages,
   placedNow,
+  takenBack,
   twoOf,
   viewMoved,
   withLook,

@@ -15,6 +15,11 @@ export interface HandAlign {
   mirror?: true;
   /** software made the fit (issue #654): the pairs are the corners of the image, no places that a person marked. Left out: a person */
   by?: 'software';
+  /**
+   * Of several images on each other: the one that it was laid on, by its place among them. Left out: the first one (0). Its own place: it is on
+   * none, and only keeps its place on the screen.
+   */
+  on?: number;
 }
 /** What is needed of the two images. */
 export type Sized = Pick<VolumeInfo, 'size' | 'voxel'>;
@@ -190,5 +195,6 @@ export function readHand(x: unknown): HandAlign | undefined {
     points: points as unknown as HandAlign['points'],
     ...(o.mirror === true ? { mirror: true as const } : {}),
     ...(o.by === 'software' ? { by: 'software' as const } : {}),
+    ...(Number.isInteger(o.on) && (o.on as number) > 0 && (o.on as number) < 1000 ? { on: o.on as number } : {}),
   };
 }

@@ -391,9 +391,9 @@ const laying = () => { const h = hook(), v = h && h.ready && h.align3d; return v
 const marking = () => { const v = laying(); return !!v && v.info().changed; };
 /** the image at `i` beside the first one lies where the person marked it, or (null) where its file says */
 async function layAs(i, hand) {
-  const c = current, h = hook(), im = c && c.image; if (!im || !im.beside || !im.beside[i] || !h || !h.ready) return;
-  const b = layByHand(im.beside[i], hand, im); if (typeof b === 'string') return banner.log(b, 'error');
-  const info = { ...im, beside: im.beside.map((q, k) => (k === i ? b : q)) }; window.__openImages.get(info.id).info = info; c.image = info; c.aligned = true; showLayers(info);
+  const m = await layerNamed(), c = current, h = hook(), im = c && c.image; if (!im || !im.beside || !im.beside[i] || !h || !h.ready) return;
+  const b = layByHand(im.beside[i], hand, im), r = typeof b === 'string' ? b : hand ? m.broughtBack(im, 0, i + 1, b) : { info: m.takenBack(im, i + 1) }; if (typeof r === 'string') return banner.log(r, 'error');   // what was laid on it goes along
+  const { info } = r; window.__openImages.get(info.id).info = info; c.image = info; c.aligned = true; showLayers(info);
   try { await h.setImage(info); banner.log(`${b.name} lies ${hand ? 'as aligned by hand' : 'where its file says'}`); } catch (e) { banner.log('the image could not be laid again: ' + e.message, 'error'); }
 }
 const alignTools = () => (alignBar ||= import('./open-data.js').then((m) => m.installAlign3dBar({ bar: $('align3d'), views: () => { const h = hook(); return (h && h.ready && h.align3d) || null; }, apply: layAs, busy: (on) => { document.body.classList.toggle('hw-align3d', on); if (window.__modes) window.__modes.updatePlane(); } })));

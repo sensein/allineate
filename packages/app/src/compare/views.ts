@@ -181,7 +181,6 @@ const LAID_TEXT: Readonly<Record<PlaneAlign['how'], string>> = {
   software: 'fitted by software, not checked',
   file: 'placed by its file',
   hand: 'aligned by hand',
-  center: APART,
 };
 /** where nothing is placed, a drag starts here */
 const DRAG = 4;
@@ -540,7 +539,7 @@ export function installViews(o: ViewsOptions) {
   const matching = (i: number) => align?.way === 'points' && (i === align.view || i === align.on);
   /** how images that lie on each other came there: the least sure way counts, and the files only where nobody changed it */
   const laidHow = (of: readonly number[]): PlaneAlign['how'] => {
-    const all = of.map((k) => aligns()[k]?.how).filter((x) => x !== 'center'); // the other one was laid on it
+    const all = of.map((k) => aligns()[k]?.how);
     const least = (['outline', 'software'] as const).find((x) => all.includes(x));
     return least ?? (all.every((x) => x === 'file') ? 'file' : 'hand');
   };
