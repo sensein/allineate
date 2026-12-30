@@ -1419,7 +1419,7 @@ async function slowly(o, text, wait) {
 /** Brings it back, once the image has answered. What the person does until then goes first: null, and the draft is still kept. False: it was not possible */
 async function bringBack(o, d, own) {
   const did = o.t.did, may = () => { const ok = traceApi() === o.t && (own ? !o.t.touched : o.t.did === did); if (ok) drafts.hold(); return ok; }; o.waits = d;
-  try { if (!(await slowly(o, `Your unsaved work from ${draftTime(d.at)} is not back yet: it waits for the image. It is still kept in this browser.`, o.t.takeDraft(d.state, own, may)))) return null; drafts.adopt(d, !own); notHere = null; return true; }
+  try { if (!(await slowly(o, `Your unsaved work from ${draftTime(d.at)} is not back yet: it waits for the image. It is still kept in this browser.`, o.t.takeDraft(d.state, own, may, d.asset)))) return null; drafts.adopt(d, !own); notHere = null; return true; }
   catch (e) { if (traceApi() !== o.t) return null; drafts.settle(); banner.log('draft: ' + (e.message || e), 'error'); tell(`The unsaved work from ${draftTime(d.at)} could not be brought back: ${e.message || e}. It is still kept in this browser.`, 'error'); return false; }
   finally { o.waits = null; }
 }

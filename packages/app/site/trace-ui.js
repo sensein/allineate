@@ -1753,12 +1753,12 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     madeOn,
     /** the shapes of a draft take the place of those here. pin: outlines of a link that were not redrawn stay (after a reload); false: the person chose the draft.
      *  The image may answer late. What is here stays until then, and may(): are they still wanted? False, and nothing has changed, when they are not */
-    async takeDraft(d, pin, may = () => true) {
+    async takeDraft(d, pin, may = () => true, madeFor = null) {   // madeFor: the image that it was made on
       const at = cleared, g = await makeGrid(d.level, imageSource(core.state(), d.asset || usedImage())); if (!may()) return false; if (at !== cleared) throw new Error('another image was opened meanwhile');
       if (String(g.shape) !== String(d.shape)) throw new Error('the image has another size now');
       for (const q of [...numbered(), ...linkItems({ any: true }).items.map(shapeOf)]) numbers.gone(q.label, q.number);   // of shapes that go, but may be in the saved file
       cleared++; const was = pin ? null : ownAway(awayNow(), true), before = was && { ...was, waiting: 0 }; endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
-      const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); shifted = movedSince(d.asset, g.asset); saved.stale = d.stale || moved;
+      const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); shifted = movedSince(madeFor, g.asset); saved.stale = d.stale || moved;
       for (const b of d.beside || []) if (!besides.has(b.asset)) besides.set(b.asset, besideGrid(b.role, b.asset, b.volume, b.place || null)); const apartOf = new Set([...d.edits, ...d.saved].filter(onOf).map((e) => e.loaded));
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved && !apartOf.has(k) ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       sets.clear(); for (const [set, list] of d.lists || []) sets.set(set, list); merged = mergedSets(sets, new Set(d.accepted)); known = new Map(d.known);   // whose set each shape is in (#453)
