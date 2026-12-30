@@ -58,8 +58,9 @@ const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 /**
  * The shader of a color image; `stack`: with a set of controls per contrast. `inOne`: the lightness that it would have, drawn in one color
  * (control `color`), so that two images on each other can be told apart; `negative` 1: what is dark gets the color, for tissue on white glass.
+ * `hollow`: 0 in all colors stands for "no data" and is clear.
  */
-export function colorShader(stack: boolean, inOne = false): string {
+export function colorShader(stack: boolean, inOne = false, hollow = false): string {
   const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
   const float = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
   // the set is chosen first, and the colors are computed once: where the page is drawn without a graphics card, every step counts
@@ -89,6 +90,7 @@ export function colorShader(stack: boolean, inOne = false): string {
     '}',
     'void main() {',
     '  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));',
+    ...(hollow ? ['  if (v == vec3(0.0)) discard;'] : []),
     ...(inOne
       ? [
           `  float seen = clamp(toLightness(tone(v, ${KEYS.map(value).join(', ')})).x, 0.0, 1.0);`,

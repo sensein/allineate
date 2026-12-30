@@ -512,6 +512,22 @@ describe('slides', () => {
   });
 });
 
+describe('the value that stands for no data', () => {
+  const vol = (attributes: Json | undefined, o: Json = {}) =>
+    v3({ axes: um('z', 'y', 'x'), datasets: sets([scale(1, 1, 1)]) }, [arr3([9, 9, 9], { ...(attributes ? { attributes } : {}), ...o })]);
+  it('0 is clear in an image over another one when its array says so with _FillValue, and only then', async () => {
+    for (const [attributes, clear] of [
+      [{ _FillValue: 0 }, true],
+      [{ _FillValue: 255 }, false],
+      [undefined, false],
+    ] as const) {
+      const { opened } = await openOmeZarrs([file('a'), file('b')], from({ a: vol(undefined), b: vol(attributes) }));
+      const [, over] = fileNgState(opened.info, '', { width: 900, height: 700 }).layers;
+      expect(/discard/.test(over!.shader)).toBe(clear);
+    }
+  });
+});
+
 describe('color', () => {
   const C = { name: 'c', type: 'channel' };
   const RGB = ['FF0000', '00FF00', '0000FF'].map((color) => ({ color, label: color }));

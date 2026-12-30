@@ -178,6 +178,8 @@ interface ArrayInfo {
   /** the part that is read at once */
   chunk: number[];
   dtype: DataType;
+  /** it says that 0 stands for "no data", with the usual word for that */
+  hollow: boolean;
 }
 function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
   const a = obj(x);
@@ -222,7 +224,7 @@ function readArray(x: unknown, v: 2 | 3, name: string): ArrayInfo {
   }
   const parts = numbers(chunk, shape.length);
   if (!parts || !parts.every((n) => Number.isSafeInteger(n) && n > 0)) return bad('the size of its parts is not clear');
-  return { shape, chunk: parts, dtype };
+  return { shape, chunk: parts, dtype, hollow: v === 3 && obj(a.attributes)._FillValue === 0 };
 }
 
 const ELSEWHERE = 'The file also states where the image lies in another space. It is shown in its own pixels.';
@@ -237,6 +239,8 @@ type One = Pick<VolumeInfo, 'format' | 'dtype' | 'channels' | 'rgb' | 'size' | '
   image: Costly;
   /** its file has two axes in space */
   flat: boolean;
+  /** 0 is not drawn: the file says that nothing is there */
+  hollow: boolean;
   /** where it lies in each space that the file names, and in its own */
   places: StatedPlace[];
   own?: Affine;
@@ -509,6 +513,7 @@ export async function readOmeZarr(ref: { name: string; url: string }, get: GetJs
     notes,
     window,
     flat: z < 0,
+    hollow: arrays.every((a) => a.hollow),
     places,
     ...(ownPlace ? { own: ownPlace } : {}),
     viewer: {
@@ -728,7 +733,7 @@ export async function openOmeZarrs(
             notes: q.notes.filter((t) => t !== ELSEWHERE && t !== TURNED),
             ...(q.apart ? { apart: true } : {}),
             ...systemOf(q),
-            ...(scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true as const } : {}),
+            ...(q.hollow || scene?.scene.get(q.part.zarr)?.hollow ? { hollow: true as const } : {}),
             file: files[i]!,
             zarr: q.part,
           },
