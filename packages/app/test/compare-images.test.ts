@@ -268,9 +268,16 @@ group('views', () => {
     const al = { set: 1, m: [0.9, 0.2, -0.1, 1.1], x: 1, y: 2 };
     expect(readAlign({ ...al, extra: 1 })).toEqual({ ...al, how: 'hand' });
     expect(readAlign({ ...al, how: 'file' })).toEqual({ ...al, how: 'file' });
+    // the form of links and projects before: 90 degrees clockwise after a mirror, at half the size
+    const before = readAlign({ set: 1, turn: 90, mirror: true, scale: 0.5, x: 1, y: 2, how: 'outline' })!;
+    expect(before).toMatchObject({ set: 1, x: 1, y: 2, how: 'outline' });
+    near(before.m, [0, -0.5, -0.5, 0]);
+    near(readAlign({ set: 1, turn: 0, x: 1, y: 2, how: 'hand' })!.m, [1, 0, 0, 1]);
     for (const x of [
       null,
       { set: 1 },
+      { set: 1, turn: 'x', x: 1, y: 2 },
+      { set: 1, turn: 5, scale: 0, x: 1, y: 2 },
       { ...al, set: 1.5 },
       { ...al, m: [1, 0, 0] },
       { ...al, m: [1, 0, 0, '1'] },

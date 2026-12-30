@@ -229,7 +229,10 @@ const fin = (v: unknown, max: number): number | null => (typeof v === 'number' &
 export function readAlign(x: unknown): PlaneAlign | undefined {
   const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
   const [set, px, py] = [fin(o.set, 1e6), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const m = Array.isArray(o.m) && o.m.length === 4 ? o.m.flatMap((v) => fin(v, 100) ?? []) : [];
+  // links and projects of December 2026 hold a turn, a mirror, and one size
+  const [turn, scale] = [fin(o.turn, 360), fin(o.scale ?? 1, 100)];
+  const given = o.m === undefined && turn !== null && scale !== null ? matrixOf({ turn, mirror: o.mirror === true, scale }) : o.m;
+  const m = Array.isArray(given) && given.length === 4 ? given.flatMap((v) => fin(v, 100) ?? []) : [];
   if (set === null || !Number.isInteger(set) || px === null || py === null || m.length !== 4) return undefined;
   const [a, b, c, d] = m as [number, number, number, number];
   if (Math.abs(a * d - b * c) < 1e-4) return undefined; // flat, or next to nothing
