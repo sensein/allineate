@@ -206,7 +206,7 @@ export interface ShellLike extends ExploreShell {
   /** true while a view set shows the images, whatever is ticked in the list of channels (#306) */
   readonly viewSetOn?: boolean;
   /** the stains of the slab, those on screen, and a stain put on screen in the one view (#306) */
-  stainButtons?(): { all: string[]; on: string[] } | null;
+  stainButtons?(): { all: string[]; on: string[]; tips?: Record<string, string>; each?: true } | null;
   /** the plane in the middle of a slab at this place, and how far it is; null: no slab with a measured depth */
   middle?(): Promise<number | null>;
   middleText?(): string;
@@ -232,6 +232,8 @@ export interface ShellLike extends ExploreShell {
     layout?: Layout;
     /** an opened image (#269) */
     image?: { files: readonly { dandi?: { asset: string; path: string } }[] };
+    /** what the bar at the top says of it, where the data have words for it */
+    called?: string;
   } | null;
 }
 export interface ModesApi {
@@ -265,6 +267,8 @@ export interface ModesApi {
   /** before and after an alignment by software are on screen: tools, shapes, and planes wait */
   compare(on: boolean): void;
   scaleBar(): void;
+  /** the buttons on the image follow the views */
+  stainButtons(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
   lookAlong(axis: string): void;
@@ -1958,7 +1962,20 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const held = stainBtns.contains(document.activeElement) ? document.activeElement?.textContent : null;
     stainBtns.replaceChildren(
       ...(s && s.all.length > 1 ? s.all : []).map((n) => {
-        const b = h('button', { type: 'button', title: `Show ${n} (F: next stain)`, onclick: () => shell.showStain?.(n) }, n);
+        const b = h(
+          'button',
+          {
+            type: 'button',
+            title: s?.each
+              ? `${s.tips?.[n] ? `${n}, ${s.tips[n]}` : n}: show or hide it`
+              : `Show ${s?.tips?.[n] ? `${n}, ${s.tips[n]}` : n} (F: next ${s?.tips ? 'image' : 'stain'})`,
+            onclick: () => {
+              shell.showStain?.(n);
+              renderStains();
+            },
+          },
+          n,
+        );
         b.setAttribute('aria-pressed', String(!!s?.on.includes(n)));
         return b;
       }),
@@ -2647,10 +2664,11 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const none = cur ? undefined : document.body.dataset.hwNone; // what is said while no slab is chosen (a link to other data)
     const full = `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}`;
     dataLine.title = `${image ?? full}. Click for the samples (Explore)`;
+    const called = image && cur?.called;
     dataLine.textContent =
       session.mode === 'annotate' && !image && !none
         ? `${at.sub} · ${at.sample}${at.mode === 'strip' ? ` · ${where}` : ''}${cur ? '' : ' …'}`
-        : (image ?? none ?? `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`);
+        : called || image || none || `${at.sub} · ${at.stain} · sample ${at.sample} · ${where}${cur ? '' : ' …'}`;
   }
   let tick = 0;
   setInterval(() => {
@@ -2776,6 +2794,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
       return unsavedReview();
     },
     scaleBar: showScale,
+    stainButtons: renderStains,
     panel: () => {
       if (regions.dataset.live === '1') annots.render();
     },

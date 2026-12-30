@@ -100,6 +100,8 @@ export interface ExploreShell {
     facts: readonly Facts[];
     opening?: () => void;
     same?: boolean;
+    /** the person chose this image, not a step along the list */
+    choice?: boolean;
     say?: string;
     /** the view to open them with: that of the card of their dataset */
     view?: unknown;
@@ -416,6 +418,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ the list
   const intro = h('p', { className: 'note', id: 'hw-ex-intro' }, 'Loading the catalog of DANDI 000108…');
   const title = h('h3', { id: 'hw-ex-heading' });
+  const whole = h('button', {
+    type: 'button',
+    id: 'hw-ex-whole',
+    hidden: true,
+    title: 'Opens all images of this dataset at their places in one volume',
+    onclick: () => {
+      const s = stackHere();
+      if (s) void openNow(s, s.stains[0]!);
+    },
+  });
   const about = foldedLine('hw-ex-dataset'); // people cite from here
   const fSet = select('hw-ex-set', 'Dataset', () => setFilter('dataset', fSet.s.value));
   const fSub = select('hw-ex-sub', 'Subject', () => setFilter('sub', fSub.s.value));
@@ -471,6 +483,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     { className: 'hw-panel', id: 'hw-explore', dataset: { for: 'explore', area: 'left', explore: 'browse' } },
     title,
     about,
+    whole,
     intro,
     h('div', { className: 'hw-ex-top' }, fText, filterButton),
     filterPanel,
@@ -905,8 +918,14 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         ? known.filter(Boolean).join(' ')
         : `The place along the brain is not known: samples stand by their ${numbered ? 'number' : 'name'}.`;
   }
+  /** the stack of all images of the dataset that the list is filtered to: a dataset of its own, `001762-template` of 001762 */
+  const stackHere = () =>
+    filters.dataset ? samples.find((s) => s.dataset?.startsWith(`${filters.dataset}-`) && canOpen(s.stains[0]!)) : undefined;
   /** the dataset that the list is filtered to: its name, license and citation */
   function sayDataset() {
+    const stack = stackHere();
+    whole.hidden = !stack;
+    whole.textContent = stack ? `All in one view: ${nameOfSet(stack.dataset!)}` : '';
     const one = datasets.find((x) => x.id === (filters.dataset ?? (datasets.length === 1 ? BUILT_IN.id : '')));
     const unlisted = othersThere && !one ? filters.dataset : undefined;
     title.textContent = one ? `DANDI ${dandisetOf(one.id)}: ${one.name}` : unlisted ? `DANDI ${unlisted}` : 'Samples of all datasets';
@@ -1259,7 +1278,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       if (e && 'assets' in e.open) {
         if (leavesList) tell(`Opening ${nameOf(s)}…`, true); // else the view says it, and the list may have to say something
         const view = e.open.asCard ? datasets.find((x) => x.id === e.dataset)?.view : undefined;
-        await d.shell.openEntry!({ assets: e.open.assets, facts: e.open.assets.length === 1 ? [e.facts] : [], opening, same, say, view });
+        await d.shell.openEntry!({
+          assets: e.open.assets,
+          facts: e.open.assets.length === 1 ? [e.facts] : [],
+          opening,
+          same,
+          choice,
+          say,
+          view,
+        });
         if (n && n === openings) renderOpened(primary);
         else if (!n && said.textContent === `Opening ${nameOf(s)}…`) tell('');
         return n;

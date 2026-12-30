@@ -4,17 +4,20 @@
 // which it always has there. So the person's layers, links, exports and what models read stay as they are.
 import {
   cameraOf,
+  colorLook,
   grayAuto,
   type Auto,
   type ColorLook,
   imageReady,
   lookFrom,
+  pixelsIn,
   slicePanels,
   type Camera,
   type LayerSpec,
   type NavigationLike,
   type SlicePanelLike,
   type ViewerCore,
+  type VolumeInfo,
 } from '@allineate/core';
 import { autoWindow, CHANNEL_SHADER, channelControls, channelFromLayer, isWhite, paletteColor, type ChannelDisplay } from '../channels.js';
 import { isResultLayer, isTraceLayer as isLabel, type LayerLike } from '../modes/state.js';
@@ -25,6 +28,7 @@ import type { Beside } from './slab-mri.js';
 import {
   ALL,
   bestGrid,
+  isImage,
   isNear,
   LABELS,
   nextImage,
@@ -169,8 +173,11 @@ export function installSetViews(o: SetViewsOptions) {
   const roles = (of: (r: Role) => boolean) => beside.map((b) => b.role).filter(of);
   const besideIn = (show: readonly Role[]) => beside.find((b) => b.role === otherIn(show, has()));
   /** what a view shows, by its name: another slab has one of its own */
-  const nameOf = (show: readonly Role[]) => besideIn(show)?.name ?? viewText(show);
-  const theName = (show: readonly Role[]) => (besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${viewText(show)}`);
+  /** the name over a view: the one of the picture, or the word for its reference */
+  const titleOf = (b?: Beside | null) => b?.name ?? b?.called?.replace(/^./, (c) => c.toUpperCase());
+  const nameOf = (show: readonly Role[]) => titleOf(besideIn(show)) ?? viewText(show);
+  const theName = (show: readonly Role[]) =>
+    isNear(besideIn(show)?.role ?? '') && besideIn(show)?.name ? `Slab ${besideIn(show)!.name}` : `The ${nameOf(show)}`;
   const shortName = (show: readonly Role[]) => {
     const name = besideIn(show) ? nameOf(show) : stainsIn(show, has()).join(' + ');
     return name.charAt(0).toUpperCase() + name.slice(1);
@@ -316,7 +323,7 @@ export function installSetViews(o: SetViewsOptions) {
       },
       (e: unknown) => {
         // the page around this frame makes errors of its own kind
-        b.text = `The ${viewText([b.role])} cannot be shown: ${(e as Error | null)?.message ?? String(e)}.`;
+        b.text = `The ${b.called ?? viewText([b.role])} cannot be shown: ${(e as Error | null)?.message ?? String(e)}.`;
         b.lost = true;
         now();
       },
@@ -385,9 +392,17 @@ export function installSetViews(o: SetViewsOptions) {
   }
   /** rows and columns on screen: what the layout was made for */
   let laid = '';
+  /** a picture that lies at an angle to the image, not another image of the same plane */
+  const cutAt = (v: SetView) => !!besideIn(v.show) && !isImage(besideIn(v.show)!.role);
   const layoutKey = () => {
     const g = seen().length > 1 ? grid() : { columns: 1, rows: 1 };
-    return JSON.stringify([g.columns, g.rows, seen().length, seen().map((i) => !!set?.views[i]?.own)]);
+    return JSON.stringify([
+      g.columns,
+      g.rows,
+      seen().length,
+      seen().map((i) => !!set?.views[i]?.own),
+      flat() && seen().map((i) => cutAt(set!.views[i]!)),
+    ]);
   };
   function layoutOf(): unknown {
     const list = core.layers();
@@ -396,6 +411,8 @@ export function installSetViews(o: SetViewsOptions) {
       type: 'viewer',
       layers: g[k],
       layout: 'xy',
+      // a picture that lies at an angle to a flat image is cut only where all three axes are on screen
+      ...(cutAt(set!.views[i]!) && flat() ? { displayDimensions: { link: 'unlinked', value: ['x', 'y', 'z'] } } : {}),
       ...(set!.views[i]!.own ? { position: { link: 'unlinked' }, crossSectionScale: { link: 'unlinked' } } : {}),
     }));
     if (vs.length === 1) return vs[0];
@@ -411,8 +428,15 @@ export function installSetViews(o: SetViewsOptions) {
       const i = cs?.names.indexOf(k) ?? -1;
       return i >= 0 && cs!.units?.[i] === 'm' ? cs!.scales![i]! * 1e6 : NaN;
     }) as [number, number, number];
-    return x > 0 && y > 0 && z > 0 ? { x, y, z, least: Math.min(x, y, z) } : null; // Neuroglancer's zoom counts its smallest step
+    if (!(x > 0 && y > 0)) return null;
+    // Neuroglancer's zoom counts its smallest step; the planes of one image have no size along z, and are not on screen as an axis
+    return z > 0 ? { x, y, z, least: Math.min(x, y, z) } : { x, y, z: 1, least: Math.min(x, y) };
   }
+  /** the planes of the image have no size along z */
+  const flat = () => {
+    const cs = core.viewer.coordinateSpace?.value;
+    return cs?.units?.[cs.names.indexOf('z')] === '';
+  };
   function cameraAt(p: Place): Camera | null {
     const sp = steps();
     const main = cameraOf(viewer.navigationState);
@@ -591,6 +615,15 @@ export function installSetViews(o: SetViewsOptions) {
     going = null;
     if (set) changed();
   }
+  /** what suits another image of the piece: the rule of every color image (core color.ts). `part`: its pixels in view; null: all of it */
+  async function imageLook(file: VolumeInfo, role: Role, part: number[][] | null): Promise<ColorLook | null> {
+    const l = core.viewer.layerManager.managedLayers.find((q) => q.name === other(role));
+    const axes = file.zarr?.map((z) => z.axes);
+    if (!l || !axes) return null;
+    const all = await pixelsIn(l, axes, 0, file.channels.length, { x: [0, file.size[2]], y: [0, file.size[1]], z: 0 });
+    const [data, n] = part ? [part.flat(), part[0]?.length ?? 0] : [all.data, all.n];
+    return colorLook(data, n, /16/.test(file.dtype) ? 65535 : 255, set?.looks?.[role]?.gray ?? 0, all);
+  }
   function ready(i: number, coarse = false): boolean {
     const p = panels[seen().indexOf(i)];
     if (!p || !set?.views[i]) return false;
@@ -613,13 +646,17 @@ export function installSetViews(o: SetViewsOptions) {
     if (!set || o.drawing()) return;
     const n = set.views.length;
     if (n > 1 && seen().length === 1) return setActive((set.active + by + n) % n);
-    await show(set.active, nextImage(has(), set.views[set.active]!.show, by));
+    const own = { ...has(), others: beside.filter((b) => !b.apart && !isNear(b.role)).map((b) => b.role) as Other[] };
+    await show(set.active, nextImage(own, set.views[set.active]!.show, by));
   }
-  function add(show_: readonly Role[]): void {
+  /** `at`: the views from there on move up; left out: after the last one */
+  function add(show_: readonly Role[], at = set?.views.length ?? 0): void {
     if (!set || set.views.length >= MAX_VIEWS || o.drawing()) return;
     enlarged = null;
-    set.views.push({ show: [...show_], ...(colored() ? { color: true } : {}) });
-    set.active = set.views.length - 1;
+    keepPlaces();
+    going = null;
+    set.views.splice(at, 0, { show: [...show_], ...(colored() ? { color: true } : {}) });
+    set.active = at;
     set.changed = true;
     changed();
   }
@@ -752,7 +789,7 @@ export function installSetViews(o: SetViewsOptions) {
     }));
     if (has().stains.length > 1)
       rows.push({ text: 'All stains combined', on: now().length === has().stains.length, onclick: () => void show(i, [ALL]) });
-    for (const b of beside) rows.push({ text: b.name ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
+    for (const b of beside) rows.push({ text: titleOf(b) ?? viewText([b.role]), on: b === pic, onclick: () => void show(i, [b.role]) });
     if (match && !pic) rows.push({ text: 'Match brightness to this place', onclick: () => (closeMenu(), match?.(now())) });
     if (!set?.views[i]?.show.some(isNear)) {
       const layers = core.layers() as LayerLike[];
@@ -788,7 +825,7 @@ export function installSetViews(o: SetViewsOptions) {
   function header(i: number, h: Over): void {
     const v = set!.views[i]!;
     const of = stainsIn(v.show, has());
-    const alone = of[0] ?? besideIn(v.show)?.name ?? viewText(v.show);
+    const alone = of[0] ?? nameOf(v.show);
     const own = colors.find((c) => c.stain === of[0])?.own;
     const letters =
       of.length > 1
@@ -864,7 +901,9 @@ export function installSetViews(o: SetViewsOptions) {
       h.say.textContent = here
         ? isNear(here.role)
           ? 'Draw in a view of the open sample'
-          : 'Draw in a view of a stain'
+          : isImage(here.role)
+            ? `Draw in a view of ${stains[0]?.stain}, the open image`
+            : 'Draw in a view of a stain'
         : lost ||
           (slow === 'long'
             ? `${theName(set!.views[i]!.show)} has not come yet: ${why()}. The page keeps asking.`
@@ -1211,13 +1250,17 @@ export function installSetViews(o: SetViewsOptions) {
       }
       return out;
     },
-    /** black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is there */
-    autoLook(role: Role): Auto | ColorLook | null {
+    /**
+     * Black and white point (and gamma) that suit a picture, from its part in a view that shows it, the chosen one first; null: nothing of it is
+     * there. `whole`: as it opens, from all of another image of the piece
+     */
+    async autoLook(role: Role, whole = false): Promise<Auto | ColorLook | null> {
       const b = beside.find((q) => q.role === role);
       const shows = (i: number) => besideIn(set!.views[i]!.show) === b;
       const k = set ? seen().findIndex((i) => shows(i) && (i === set!.active || !shows(set!.active))) : -1;
       if (!b?.layer || k < 0) return null;
       const kind = pictureKind(b.layer);
+      if (kind === 'color' && b.file) return imageLook(b.file, role, whole ? null : valuesIn(k, other(role)));
       const v = valuesIn(k, other(role));
       const n = v[0]?.length ?? 0;
       if (!n) return null;

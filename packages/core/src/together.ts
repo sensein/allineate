@@ -34,6 +34,8 @@ export interface Laid {
   matrix: Affine;
   how: HowLaid;
   space?: string;
+  /** `space`: other files of the dataset name it, the files of the images do not */
+  toldBeside?: true;
   /** `center`: how it can be laid again when the pixel size of the first image is corrected */
   about?: { size: Three; voxel: VolumeInfo['voxel']; rel: Affine };
 }
@@ -237,7 +239,10 @@ const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
 const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
 const be = (n: number) => (n === 1 ? 'is' : 'are');
 /** One line about how the images lie to each other: which space was used, and what is not aligned. Empty for an image alone. */
-export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel' | 'hand'>[] | undefined, first: string): string {
+export function laidText(
+  beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel' | 'toldBeside' | 'hand'>[] | undefined,
+  first: string,
+): string {
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
@@ -252,8 +257,9 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
   ];
   return [
     shared
-      ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which their ` +
-        'files name. Look whether they fit: the page does not check it.'
+      ? `${shared === beside.length ? 'The images are' : `${count(shared)} ${be(shared)}`} placed by the space "${short(spaces[0])}", which ` +
+        `${of('space').some((b) => b.toldBeside) ? 'other files of their dataset name' : 'their files name'}. ` +
+        'Look whether they fit: the page does not check it.'
       : hand + scene === beside.length
         ? ''
         : 'The files name no common space.',

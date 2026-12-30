@@ -46,6 +46,7 @@ const MODULES = {
   'packages/app/src/regions/index.ts': 'packages/app/site/regions.js',
   'packages/app/src/warnings.ts': 'packages/app/site/warnings.js',
   'packages/app/src/compare/index.ts': 'packages/app/site/views.js',
+  'packages/app/src/compare/piece-map.ts': 'packages/app/site/piece-map.js',
   'packages/app/src/compare/set-bar.ts': 'packages/app/site/view-sets.js',
 };
 

@@ -533,6 +533,10 @@ jobs:
         if: matrix.shard == 9
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node tests/browser/slab_mri_test.mjs
+      - name: A section beside the template it has a place in, and the map (made-up template and sections - known points, no place, order in question, a replaced file; about two minutes)
+        if: matrix.shard == 1
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node tests/browser/reference_test.mjs
       - name: Zooming out of a slab (the fine chunks left behind are given up, the coarse picture comes first; under a minute)
         if: matrix.shard == 8
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

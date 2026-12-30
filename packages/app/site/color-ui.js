@@ -133,15 +133,15 @@ export function installColor(o) {
   /** one of the images that are open together, -1: the first */
   const imageAt = (im, beside) => (beside < 0 ? im : { ...im.beside[beside], id: `${im.id}+${beside}`, shape: 'plane' });
   function look() {
-    const h = hook(), { im, beside } = aim(), sets = !im && h && h.sets && h.sets.on ? h.sets : null, pic = sets && sets.picture(), key = im ? im.id : pic ? `${slab.key} ${pic.role}` : slab.key; view = null; waits = ''; if (key !== opened) { opened = key; said.textContent = ''; before = null; channel = null; choosing = false; } if (!h) return; if (pic) return lookPicture(h, pic, key); if (!im) return lookSlab(h, sets);
+    const h = hook(), { im, beside } = aim(), on = h && h.sets && h.sets.on ? h.sets : null, sets = im ? null : on, pic = on && on.picture(), key = pic ? `${im ? im.id : slab.key} ${pic.role}` : im ? im.id : slab.key; view = null; waits = ''; if (key !== opened) { opened = key; said.textContent = ''; before = null; channel = null; choosing = false; } if (!h) return; if (pic) return lookPicture(h, pic, key); if (!im) return lookSlab(h, sets);
     view = ofFile(h, im, beside);
   }
   /** an opened image with the settings of its layers; null: nothing to set yet, or drawn in a way of its own */
   function ofFile(h, im, beside) {
-    const layers = new Map(h.core.layers().filter((l) => l.type === 'image').map((l) => [l.name, l])), layerOf = (c) => layers.get(beside < 0 ? apartName(c) : besideName(beside, c)), z = Math.max(0, Math.min(im.size[0] - 1, o.plane()));
+    const on = h.sets && h.sets.on ? h.sets : null, layers = new Map(h.core.layers().filter((l) => l.type === 'image').map((l) => [l.name, l])), layerOf = (c) => layers.get(beside < 0 ? apartName(c) : besideName(beside, c)), z = Math.max(0, Math.min(im.size[0] - 1, o.plane()));
     if (im.rgb && !im.apart) {
       const l = layerOf(0); if (!l || !isColorShader(l.shader)) return null;
-      const at = isColorStack(im) ? z : 0, slot = colorSetOf(im, at), named = contrastsOf(im).length > 1, r = { layer: l.name, shown: l.visible !== false, controls: l.shaderControls || {}, name: named ? colorSetName(im, slot) : plainName(im), of: named ? 'all images of this contrast' : isColorStack(im) ? 'all images' : '' };
+      const at = isColorStack(im) ? z : 0, slot = colorSetOf(im, at), named = contrastsOf(im).length > 1, its = on && (on.stains() || []).find((s) => s.shown && s.layer === l.name && s.stain !== 'Image'), r = { layer: l.name, shown: l.visible !== false, controls: l.shaderControls || {}, name: named ? colorSetName(im, slot) : its ? its.stain : plainName(im), of: named ? 'all images of this contrast' : isColorStack(im) ? 'all images' : '' };
       return { h, im, beside, z: at, set: slot, rows: [r], row: r };
     }
     if (h.openedAs(beside) === undefined) return null;                           // its brightness is being read
@@ -248,7 +248,7 @@ export function installColor(o) {
     ({ of, ...found }) => { put({ ...NEUTRAL, ...found }); said.textContent = AUTO_SAYS[of]; }, AUTO_SAYS.none);
   auto.onclick = async () => {
     look(); if (!view) return; touch(true); said.textContent = '';
-    if (view.picture) { const w = view.h.sets.autoLook(view.picture.role); if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
+    if (view.picture) { const v = view, w = await v.h.sets.autoLook(v.picture.role); look(); render(); if (!view || view.h !== v.h || view.im.id !== v.im.id) return; if (w) { const { of, ...set } = w; put({ ...NEUTRAL, ...set }); said.textContent = AUTO_SAYS[of]; } else said.textContent = AUTO_SAYS.none; return; }
     if (!view.slab) return fit(view.z); const on = view.rows.filter((r) => r.shown).map((r) => r.layer), together = on.length > 1 && on.includes(view.row.layer);
     busy = true; render(); try { if (!together) await slab.auto(view.row.layer); else if (view.sets) { on.forEach(slab.looks.range); slab.say(AUTO_SAYS.together); } else await slab.autoTogether(on); } finally { busy = false; tick(); }
   };
@@ -271,9 +271,10 @@ export function installColor(o) {
   function lone(h) {
     if (h.sets && h.sets.on) {
       const { stains, pictures } = h.sets.lone();
-      return [...stains.map(stainAt), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
-        run() {
-          if (now) h.sets.setLook(role, null); given.delete(role); const w = h.sets.autoLook(role); if (!w) return w; const { of, ...found } = w;
+      return [...(!o.image() ? stains.map(stainAt) : stains.length ? ownImage(h) : []), ...pictures.map(({ role, look: now }) => ({ key: `picture ${role}`, open: !now || JSON.stringify(now) === given.get(role),
+        async run() {                                                           // another image of the piece is read as a whole, which takes a moment
+          const key = `picture ${role}`, is = () => JSON.stringify(h.sets.on ? h.sets.set().looks?.[role] : null), was = is(), w = await h.sets.autoLook(role, true); if (start.done.has(key) || is() !== was || !h.sets.on) return start.done.has(key) ? w : null;
+          given.delete(role); if (!w) { if (now) h.sets.setLook(role, null); return w; } const { of, ...found } = w;
           given.set(role, JSON.stringify(h.sets.setLook(role, { ...NEUTRAL, ...found }))); return w;
         } }))];
     }
@@ -307,10 +308,11 @@ export function installColor(o) {
   const together = (h) => (h.sets && h.sets.on ? h.sets.slabs() : !!view && (view.rows.filter((r) => r.shown).length > 1));
   async function atOpening() {
     const id = begin(), h = hook();
-    if (id === null || o.fresh() === null && !start.asked || start.busy || busy || dragging || !h) return; start.busy = true;
+    const held = o.fresh() === null && !start.asked ? o.held() : null;   // a link, a card or a file brought this view: what it shows stays, and a picture that a person puts beside it later gets Auto
+    if (id === null || held && !(h && h.sets && h.sets.on) || start.busy || busy || dragging || !h) return; start.busy = true;
     try {
       for (const q of lone(h)) {
-        if (start.done.has(q.key)) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
+        if (start.done.has(q.key) || held && !(q.key.startsWith('picture ') && q.open && !held.includes(q.key.slice(8)))) continue; if (!q.open) { start.done.add(q.key); if (start.asked && !q.auto) say(KEPT); continue; }
         if (!start.on) { if (q.key.startsWith('picture') && given.size) { const role = q.key.slice(8); if (given.delete(role)) h.sets.setLook(role, null); } start.done.add(q.key); continue; }
         const until = (start.since[q.key] ??= Date.now()) + WAIT, ran = Promise.resolve(q.run()), late = Symbol('late'); ran.catch(() => {}); let timer = 0;
         const w = await Promise.race([ran, new Promise((r) => { timer = setTimeout(() => r(late), Math.max(0, until - Date.now())); })]); clearTimeout(timer);
@@ -331,7 +333,7 @@ export function installColor(o) {
   let heads = [], made = '', offered = '';
   /** the names of the views side by side: the chosen one is marked, and the panel is about it */
   function views(h, im) {
-    const all = h && !im && h.sets && h.sets.on ? h.sets.names() : [], at = all.length > 1 ? h.sets.info().set.active : -1, key = JSON.stringify(all); pick.hidden = all.length < 2;
+    const all = h && h.sets && h.sets.on ? h.sets.names() : [], at = all.length > 1 ? h.sets.info().set.active : -1, key = JSON.stringify(all); pick.hidden = all.length < 2;
     if (key !== offered) {
       offered = key;
       pick.replaceChildren(pick.firstChild, ...all.map((v) => { const b = el('button', { type: 'button', 'data-view': v.view }, v.name); b.onclick = () => { const q = hook(); if (q && q.sets && q.sets.on) q.sets.setActive(v.view); tick(); }; return b; }));
@@ -358,13 +360,13 @@ export function installColor(o) {
   const tell = (e, t) => { if (e.textContent !== t) e.textContent = t; }, press = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
   function render() {
     const h = hook(), im = o.image(), several = !!(im && im.beside && im.beside.length);
-    other.hidden = !!view; list.hidden = behind.hidden = !view; lines(); views(h, im); document.body.classList.toggle('hw-picture', !!(h && !im && h.sets && h.sets.on && h.sets.picture()));
+    other.hidden = !!view; list.hidden = behind.hidden = !view; lines(); views(h, im); document.body.classList.toggle('hw-picture', !!(h && h.sets && h.sets.on && h.sets.picture()));
     slab.parts.said.hidden = !(view && view.slab); slab.parts.results.hidden = !(view && (view.slab || slab.state?.overlays.length));
     if (!view) tell(other, waits || (!h || !im || h.openedAs(aim().beside) === undefined && !aim().im.rgb ? 'The image is loading.' : 'This image is drawn in a way of its own. Its settings are in the panel of the viewer: right-click the name of the layer.'));
-    of.hidden = !view || !several || view.rows.length < 2; if (view && im) tell(of, plainName(view.im));
+    of.hidden = !view || !several || view.rows.length < 2; if (view && im && !view.picture) tell(of, plainName(view.im));
     if (view) {
       const d = displayOf(view), mine = isColor(view), many = view.rows.length > 1, i = view.rows.indexOf(view.row), track = view.row.track || [0, 1], [lo, hi] = track;
-      if (im) tell(o.root.querySelector('#ch-sum'), mine && contrastsOf(view.im).length > 1 ? `· ${view.row.name}` : '');
+      if (im) tell(o.root.querySelector('#ch-sum'), mine && !view.picture && contrastsOf(view.im).length > 1 ? `· ${view.row.name}` : '');
       heads.forEach((q, k) => {
         q.on.disabled = slab.adding; if (q.offer) { if (!slab.adding) setVal(q.on, false); return; } const r = view.rows[k]; setVal(q.on, r.shown); const { color: c, fire: f } = r.display || {}, open = choosing && k === i; q.swatch.style.background = f ? FIRE : c || ''; q.swatch.setAttribute('aria-expanded', String(open)); q.on.setAttribute('aria-label', `Show ${r.name}`); q.swatch.setAttribute('aria-label', `Color of ${r.name}: ${f ? 'fire' : colorName(c || '').toLowerCase()}`); q.name.title = several ? `${r.name}: "Adjust" in the list "Images" chooses the image` : r.own ? `${r.layer}${k ? '' : ': models run on this one'}` : r.name;
         const t = `${r.name}${r.of ? ` (${r.of})` : ''}`; if (q.name.dataset.is !== t) { q.name.dataset.is = t; q.name.replaceChildren(r.name, ...(r.of ? [el('span', {}, ` for ${r.of}`)] : [])); }

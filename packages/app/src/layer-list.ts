@@ -31,6 +31,8 @@ export interface LayerItem {
   auto?: true;
   /** for an image beside the first one: what says where it lies */
   how?: BesideImage['how'];
+  /** true: other files of the dataset say it, those of the images do not */
+  toldBeside?: true;
   /** the first layer of an image beside the first one: which of them it is */
   beside?: number;
 }
@@ -51,6 +53,7 @@ export function besideLayers(v: Shown): LayerItem[] {
     hand: BesideImage['hand'] | null = null,
     beside = -1,
     how?: BesideImage['how'],
+    toldBeside?: true,
   ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
@@ -62,6 +65,7 @@ export function besideLayers(v: Shown): LayerItem[] {
       ...(hand?.by === 'software' ? { auto: true as const } : {}),
       ...(beside >= 0 && i === 0 ? { beside } : {}),
       ...(how ? { how } : {}),
+      ...(toldBeside ? { toldBeside } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
@@ -75,6 +79,7 @@ export function besideLayers(v: Shown): LayerItem[] {
         b.how === 'hand' ? b.hand : null,
         i,
         b.how,
+        b.toldBeside,
       ),
     ),
   ];
@@ -103,8 +108,27 @@ export function shortNames(names: readonly string[]): string[] {
   });
 }
 
+/** what a dataset says of its stains and contrasts */
+export type Contrasts = readonly { id: string; meaning?: string }[];
+/**
+ * An image of a stack in words, from its path: the stain if the dataset knows it, else the contrast (`DF (dark field)`), else the reference
+ * that the stack lies in. '' when the path says none of them.
+ */
+export function stackName(path: string, contrasts: Contrasts): string {
+  const file = path.split('/').pop()!.replace(/\..*$/, '');
+  const stain = /_stain-([A-Za-z0-9]+)/.exec(file)?.[1];
+  const last = file.split('_').pop()!;
+  const is = (w: string | undefined) => contrasts.find((c) => c.id.toLowerCase() === w?.toLowerCase());
+  const c = is(stain) ?? (stain ? is(last) : undefined);
+  if (c) return c.meaning ? `${c.id} (${c.meaning})` : c.id;
+  if (stain) return stain;
+  return /^(tpl|template)([-_]|$)/.test(file) ? 'Template (MRI)' : /_ses-MRI(_|$)|_(T1w|T2w|PDw|T2starw|FLAIR)$/.test(file) ? 'MRI' : '';
+}
 /** what the list calls the layers: by the scene file's names, else by what differs in the names of the files */
-export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v)): string[] {
+export function namesOf(v: Shown, items: readonly LayerItem[] = besideLayers(v), words?: (name: string) => string): string[] {
+  const said = words && !v.scene ? items.map((i) => words(i.name)) : [];
+  // a name for each of them, and no two alike
+  if (said.length && said.every(Boolean) && new Set(said).size === said.length) return said;
   const short = shortNames(items.map((i) => i.name));
   return items.map((i, k) => v.scene?.names[i.id] ?? short[k]!);
 }
@@ -148,6 +172,8 @@ interface Core {
 export interface LayerListOptions {
   root: HTMLElement;
   core(): Core | null;
+  /** an image of a dataset in words, from the name of its file; '' when nobody knows it */
+  words?(name: string): string;
   /** opens the viewer's own controls of a layer: brightness, colors */
   adjust(layer: string): void;
   /** why a layer cannot be shown, or '' */
@@ -165,6 +191,8 @@ export interface LayerListOptions {
 }
 export function installLayerList(o: LayerListOptions) {
   let items: LayerItem[] = [];
+  /** the names of the items, where all of them are said in words */
+  let said: string[] | null = null;
   let sig = '';
   const rows = h('ul', {});
   const note = h('p', { className: 'll-note' });
@@ -172,6 +200,8 @@ export function installLayerList(o: LayerListOptions) {
   const places = h('div', { className: 'll-scene', hidden: true });
   const box = h('details', { open: true }, h('summary', {}, 'Images ', count), rows, places, note);
   o.root.replaceChildren(box);
+  const none = h('p', { id: 'hw-alloff', role: 'status', hidden: true }, 'All images are off. Press one of their names to see it.');
+  o.root.after(none);
   const made = new Map<string, { li: HTMLLIElement; on: HTMLInputElement; opacity: HTMLInputElement; bad: HTMLElement }>();
   /** reads the layers of the view; called again and again, it changes the page only when they changed */
   function refresh() {
@@ -189,6 +219,7 @@ export function installLayerList(o: LayerListOptions) {
     });
     // before the first of them is there, the view is still being built
     const up = now.some((q) => q.there);
+    none.hidden = !up || now.some((q) => q.there && q.on);
     const s = JSON.stringify(now);
     if (s === sig) return;
     sig = s;
@@ -204,14 +235,37 @@ export function installLayerList(o: LayerListOptions) {
     });
   }
   return {
+    /** the images of a stack for the buttons on the view, as the stains of a slab; null: no stack, or images without names in words */
+    buttons(): { all: string[]; on: string[]; each: true } | null {
+      const c = items.length > 1 && said ? o.core() : null;
+      if (!c) return null;
+      const on = new Set(c.layers().flatMap((l) => (l.visible === false ? [] : [l.name])));
+      return { all: said!, on: said!.filter((_, k) => on.has(items[k]!.layer)), each: true };
+    },
+    /** switches one of them on or off, and leaves the others */
+    press(name: string): void {
+      const i = items[said?.indexOf(name) ?? -1];
+      const l =
+        i &&
+        o
+          .core()
+          ?.layers()
+          .find((q) => q.name === i.layer);
+      if (!l) return;
+      o.core()!.patchLayer(i.layer, { visible: l.visible === false });
+      refresh();
+    },
     /** the list of an opened image; hidden for one image alone */
     show(v: Shown | null) {
       items = v?.beside?.length ? besideLayers(v) : [];
+      said = null;
       o.root.hidden = !items.length;
       sig = '';
+      none.hidden = true;
       made.clear();
       if (!v || !items.length) return void rows.replaceChildren();
-      const names = namesOf(v, items);
+      const names = namesOf(v, items, o.words);
+      said = o.words && !v.scene && items.every((i, k) => names[k] === o.words!(i.name)) ? names : null;
       count.textContent = `(${items.length})`;
       rows.replaceChildren(
         ...items.map((i, k) => {
@@ -241,7 +295,9 @@ export function installLayerList(o: LayerListOptions) {
                   : i.how === 'scene'
                     ? ['placed by the scene file', 'A scene file of the dataset says where it lies. The page does not check it']
                     : i.how === 'space'
-                      ? ['placed by its file', 'Both files name the same space. The page does not check it']
+                      ? i.toldBeside
+                        ? ['placed by its dataset', 'Other files of the dataset name one space for both. The page does not check it']
+                        : ['placed by its file', 'Both files name the same space. The page does not check it']
                       : null;
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;

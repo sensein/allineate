@@ -19,7 +19,8 @@
       "version": "draft",
       "store": "derivatives/labels/*_desc-labels_dseg.ome.zarr",
       "files": ["derivatives/atlas/*_seg-HOMBA_dseg.ome.zarr", "derivatives/atlas/*_dseg.ome.zarr"]
-    }
+    },
+    "reference": { "name": "Template", "piece": "section", "images": "rawbids/", "places": { "file": "section-places.json" } }
   },
   "front": {
     "text": "One area of a macaque brain: tracer section in bright field (A), its Nissl neighbor (B), and the tracer section in dark field (C). Contrast is enhanced.",
@@ -83,8 +84,8 @@
       "ng": {
         "dimensions": { "x": [4.39701e-7, "m"], "y": [4.39701e-7, "m"], "z": [1, ""] },
         "displayDimensions": ["x", "y"],
-        "position": [32295, 47248, 0.5],
-        "crossSectionScale": 34,
+        "position": [53096, 36936, 0.5],
+        "crossSectionScale": 120,
         "projectionScale": 1024,
         "layers": [
           {

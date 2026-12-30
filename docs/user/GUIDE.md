@@ -362,6 +362,25 @@ The row above a slab chooses what stands on the screen, in Explore and in Annota
   MITU01. The button says **MRI** or **Photo** when a slab has only one of them. The MRI is coarse at first, and gets sharp when the stains
   are there.
   An address can ask for it: `?app=explore&sub=MITU01&stain=NN&sample=33&views=mri`.
+- **Template**: the same view for the macaque sections of DANDI:001762: the MRI template of a macaque brain, not of this brain, cut in the plane
+  of the section, and the image. There is no photo.
+
+**Map** in this row shows all slabs or sections as lines on a cut through the MRI or the template. For sections it is called **Map of sections**,
+and also brings the template beside the image. Click a line to open that one at that place, or use the arrows and the list. They follow the same order as the list of Explore: sections by sample number, Nissl and tracer in turn, and slabs by
+their place along the brain. For sections, choose **both**, **Nissl**, or **tracer** to step through one series. Dashed orange lines are those whose
+order, number, or place is in question. The map also names those without a place, and says why. It opens by itself when the window is wide enough.
+
+A section with several images, such as dark field (DF) and bright field (BF), has a button for each at the bottom left, as the stains of a slab do. F goes to
+the next one, and the views **DF and BF** and **Template** show them side by side. There each button at the bottom left switches one view on or off, and
+leaves the others: **Template (MRI)**, **DF**, **BF**, and **Nissl**, the Nissl section before or after this one. Place and zoom stay the same, and the matrices in the files lay one image
+on the other. **Display** is about the image in the chosen view. The two have colors of their own, so they are not added up. You can draw on the image that
+is open: open the other one from the list to draw on that.
+
+All slabs or sections of a brain in one volume: choose the dataset under **Filter** in Explore, and press **All in one view**. The buttons at the
+bottom left switch the MRI and each stain on or off.
+
+The place of a section in the template is approximate: one flat plane. The view says how far that plane is from the stored map of points. How good
+that map is, nobody has checked. After section 40 the numbers of the two series drift apart, so a step by number can jump on the map.
 
 The places of the MRI and the photo are approximate: software fitted them, and nobody has checked them. Each view says how far off it may
 be: for the MRI about 1 mm on most slabs, up to 5 mm on some; for the photo about half a millimeter where the fit is good. So use them to
@@ -393,7 +412,7 @@ the photo follow them. With **Strips where the files put them** on, the page nam
 
 The name on a view is its menu. A name in it shows only that stain, and a box adds a stain in color. **Match brightness to this
 place** sets the range from the part of the image on screen, which helps at cell level. **×** takes a view away and **+ View** adds one,
-four at most. The page then says **changed**, and **Back to Stains** undoes it.
+four at most. The page then says **changed**, and **Back** undoes it.
 
 The page chooses the grid that shows the images largest, and **Layout** changes it. On a small screen there is one view, and `F` goes to the
 next. Double-click a view in Explore, press Enter or use its button to make it large; Escape goes back. The views move together and a small cross
@@ -432,7 +451,7 @@ image is an outline in the others.](img/compare-images.jpg)
   section when you flip. **Outlines of other images** turns this off.
 
 **Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
-says "placed by its file". The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
+says "placed by its file", or "placed by its dataset" when only other files there name it. The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
 says "not aligned". Press
 **Align two images**, then **By hand…**. It offers to lay the image of the active view on that of the first view (the second view's image when the
 first is active).

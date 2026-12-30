@@ -23,6 +23,7 @@ node_modules
 /packages/app/site/ng-state.js
 /packages/app/site/ng-token.js
 /packages/app/site/open-data.js
+/packages/app/site/piece-map.js
 /packages/app/site/project.js
 /packages/app/site/proposals.js
 /packages/app/site/python-run.js

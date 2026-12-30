@@ -80,7 +80,7 @@ import { NO_MEMORY, PictureTurn } from './picture-turn.js';
 import { brightnessOf, dressed, leftText, placesAgain, placesOf, readScene, SCENE, sceneOf, spacesText, type Scene } from './scene.js';
 export { describe, planePath, planeText, readSpec, specOf, type ImageSpec } from './image-spec.js';
 export { filesIn };
-export { besideLayers, installLayerList, namesOf, pixelsAt } from './layer-list.js';
+export { besideLayers, installLayerList, namesOf, pixelsAt, stackName } from './layer-list.js';
 export { rescaled } from './compare/align.js';
 export { leftText, ONLY_IMAGES } from './pasted-link.js';
 export { installCompareBar } from './compare/bar.js';
@@ -1603,6 +1603,16 @@ export function installOpenData(o: OpenDataOptions) {
       const im = await reader.open([file], { known: files });
       try {
         return { info: describe(im.info, { voxel: [1, 1, 1] }), file };
+      } finally {
+        im.close();
+      }
+    },
+    /** What an OME-Zarr of the archive says of itself, for a view beside the image on screen: its parts are read by the viewer. */
+    async describeAsset(a: SpecAsset): Promise<VolumeInfo> {
+      const files = await filesOfSpec({ files: [a] }, get);
+      const im = await openFiles(files);
+      try {
+        return describe(im.info, { voxel: im.info.voxel });
       } finally {
         im.close();
       }

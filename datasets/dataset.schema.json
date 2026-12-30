@@ -99,6 +99,22 @@
           "description": "where each slab lies in a stack of slabs (packages/app/src/compare/in-stack.ts)",
           "$ref": "#/$defs/data"
         },
+        "reference": {
+          "description": "a reference that its images have a place in, as sections in a template: shown beside the image, with a map (packages/app/src/compare/piece-map.ts)",
+          "type": "object",
+          "required": ["name", "piece", "images", "places"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "description": "what the page calls it", "$ref": "#/$defs/value" },
+            "piece": { "description": "what one image shows: slab, section", "$ref": "#/$defs/value" },
+            "images": {
+              "description": "the folder of the images that can have a place",
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_-]+/)+$"
+            },
+            "places": { "description": "the matrices (scripts/section_places.py)", "$ref": "#/$defs/data" }
+          }
+        },
         "labels": {
           "description": "OME-Zarr label images with regions or layers: shown over the image that they name (packages/app/src/regions)",
           "type": "object",

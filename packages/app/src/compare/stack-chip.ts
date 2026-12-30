@@ -3,6 +3,7 @@
 import { besideName, type ViewerCore } from '@allineate/core';
 import { h } from '../modes/dom.js';
 import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
+import { goTo, pageOf, until, xyz } from './go-to.js';
 import type { SlabGrid, SlabPlaces } from './slab-mri.js';
 
 export interface OnScreen {
@@ -25,7 +26,6 @@ export interface StackChipOptions {
 }
 /** how often the list of the slabs is asked for, when it does not come */
 const TRIES = 3;
-const XYZ = ['x', 'y', 'z'];
 const stainOf = (path: string) => /_stain-([A-Za-z0-9]+)/.exec(path)?.[1] ?? '';
 
 export function installStackChip(o: StackChipOptions): { refresh(): void } {
@@ -51,16 +51,6 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((j: StackSlabs) => (list = j))
       .catch(() => (asked = false));
-  };
-  const xyz = (c: ViewerCore, p: ArrayLike<number>): Point | null => {
-    const names = c.dimensionNames();
-    const at = XYZ.map((n) => p[names.indexOf(n)]);
-    return at.every((v) => Number.isFinite(v)) ? (at as Point) : null;
-  };
-  /** the page that the viewer draws in */
-  const pageOf = (c: ViewerCore) => {
-    const [panel] = c.viewer.display.panels;
-    return (panel?.element as HTMLElement | undefined)?.ownerDocument;
   };
   /** a click that is no drag marks the point under it */
   function hear(c: ViewerCore) {
@@ -103,16 +93,6 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       refresh();
     }
   };
-  /** what a function that can wait gives as soon as it does not wait any more: the image on screen, and its viewer */
-  async function until<T>(f: () => T | null | false): Promise<T | null> {
-    for (let i = 0; i < 600; i++) {
-      const got = f();
-      if (got) return got;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    return null;
-  }
-
   function refresh() {
     if (busy) return;
     const s = o.now();
@@ -170,24 +150,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
           const its = await until(() => o.now()?.slab?.session === slab.session && o.core());
           const here = o.now()?.slab;
           const to = its && here && inSlab(p, here, goal);
-          if (!to) return;
-          // the viewer sets its own first place late, once it knows the image: ours holds when it stays for a while
-          let held = 0;
-          let moved = false; // the person goes on by themselves
-          const theirs = pageOf(its);
-          const stop = () => (moved = true);
-          const how = ['pointerdown', 'wheel', 'keydown'];
-          for (const e of how) theirs?.addEventListener(e, stop, { capture: true, passive: true });
-          await until(() => {
-            if (moved) return true;
-            const c2 = o.core();
-            const now = c2 && xyz(c2, c2.position());
-            if (now?.every((v, i) => Math.abs(v - to[i]!) < 1)) return ++held > 10;
-            held = 0;
-            c2?.moveTo({ x: to[0], y: to[1], z: to[2] });
-            return false;
-          });
-          for (const e of how) theirs?.removeEventListener(e, stop, { capture: true });
+          if (to) await goTo(its, o.core, to);
         }),
       );
     });

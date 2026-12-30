@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { readArrangement } from '../src/compare/arrangement.js';
 import {
   bestGrid,
+  choicesOf,
   defaultSets,
   fitTo,
   inColors,
   nextImage,
+  onImages,
+  pressed,
   readViewSet,
   resultOver,
   resultsAgain,
@@ -22,6 +25,26 @@ const made = (id: ViewSet['set'], shows_: string[], more: Partial<ViewSet> = {})
   views: shows_.map((s) => ({ show: s.split('+') })),
   active: 0,
   ...more,
+});
+
+describe('the choices of a section, side by side', () => {
+  const choices = ['mri', 'stain:DF', 'image:BF', 'image:Nissl'].map((role) => ({ role, name: role }));
+  const has = { stains: ['DF'], images: ['DF', 'BF'], choices };
+  it('are there where images stand side by side', () => {
+    expect(choicesOf(has, made('mri', ['mri', 'stain:DF']))).toBe(choices);
+    expect(choicesOf(has, made('flip', ['stain:DF']))).toBeNull();
+    expect(choicesOf(has, null)).toBeNull();
+    expect(choicesOf(three, made('mri', ['mri', 'stains']))).toBeNull();
+  });
+  it('each is on or off by itself, at its place in the row', () => {
+    const s = made('mri', ['mri', 'image:BF']);
+    expect(pressed(choices, s, 'image:BF')).toEqual({ off: [1] });
+    expect(pressed(choices, s, 'stain:DF')).toEqual({ at: 1 });
+    expect(pressed(choices, s, 'image:Nissl')).toEqual({ at: 2 });
+    expect(pressed(choices, made('mri', ['image:BF']), 'image:BF')).toHaveProperty('no');
+    expect(pressed(choices, made('mri', ['image:BF', 'image:BF']), 'image:BF')).toHaveProperty('no');
+    expect(pressed(choices, made('mri', ['mri', 'stain:DF', 'next', 'before']), 'image:BF')).toHaveProperty('no');
+  });
 });
 
 describe('the sets a slab offers', () => {
@@ -217,5 +240,41 @@ describe('how the MRI, the photo and other slabs are shown (#547)', () => {
     expect(fitTo(now, { ...three, others: ['photo'] }, 'NN').set?.looks).toEqual(looks);
     expect(readViewSet(JSON.parse(JSON.stringify(now)))?.looks).toEqual(looks);
     expect(readViewSet(made('mri', ['mri', 'stains']))).not.toHaveProperty('looks');
+  });
+});
+
+describe('images of a section that have colors of their own', () => {
+  const two = { stains: ['DF'], images: ['DF', 'BF'], others: ['image:BF', 'mri'] as const, reference: 'Template', piece: 'section' };
+  it('are views of their own, and are never combined', () => {
+    expect(defaultSets(two).map((s) => [s.set, shows(s)])).toEqual([
+      ['flip', ['stain:DF']],
+      ['stains', ['stain:DF', 'image:BF']],
+      ['mri', ['mri', 'stain:DF', 'image:BF']],
+    ]);
+    expect(setName('stains', two)).toBe('DF and BF');
+    expect(shows(defaultSets(two, 'BF')[0])).toEqual(['image:BF']);
+    expect(viewText(['image:BF'])).toBe('BF');
+  });
+  it('are stepped through before the template', () => {
+    const at = [['stain:DF'], ['image:BF'], ['mri']];
+    at.forEach((show, i) => expect(nextImage(two, show, 1)).toEqual(at[(i + 1) % 3]));
+  });
+  it('shows the open one where there are more than four', () => {
+    const many = { stains: ['F'], images: ['A', 'B', 'C', 'D', 'E', 'F'] };
+    const stains = defaultSets(many).find((s) => s.set === 'stains')!;
+    expect(shows(stains)).toEqual(['image:A', 'image:B', 'image:C', 'stain:F']);
+    expect(fitTo(stains, many).note).toBe('Not shown: D and E. Four views at most.');
+  });
+  it('keep what a view shows when another image is the open one', () => {
+    const one = made('flip', ['image:BF']);
+    expect(shows(onImages(one, 'BF', ['DF', 'BF']))).toEqual(['stain:BF']);
+    expect(shows(onImages(one, 'DF', ['DF', 'BF-run-1', 'BF-run-2']))).toEqual(['image:BF-run-1']);
+    expect(shows(onImages(one, 'Image', []))).toEqual(['stain:Image']);
+    expect(shows(onImages(made('flip', ['stain:DF']), 'BF', ['DF', 'BF']))).toEqual(['stain:BF']);
+    expect(shows(onImages(made('mri', ['stain:DF', 'image:BF', 'mri']), 'BF', ['DF', 'BF']))).toEqual(['image:DF', 'stain:BF', 'mri']);
+  });
+  it('are read from a link', () => {
+    expect(shows(readViewSet({ v: 2, set: 'flip', views: [{ show: ['image:BF'] }] }))).toEqual(['image:BF']);
+    expect(readViewSet({ v: 2, set: 'flip', views: [{ show: ['image:<b>'] }] })).toBeNull();
   });
 });
