@@ -252,6 +252,11 @@ For some dandisets the site knows the sections, their stains and their order, su
 Their list has only these images; **Show the other images too** adds the rest, such as maps made from them. A position marked
 "assumed" was not measured.
 
+In Explore, choose **Gallery** above a section to see other sections in the same series with the same stain and contrast.
+Choose 4, 9, 16 or 25 images per page. **Previous** and **Next** follow the section map. A question mark means the order is uncertain.
+Each image has its own zoom and scale bar. Positions in different panels do not imply anatomical alignment.
+Click a section name to open it, or **Close** to return to the original image.
+
 ### Open images on your computer
 
 **Open**, then **From this computer**, reads images on your computer. The files stay there: nothing is uploaded. TIFF, PNG, and JPEG open.

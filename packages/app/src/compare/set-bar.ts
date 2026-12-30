@@ -48,6 +48,7 @@ export interface SetBarOptions {
   /** one more view with another sample */
   near(role: Role): void;
   /** the map of all pieces beside the views; null: there is none now. `opens`: there is one, and it comes with the views beside the reference */
+  gallery?: () => (() => void) | null;
   map?: { on(): boolean | null; press(on?: boolean): void; opens?(): boolean };
 }
 const CHANNELS = 'Channels';
@@ -173,7 +174,8 @@ export function installSetBar(o: SetBarOptions) {
     const now = set?.set ?? '';
     // the button stays where the slab has no MRI, and says why
     const no = offered.some((s) => s.set === 'mri') ? '' : noPicture(has);
-    o.bar.hidden = !offered.length && !text && !no;
+    const gallery = o.gallery?.();
+    o.bar.hidden = !offered.length && !text && !no && !gallery;
     const wide = o.wide() && (o.bar.closest('main')?.clientWidth ?? 0) > ROOM;
     const key = JSON.stringify([
       offered.map((s) => s.set),
@@ -186,6 +188,7 @@ export function installSetBar(o: SetBarOptions) {
       has?.images,
       has?.others,
       no,
+      !!gallery,
       o.map?.on(),
       o.map?.opens?.(),
     ]);
@@ -254,6 +257,7 @@ export function installSetBar(o: SetBarOptions) {
         ? [button('Layout ▾', 'set-layout', '', (e) => openMenu(e.currentTarget as HTMLElement, 'Layout', layoutRows())), add]
         : []),
       ...mapButton(),
+      ...(gallery ? [button('Gallery', 'set-gallery', 'Browse sections with the same stain and contrast', () => o.gallery?.()?.())] : []),
       ...(wide && set ? changed() : []),
       h('span', { id: 'set-note', role: 'status' }, text),
       ...(text ? [button('OK', 'set-ok', 'Hide this note', () => say(''))] : []),
@@ -293,3 +297,5 @@ export function installSetBar(o: SetBarOptions) {
   refresh();
   return { refresh, onKey, say, stains, showStain };
 }
+
+export { seriesOf, showGallery } from './gallery.js';
