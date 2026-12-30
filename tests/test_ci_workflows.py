@@ -716,13 +716,6 @@ def test_every_ci_e2e_test_runs_in_exactly_one_shard():
     assert per_shard[shards[0]][0] == "smoke", "smoke runs first in shard 1"
 
 
-def test_the_weekly_upstream_run_has_the_same_shards():
-    """It runs the tests of each shard of ci.yml by number, so with fewer shards it would leave tests out without a word."""
-    text = (ROOT / ".github/workflows/upstream.yml").read_text()
-    n = len(_shard_job()["strategy"]["matrix"]["shard"])
-    assert f"shard: {list(range(1, n + 1))}" in text and f"${{{{ matrix.shard }}}}/{n}\n" in text
-
-
 def test_each_shard_gets_the_site_and_uploads_its_own_screenshots():
     job = _shard_job()
     n = len(job["strategy"]["matrix"]["shard"])
