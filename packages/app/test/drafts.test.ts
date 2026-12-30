@@ -153,6 +153,24 @@ describe('unsaved work in the browser (#492)', () => {
     b.kept.set(one.id, { ...b.kept.get(one.id)!, v: 99 });
     expect(await again.find('a')).toEqual([]);
   });
+  it('is found under the name that the image had before it was stored anew (#242), when its places hold', async () => {
+    const b = browser();
+    const one = b.page({ now: 'x' });
+    await one.flush();
+    b.goes(one);
+    const now = (holds: boolean) => {
+      const p = b.page({ now: null });
+      Object.assign((p as unknown as { d: object }).d, { same: (kept: string, at: string) => holds && kept === 'a' && at === 'new' });
+      return p;
+    };
+    const yes = now(true);
+    expect(await yes.own('new')).toMatchObject({ draft: { id: one.id }, whole: true });
+    expect((await yes.find('new')).map((d) => d.id)).toEqual([one.id]);
+    b.goes(yes);
+    const no = now(false);
+    expect([await no.own('new'), await no.find('new')]).toEqual([null, []]);
+    expect((await no.waiting()).map((d) => d.asset)).toEqual(['a']); // the page says why it is not shown
+  });
   it('is known to this tab before the write ends: the page may go at once', async () => {
     const b = browser();
     const p = b.page({ now: 'x' });

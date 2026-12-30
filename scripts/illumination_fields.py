@@ -103,13 +103,14 @@ def fit_layer(cache, k, S):
     crops, keys = [], []
     for i, x, mid in EV.fine_places(S, f, CROPS):
         ident = L["strips"][i]["zarr"]
-        with urllib.request.urlopen(f"{S3}{ident}/{FINE}/.zarray") as h:
-            meta = json.load(h)
-        c, shape = meta["chunks"][-3:], meta["shape"][-3:]
+        level = EV.group(ident)[str(FINE)]
+        c, shape = level.chunks[-3:], level.shape[-3:]
         z = int(mid / S[i]["scale"][0] * 8)
         z0 = min(max(z // c[0] * c[0], z - PLANES // 2), min((z // c[0] + 1) * c[0], shape[0]) - PLANES)   # in one chunk along z
         x0 = max(0, int(round(x * 8 / c[2])) - 1) * c[2]                       # two whole chunks along x
         crops.append((i, ident, z0, x0, min(shape[2], x0 + 2 * c[2])))
+        if level.shards:                                                       # Zarr v3, files of up to 5 GB: `write` reads the crop from the archive
+            continue
         keys.append(f"{ident}/{FINE}/.zarray")
         keys += [f"{ident}/{FINE}/0/0/{z0 // c[0]}/{b}/{a}" for b in range(-(-shape[1] // c[1]))
                  for a in range(x0 // c[2], -(-crops[-1][4] // c[2]))]
@@ -121,7 +122,10 @@ def add_rows(L, work):
     import zarr
     crops = []
     for _, ident, z0, x0, x1 in L["crops"]:
-        a = zarr.open_array(os.path.join(work, "zarr", ident, str(FINE)), mode="r")
+        local = os.path.join(work, "zarr", ident, str(FINE))
+        a = zarr.open_array(local, mode="r") if os.path.exists(local) else EV.group(ident)[str(FINE)]
+        if not os.path.exists(local) and not a.shards:
+            raise SystemExit(f"{local} is missing: run s5cmd with level2.txt first")
         v = np.asarray(a[0, 0, z0:z0 + PLANES, :, x0:x1])
         if v.any():
             crops.append(v)
@@ -145,11 +149,16 @@ def objects(prefix):
 
 
 def is_empty(ident):
-    """No level of a strip holds a voxel other than 0: its stored chunks, if any, are all the same chunk of zeros."""
+    """No level of a strip holds a voxel other than 0: its stored chunks, if any, are all the same chunk of zeros. A strip in Zarr v3 is empty
+    when no shard of it is stored; one with a shard counts as an image."""
     import numcodecs
     seen = {}                                                                  # level -> (ETag, key) of its chunks
     for key, tag in objects(f"zarr/{ident}/"):
         level, _, chunk = key.removeprefix(f"zarr/{ident}/").partition("/")
+        if chunk == "zarr.json":
+            continue                                                           # metadata
+        if chunk.startswith("c/"):
+            return False
         if chunk.rsplit("/", 1)[-1].startswith(".") or not level.isdigit() or not chunk:
             continue                                                           # metadata
         if seen.setdefault(level, (tag, chunk))[0] != tag:

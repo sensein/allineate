@@ -17,6 +17,7 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from allineate import illumination as IL
+from allineate import strip_meta
 from allineate.levelsets import normalize as N
 
 HELD = re.compile(r"SChmi53|sub-MITU01_.*_sample-(155|156|157)(_|R)")
@@ -60,11 +61,11 @@ def find(cache, sub, sample, stain, session=None, run="1", corr=False):
 
 
 def transforms(g, level):
-    a = dict(g.attrs)
-    ds = (a.get("ome") or a)["multiscales"][0]["datasets"][level]
-    t = {c["type"]: c for c in ds.get("coordinateTransformations", [])}
-    return ds["path"], (t["scale"]["scale"][-3:] if "scale" in t else None), \
-        (t["translation"]["translation"][-3:] if "translation" in t else None)
+    """Path, voxel size, and place of a level as the image stated them: the page compares them with a field (packages/core/src/illumination.ts),
+    and does so before the correction that a file can carry."""
+    m = strip_meta.describe(dict(g.attrs))
+    at, was = m.levels[level], m.stated
+    return m.paths[level], (at and [a / b * c for a, b, c in zip(at.scale, m.levels[0].scale, was.scale)]), (was and list(was.translation))
 
 
 def voxel_of_siblings(cache, sub, sample, level):

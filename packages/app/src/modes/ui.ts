@@ -518,7 +518,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     onArrange: (a) => {
       session.explore = a;
       try {
-        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ group: a.group, order: a.order })); // filters are not kept
+        localStorage.setItem(ARRANGE_KEY, JSON.stringify({ by: a.by })); // filters are not kept
       } catch {
         /* private mode */
       }

@@ -14,6 +14,9 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lib  # noqa: E402
 
+sys.path.insert(0, str(lib.ROOT / "src"))
+from allineate import strip_meta  # noqa: E402
+
 NEEDED = ("archive.assets", "archive.zarr", "archive.folders", "level", "joins", "measured_on", "moves", "needs", "section_spacing_um")
 PRIVATE = {
     "runs": 'for each strip that lost images: how much is missing before each image, and where the strip starts. Form: {"slabs": {"<sample>_<stain>": {"session", '
@@ -99,7 +102,7 @@ class Strips:
         # The places were measured on certain files (measured_on.json). A strip whose file has changed since is shown as its new file states it,
         # so that nothing is moved twice.
         was = lib.TABLES["measured_on"]
-        self.was = {n: was.get(inputs[self.paths[n]]["zarr"]) for n in self.meta}
+        self.was = {n: was.get(inputs[self.paths[n]]["zarr"]) or next((was[i] for i in reversed(self.meta[n].get("was") or []) if i in was), None) for n in self.meta}      # also by the file that it replaces
         self.changed = [n for n, w in self.was.items() if not w or w[0] != inputs[self.paths[n]]["checksum"]]
         entry = lib.TABLES["joins"].get(f"{lib.SUBJECT}/{key[1]}/{key[0]}", {}).get("stains", {}).get(stain)
         self.stated = {n: np.array(m["translation"], float) for n, m in self.meta.items()}
@@ -145,12 +148,9 @@ class Strips:
         z, s = get(f"{S3}{a['zarr']}/.zattrs"), get(f"{S3}{a['zarr']}/0/.zarray") or get(f"{S3}{a['zarr']}/1/.zarray")
         m = None
         if not z and (g := get(f"{S3}{a['zarr']}/zarr.json")):                              # Zarr v3, OME-Zarr 0.5 or 0.6
-            t, s = {}, get(f"{S3}{a['zarr']}/0/zarr.json")
-            for c in json.loads(g)["attributes"]["ome"]["multiscales"][0]["datasets"][0]["coordinateTransformations"]:
-                for q in c.get("transformations", [c]):
-                    t[q["type"]] = q.get(q["type"])
-            if s and "translation" in t:
-                m = dict(translation=t["translation"][-3:], scale=t.get("scale", [1, 1, 1])[-3:], shape=json.loads(s)["shape"][-3:])
+            q, s = strip_meta.describe(json.loads(g)["attributes"]), get(f"{S3}{a['zarr']}/0/zarr.json")
+            if s and q.levels[0]:                                                           # its own place: with the correction, when the file carries one
+                m = dict(translation=q.levels[0].translation, scale=q.levels[0].scale, shape=json.loads(s)["shape"][-3:], was=q.was, filled=q.filled)
         elif z and s:
             ds = json.loads(z)["multiscales"][0]["datasets"][0]
             t = {k: v for c in ds.get("coordinateTransformations", []) for k, v in c.items()}
@@ -299,6 +299,7 @@ def slab_to_mri(key, strips):
         if not e or "left_out" in e or e.get("session", s["session"]) != key[1]:
             continue
         ident = {S.inputs[p]["zarr"]: n for n, p in S.paths.items()}
+        ident.update({z: n for n, m in S.meta.items() if not m.get("filled") for z in m.get("was") or []})       # the fit names the files of its time
         ms = e.get("strip_matrices") or [e["scanner_um_from_file_um"]] * len(e["strips"])
         for z, m in zip(e["strips"], ms):
             n = ident.get(z)

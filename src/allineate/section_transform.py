@@ -8,8 +8,8 @@ Frames, all in millimeters:
 * **slab** ``(x, y)``: x along the strips, y across them, from the corner of the slab's first voxel (smallest strip origin,
   ``origin_um``), on the surface halfway between the slab's two faces (``allineate.illumination.sheet``, depth 0.5). For voxel
   ``i`` of a strip at any level: ``x_mm = (translation_x - origin_x + (i + 0.5) * scale_x) / 1000``, the same for y
-  (``slab_mm``). The translation is the corner of the strip's first voxel: in the files all levels share one translation
-  and each is the block mean of the one before. **Depth in the slab is not mapped**; the transform holds for that surface.
+  (``slab_mm``). The translation is the corner of the strip's first voxel, the one that a file states for level 0: each level is
+  the block mean of the one before. **Depth in the slab is not mapped**; the transform holds for that surface.
 * **mri** ``(R, A, S)``: scanner coordinates of the EPIC flip-2 volume of DANDI:000026, sub-KC001 (the NIfTI affine).
 
 Transforms map points from the photo: ``mri = P @ [x', y', 1]`` with ``(x', y') = (x, y) + u(x, y)``, where ``u`` is the optional

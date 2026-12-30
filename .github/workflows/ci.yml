@@ -323,6 +323,10 @@ jobs:
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node tests/browser/missing_test.mjs
+      - name: A slab with strips in the old and the new form looks the same as with old ones (made-up strips, nothing from the network; issue #242; about two and a half minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node tests/browser/strip_forms_test.mjs
       - name: The slab on screen is the one the page names, whatever the order of the answers (about two minutes)
         if: matrix.shard == 7
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

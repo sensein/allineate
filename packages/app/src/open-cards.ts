@@ -8,6 +8,7 @@ import type { SpecAsset } from './image-spec.js';
 import { BUILT_IN, canOpen, channelsWith, openStain, parseCatalog, samplesOf, slabsOfEntries } from './modes/catalog.js';
 import type { CatalogSlab, Sample } from './modes/catalog.js';
 import { h } from './modes/dom.js';
+import { isZarrPath, waysBar, type How } from './open-several.js';
 
 export interface FoundSlab {
   dataset: string;
@@ -24,6 +25,8 @@ export interface FoundImage {
   facts: readonly Facts[];
   /** the view of the dataset's card, which shows the same images */
   view?: unknown;
+  /** several images: how they are seen together */
+  how?: How;
 }
 export interface Openers {
   /** `opening`: called when the image on screen is about to go; not when the person stays with it */
@@ -41,13 +44,26 @@ export function meaningsIn(index: unknown, dataset: string): Meanings {
 }
 const inWords = (x: CatalogSlab, m: Meanings): string => (x.entry && m.get(x.stain)) || x.stain;
 
+/** the same for one of the images of a card: where several have these words, with what the list says of this one, such as "chunk 2" */
+export function partsInWords(x: CatalogSlab, all: readonly CatalogSlab[], m: Meanings): string {
+  const words = inWords(x, m);
+  const name = x.entry?.name ?? '';
+  if (!name || all.filter((q) => q.entry && inWords(q, m) === words).length < 2) return words;
+  const at = name.indexOf(', ');
+  return `${words}, ${at < 0 ? name : name.slice(at + 2)}`;
+}
+
 /** what a card stands for, in words: its name, and the images that it has */
 export function wordsOf(s: Sample): { name: string; has: string } {
   const e = s.stains[0]?.entry;
   const slab = s.stains.find((x) => !x.entry);
-  const name = slab ? `Slab ${s.sample}` : e?.name || (e?.facts.section ? `Section ${e.facts.section}` : s.sample);
+  const section = e?.facts.section && `Section ${e.facts.section}`;
+  // a name such as "c19s73 BF, chunk 1" is that of one image of the card
+  const name = slab ? `Slab ${s.sample}` : (s.stains.length > 1 && section) || e?.name || section || s.sample;
   return { name, has: [...new Set(s.stains.map((x) => x.stain))].join(' · ') };
 }
+/** whether an image can be chosen together with others: a slab is a view of its own, of all its stains, and a volume with others has one too */
+export const canJoin = (x: CatalogSlab): boolean => !!x.entry && 'assets' in x.entry.open && x.entry.open.assets.length === 1;
 /** the samples that a text finds: those with this very number or name first */
 export function findSamples(samples: readonly Sample[], text: string, meanings: Meanings = new Map()): Sample[] {
   const words = text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -129,6 +145,62 @@ export function installCards(o: {
     return x.entry?.thumb ?? s.stains.find((q) => q.entry?.thumb)?.entry?.thumb ?? null;
   }
 
+  // several images of the dataset, chosen with the boxes under the pictures: they stay chosen while a search hides them
+  interface Tick {
+    x: CatalogSlab;
+    box: HTMLInputElement;
+    /** opens it as a press on its picture would */
+    alone(): Promise<void>;
+    name: string;
+  }
+  let ticks: Tick[] = [];
+  let dataset = '';
+  const ticked = () => ticks.filter((t) => t.box.checked);
+  const several = waysBar({
+    id: 'od-cards',
+    open: (how) => {
+      const l = ticked();
+      void (l.length === 1 ? l[0]!.alone() : openSeveral(l, how));
+    },
+    clear: () => {
+      const [first] = ticked();
+      for (const t of ticks) t.box.checked = false;
+      showTicked();
+      // the button is gone: go on where the choice began
+      if (first?.box.isConnected) first.box.focus();
+      else one.querySelector<HTMLElement>('#od-find')?.focus();
+    },
+  });
+  function showTicked(e?: Event): void {
+    // the bar comes and goes above the cards: the box that was just ticked stays under the pointer
+    const at = e?.target as HTMLElement | undefined;
+    const was = at?.getBoundingClientRect().top ?? 0;
+    for (const t of ticks) t.box.closest('li')?.classList.remove('on');
+    for (const t of ticked()) t.box.closest('li')?.classList.add('on');
+    several.show(ticked().map(({ x, name }) => ({ zarr: isZarrPath(x.entry!.path), section: x.entry!.facts.section, name })));
+    const list = at?.closest('#od-samples');
+    if (list) list.scrollTop += at!.getBoundingClientRect().top - was;
+  }
+  async function openSeveral(l: readonly Tick[], how: How): Promise<void> {
+    const mine = ++turn;
+    o.tell(`Opening ${l.length} images…`);
+    try {
+      await o.open.image({
+        dataset,
+        assets: l.flatMap(({ x }) => ('assets' in x.entry!.open ? x.entry!.open.assets : [])),
+        facts: l.map(({ x }) => x.entry!.facts),
+        how,
+        opening: () => {
+          o.tell('');
+          o.opening();
+        },
+      });
+      if (mine === turn) o.tell('');
+    } catch (err) {
+      if (mine === turn) o.tell(`These images could not be opened: ${(err as Error).message}`, true);
+    }
+  }
+
   let turn = 0;
   async function choose(d: Card): Promise<void> {
     const mine = ++turn;
@@ -145,7 +217,8 @@ export function installCards(o: {
     if (samples.length === 1) return open(samples[0]!, d);
     const cards = h('div', { id: 'od-samples' });
     const meanings = meaningsIn(lists, d.id);
-    const several = new Set(samples.map((s) => s.sub)).size > 1;
+    dataset = d.id;
+    const manySubjects = new Set(samples.map((s) => s.sub)).size > 1;
     const find = h('input', {
       type: 'search',
       id: 'od-find',
@@ -162,7 +235,7 @@ export function installCards(o: {
     const draw = () => {
       const shown = findSamples(samples, find.value, meanings);
       // a search gives one list with the best first; without one the samples stand under their subject
-      const groups = several && !find.value.trim() ? [...new Set(shown.map((s) => s.sub))] : [''];
+      const groups = manySubjects && !find.value.trim() ? [...new Set(shown.map((s) => s.sub))] : [''];
       cards.replaceChildren(
         ...groups.flatMap((sub) => {
           const l = h('ul', { className: 'od-cards' }, ...shown.filter((s) => !sub || s.sub === sub).map(cardOf));
@@ -171,6 +244,10 @@ export function installCards(o: {
         shown.length ? '' : h('p', { className: 'od-note' }, 'Nothing here has this number, name or stain.'),
       );
     };
+    // all cards at once: what is chosen stands in the order of the dataset, also when it was found by a search
+    ticks = [];
+    samples.forEach(cardOf);
+    showTicked();
     const dandiset = dandisetOf(d.id);
     one.replaceChildren(
       h(
@@ -180,13 +257,19 @@ export function installCards(o: {
         h('b', {}, d.name),
         h('span', { className: 'od-note' }, `DANDI ${dandiset}, ${d.license.name}`),
         find,
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'od-by-name',
+            title: 'All files of the dandiset, also those without a picture here; their sections and contrasts can be corrected there',
+            onclick: () => o.files(dandiset),
+          },
+          'Files by name',
+        ),
       ),
+      several.element, // before the cards: the keyboard gets to it without going through all of them
       cards,
-      h(
-        'button',
-        { type: 'button', className: 'od-link', id: 'od-by-name', onclick: () => o.files(dandiset) },
-        'Choose several to open together, or see the files by name',
-      ),
     );
     draw();
     sets.hidden = true;
@@ -199,55 +282,50 @@ export function installCards(o: {
     const first = openStain(s);
     const src = pictureOf(s, first);
     const none = () => h('span', { className: 'od-nopic' }, 'no picture');
-    const box = h('span', { className: 'od-pic' });
+    const pic = h('span', { className: 'od-pic' });
     if (src)
-      box.append(
+      pic.append(
         h('img', {
           src: new URL(src, o.base).href,
           alt: '',
           loading: 'lazy',
           decoding: 'async',
-          onerror: () => box.replaceChildren(none()),
+          onerror: () => pic.replaceChildren(none()),
         }),
       );
-    else box.append(none());
-    // images that do not open together have a button each
-    const apart = s.stains.filter((x) => x.entry && x !== first);
+    else pic.append(none());
+    // what the picture opens: an image, or all stains of a slab
+    const opens = s.stains.filter((x) => x === first || !x.entry);
+    const boxOf = (x: CatalogSlab) => {
+      const words = partsInWords(x, s.stains, meanings);
+      const box = h('input', { type: 'checkbox', 'aria-label': `Choose ${name}, ${words}`, onchange: showTicked });
+      ticks.push({ x, box, alone: () => open(s, d, x), name: `${name}, ${words}` });
+      return h('label', {}, box, words);
+    };
+    const alone = opens.some((x) => !canJoin(x));
     return h(
       'li',
       {},
       h(
         'button',
         { type: 'button', className: 'od-card', dataset: { sample: s.key }, onclick: () => void open(s, d) },
-        box,
+        pic,
         h('b', {}, name),
-        h(
-          'small',
-          {},
-          s.stains
-            .filter((x) => !apart.includes(x))
-            .map((x) => inWords(x, meanings))
-            .join(' · '),
-        ),
+        h('small', {}, opens.map((x) => inWords(x, meanings)).join(' · ')),
       ),
-      apart.length
-        ? h(
-            'span',
-            { className: 'od-apart' },
-            ...apart.map((x) =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'od-link',
-                  'aria-label': `Open ${name}, ${inWords(x, meanings)}`,
-                  onclick: () => void open(s, d, x),
-                },
-                inWords(x, meanings),
-              ),
-            ),
-          )
-        : '',
+      h(
+        'div',
+        { className: 'od-ticks', role: 'group', 'aria-label': `Choose images of ${name}` },
+        alone
+          ? h(
+              'label',
+              { className: 'od-off', title: `${name} cannot be open together with other images yet` },
+              h('input', { type: 'checkbox', disabled: true, 'aria-label': `${name} opens alone, not together with other images` }),
+              'opens alone',
+            )
+          : '',
+        ...s.stains.filter(canJoin).map(boxOf),
+      ),
     );
   }
 

@@ -54,14 +54,15 @@ import {
 } from './catalog.js';
 import { h } from './dom.js';
 import { rowsOf, type Row } from './places.js';
-import { arrange, gapsOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
+import { arrange, gapsOf, headingsOf, offeredFor, runningOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
+import { arrangedBy } from '../arranged-by.js';
 import { tellApart } from '../compare/together.js';
 import { dandisetOf, isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
 import { PictureTurn } from '../picture-turn.js';
 import type { ListWidth } from './pane.js';
-import { EXPLORE_GROUPS, EXPLORE_ORDERS, type ExploreList } from './state.js';
+import { EXPLORE_BY, type ExploreList } from './state.js';
 
 export interface Channel {
   stain: string;
@@ -349,17 +350,30 @@ const select = (id: string, label: string, onchange: () => void) => {
   return { s, wrap: h('label', { className: 'hw-ex-filter' }, h('span', {}, label), s) };
 };
 
-const GROUP_TEXT: Record<(typeof EXPLORE_GROUPS)[number], string> = {
-  dataset: 'dataset',
-  subject: 'subject',
-  contrast: 'stain',
-  region: 'region',
-  month: 'month of imaging',
+const BY_TEXT: Record<(typeof EXPLORE_BY)[number], string> = {
+  dataset: 'Dataset',
+  subject: 'Subject',
+  contrast: 'Stain',
+  region: 'Region',
+  position: 'Along the brain',
+  date: 'Date',
+  section: 'Number',
 };
-const ORDER_TEXT: Record<(typeof EXPLORE_ORDERS)[number], string> = {
-  position: 'along the brain',
-  section: 'sample number',
-  date: 'date of imaging',
+const monthOf = (month: string): string => {
+  const d = new Date(`${month}-01T00:00:00Z`);
+  return Number.isNaN(+d) ? month : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+/** a line that is cut at the end, and in full after a click */
+const foldedLine = (id: string): HTMLButtonElement => {
+  const line = h('button', {
+    type: 'button',
+    id,
+    className: 'hw-ex-fold',
+    'aria-expanded': 'false',
+    title: 'Show all of it',
+    onclick: () => line.setAttribute('aria-expanded', String(line.getAttribute('aria-expanded') !== 'true')),
+  });
+  return line;
 };
 const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const gapText = (g: Gap): string =>
@@ -404,7 +418,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   // ------------------------------------------------------------ the list
   const intro = h('p', { className: 'note', id: 'hw-ex-intro' }, 'Loading the catalog of DANDI 000108…');
   const title = h('h3', { id: 'hw-ex-heading' });
-  // in one line, and in full after a click: people cite from here
   const whole = h('button', {
     type: 'button',
     id: 'hw-ex-whole',
@@ -415,13 +428,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       if (s) void openNow(s, s.stains[0]!);
     },
   });
-  const about = h('button', {
-    type: 'button',
-    id: 'hw-ex-dataset',
-    'aria-expanded': 'false',
-    title: 'Show all of it',
-    onclick: () => about.setAttribute('aria-expanded', String(about.getAttribute('aria-expanded') !== 'true')),
-  });
+  const about = foldedLine('hw-ex-dataset'); // people cite from here
   const fSet = select('hw-ex-set', 'Dataset', () => setFilter('dataset', fSet.s.value));
   const fSub = select('hw-ex-sub', 'Subject', () => setFilter('sub', fSub.s.value));
   const fStain = select('hw-ex-stain', 'Stain', () => setFilter('stain', fStain.s.value));
@@ -437,37 +444,22 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     oninput: () => setFilter('text', fText.value),
   });
   fText.value = filters.text ?? '';
-  const option = ([value, text]: readonly [string, string]) => h('option', { value }, text);
-  const orderNote = h('p', { className: 'note', id: 'hw-ex-order-note' });
-  const group1 = select('hw-ex-group', 'Group by', () => rearrange());
-  const group2 = select('hw-ex-group2', 'Then by', () => rearrange());
-  const order = select('hw-ex-order', 'Order', () => rearrange());
-  order.s.append(...EXPLORE_ORDERS.map((k) => option([k, ORDER_TEXT[k]])));
-  function rearrange() {
-    arrangement = { ...arrangement, group: [group1.s.value, group1.s.value && group2.s.value].filter(Boolean), order: order.s.value };
-    fillArrange();
-    d.onArrange(arrangement);
-    renderList();
-  }
-  function fillArrange() {
-    const [a = '', b = ''] = arrangement.group;
-    const keys = (not: string) => EXPLORE_GROUPS.filter((k) => k !== not).map((k) => option([k, GROUP_TEXT[k]]));
-    group1.s.replaceChildren(option(['', 'nothing']), ...keys(''));
-    group2.s.replaceChildren(option(['', 'nothing']), ...keys(a));
-    group1.s.value = a;
-    group2.s.value = b;
-    group2.s.disabled = !a;
-    order.s.value = arrangement.order;
-  }
-  fillArrange();
-  const orderInWords = () => ORDER_TEXT[arrangement.order as keyof typeof ORDER_TEXT] ?? '';
-  const groupsInWords = () => arrangement.group.map((k) => GROUP_TEXT[k as keyof typeof GROUP_TEXT] ?? k).join(', then ');
+  const orderNote = foldedLine('hw-ex-order-note');
+  let numbersAre = BY_TEXT.section;
+  const order = arrangedBy({
+    id: 'hw-ex-by',
+    label: (k) => (k === 'section' ? numbersAre : BY_TEXT[k as keyof typeof BY_TEXT]),
+    onChange(by) {
+      arrangement = { ...arrangement, by };
+      d.onArrange(arrangement);
+      renderList();
+    },
+  });
+  order.show(arrangement.by, []);
+  /** a sample stands under each of its stains */
+  const underStains = () => headingsOf(arrangement.by).includes('contrast');
   const count = h('p', { className: 'note', id: 'hw-ex-count' });
-  const clear = h(
-    'button',
-    { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters(), title: 'Show every sample, without groups' },
-    'Clear',
-  );
+  const clear = h('button', { type: 'button', id: 'hw-ex-clear', onclick: () => clearFilters(), title: 'Show every sample' }, 'Clear');
   const list = h('ul', { id: 'hw-ex-list', 'aria-label': 'samples' });
   const none = h('p', { className: 'note', id: 'hw-ex-none', hidden: true }, 'No sample matches the filters. › shows them.'); // with thumbnails only
   // the choices behind one button; what is chosen stays in words beside the count
@@ -480,8 +472,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const filterPanel = h(
     'div',
     { id: 'hw-ex-filters', hidden: true },
-    h('div', { className: 'hw-ex-filters' }, fSet.wrap, fSub.wrap, fStain.wrap, fRegion.wrap, group1.wrap, group2.wrap, order.wrap),
-    orderNote,
+    h('div', { className: 'hw-ex-filters' }, fSet.wrap, fSub.wrap, fStain.wrap, fRegion.wrap),
   );
   function openFilters() {
     filterPanel.hidden = !filterPanel.hidden;
@@ -496,6 +487,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     intro,
     h('div', { className: 'hw-ex-top' }, fText, filterButton),
     filterPanel,
+    order.element,
+    orderNote,
     h('div', { className: 'hw-ex-bar' }, count, chosenText, clear),
     none,
     list,
@@ -585,8 +578,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function clearFilters() {
     for (const k of Object.keys(filters) as (keyof Filters)[]) delete filters[k];
     fText.value = '';
-    arrangement = { ...arrangement, group: [] };
-    fillArrange();
     fillFilters();
     keepList();
     renderList();
@@ -921,7 +912,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       stated.length ? `As the data state it for ${names(stated)}.` : '',
       tail && `${tail[0]!.toUpperCase()}${tail.slice(1)} stand by their number.`,
     ];
-    orderNote.hidden = arrangement.order !== 'position' || !of.length;
+    orderNote.hidden = runningOf(arrangement.by) !== 'position' || !of.length;
     orderNote.textContent =
       measured.length || stated.length
         ? known.filter(Boolean).join(' ')
@@ -953,10 +944,8 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     shown = filterSamples(samples, filters);
     count.textContent = `${shown.length} of ${samples.length} samples`;
     const { dataset: set, sub, stain: st, region: reg } = filters;
-    chosenText.textContent = [set && nameOfSet(set), sub, st, reg, arrangement.group[0] && `by ${groupsInWords()}`, orderInWords()]
-      .filter(Boolean)
-      .join(' · ');
-    clear.disabled = !Object.keys(filters).length && !arrangement.group.length;
+    chosenText.textContent = [set && nameOfSet(set), sub, st, reg].filter(Boolean).join(' · ');
+    clear.disabled = !Object.keys(filters).length;
     none.hidden = !samples.length || shown.length > 0;
     io?.disconnect(); // the cards being replaced (a filter keystroke, the live listing) stop being watched
     cards = [];
@@ -985,7 +974,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function mark(reveal = false) {
     const at = here();
     const key = at ? `${at.key}/${at.stain}` : '';
-    const byStain = arrangement.group.includes('contrast');
+    const byStain = underStains();
     if (key === marked && !reveal) return;
     const changed = key !== marked;
     marked = key;
@@ -1013,19 +1002,22 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const along = (l: readonly Row[]) => {
       const sections = sectionsOf(l, COMPARE);
       return {
-        gaps: arrangement.order === 'position' ? gapsOf(sections) : new Map<string, Gap>(),
+        gaps: runningOf(arrangement.by) === 'position' ? gapsOf(sections) : new Map<string, Gap>(),
         before: new Map(sections.slice(1).map((x, i) => [x.key, sections[i]!.key])),
       };
     };
     const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
     // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
-    const byStain = arrangement.group.includes('contrast');
+    const byStain = underStains();
     const all = byStain
       ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
       : filters.stain === PHOTO
         ? photos
         : ofSlabs;
     const keep = new Set(shown);
+    const kept = ofSlabs.filter((x) => keep.has(x.s));
+    numbersAre = kept.length && kept.every((x) => x.slab.entry) ? 'Section' : BY_TEXT.section;
+    order.show(arrangement.by, offeredFor(kept, EXPLORE_BY));
     const items = all.filter((x) => keep.has(x.s) && (!byStain || !filters.stain || x.slab.stain === filters.stain));
     const leaf = (g: Group<Row>, stain?: string): Node[] => {
       const seen = new Set<Sample>();
@@ -1038,7 +1030,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         const c: Shown = {
           s: x.s,
           primary: stain ? x.slab : openStain(x.s, filters.stain),
-          gap: last && before.get(key) === last ? gaps.get(key) : undefined,
+          gap: last ? gaps.get(before.get(key) === last ? key : before.get(last) === key ? last : '') : undefined,
         };
         last = key;
         cards.push(c);
@@ -1059,7 +1051,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
             ? NO_REGION
             : g.key === 'contrast' && STAIN_NOTES[g.value]
               ? `${g.value} (${STAIN_NOTES[g.value]})`
-              : g.value;
+              : g.key === 'date'
+                ? monthOf(g.value)
+                : g.value;
       return [
         h(
           'li',
@@ -1070,7 +1064,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         ...inner,
       ];
     };
-    return arrange(items, arrangement, COMPARE).flatMap((g) => walk(g, 0));
+    return arrange(items, arrangement.by, COMPARE).flatMap((g) => walk(g, 0));
   }
   // ------------------------------------------------------------ next and previous
   // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
@@ -1118,7 +1112,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const from = asked;
     if (!from?.key) return tell('The image on screen is not one of the samples of the list.');
     chosen ||= from.stain;
-    const byStain = arrangement.group.includes('contrast');
+    const byStain = underStains();
     const is = (c: Shown) => c.s.key === from.key && (!byStain || c.primary.stain === from.stain);
     // what only Neuroglancer opens is passed over
     const to = stepIn(

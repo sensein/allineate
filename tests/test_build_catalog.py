@@ -43,4 +43,4 @@ def test_listing_is_bounded(monkeypatch):
 
 def test_zarr_ids_are_checked_before_a_url_is_built():
     with pytest.raises(ValueError):
-        bc.has_zattrs("../../blobs/x")
+        bc.has_metadata("../../blobs/x")
