@@ -56,7 +56,7 @@ export function planOf(b: Lying, a: Under, z: number, side = SIDE): Plan | strin
     z = applied(b.matrix, [0.5, b.size[1] / 2, b.size[2] / 2])[0];
   }
   if (a.size[0] === 1) z = 0.5;
-  if (!(z >= 0 && z <= a.size[0])) return 'The image does not lie on the first one. Lay it roughly by hand first ("Align…").';
+  if (!(z >= 0 && z <= a.size[0])) return 'The image does not lie on the first one. Lay it roughly by hand first.';
   const corners = [0, 1].flatMap((i) => [0, 1].flatMap((j) => [0, 1].map((k) => [i * b.size[0], j * b.size[1], k * b.size[2]])));
   const at = corners.map((p) => applied(b.matrix, p));
   type Span = readonly [number, number];
@@ -68,7 +68,7 @@ export function planOf(b: Lying, a: Under, z: number, side = SIDE): Plan | strin
   const own = whole.map((s, k) => both(s, box[k]!, 0.1 * wide(box[k]!)));
   const other = box.map((s, k) => both(s, own[k]!, 0.2 * wide(own[k]!)));
   if ([...own, ...other].some((s) => !(wide(s) > 0)) || box.some((s, k) => !(wide(both(s, whole[k]!, 0)) > 0)))
-    return 'The images do not lie on each other. Lay the image roughly by hand first ("Align…").';
+    return 'The images do not lie on each other. Lay the image roughly by hand first.';
   const long = Math.max(wide(own[0]!) * uy, wide(own[1]!) * ux);
   const px = Math.max(long / side, Math.min(uy, ux));
   const [dy, dx] = [px / uy, px / ux];

@@ -253,7 +253,7 @@ export function installLayerList(o: LayerListOptions) {
             ...tags.map((t) => h('span', { className: 'll-loose ll-shape', title: text }, t)),
             ...(o.hand && at !== undefined
               ? [
-                  tool('Align…', 'Mark the same places in this image and in the first one', () =>
+                  tool('Align by hand…', 'Mark the same places in this image and in the first one', () =>
                     o.hand!.start(at, { own: names[k]!, other: names[0]! }),
                   ),
                   ...(o.hand.auto

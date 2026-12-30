@@ -87,7 +87,20 @@ export { installCompareBar } from './compare/bar.js';
 export { installAlign3dBar } from './compare/align3d-bar.js';
 export { installAutoBar } from './compare/auto-bar.js';
 export { installAlignTwo } from './compare/align-two.js';
-export { backTo, broughtBack, firstTwo, inPlace, openImages, twoOf } from './compare/open-images.js';
+export {
+  backTo,
+  broughtBack,
+  firstTwo,
+  inPlace,
+  laidAsBefore,
+  lookOf,
+  looksBack,
+  openImages,
+  placedNow,
+  twoOf,
+  viewMoved,
+  withLook,
+} from './compare/open-images.js';
 export { alignFile } from './align-file.js';
 
 export interface ShownImage {

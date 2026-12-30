@@ -400,9 +400,11 @@ async function alignTwo(stays, moves, how, told) {
   let at = m.inPlace(all, stays, moves);
   if (at === null && how === 'hand' && all.shown === 'stack') { await (await compareBar).openAlign({ stays, moves }); return {}; }
   if (at === null) {
-    const h = hook(), v = comparing(), two = m.twoOf(im, stays, moves), from = { info: im, ng: h.core.state(), arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), aligned: !!c.aligned, corrected: !!c.corrected, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
-    await openEntry({ ...two, how: 'layers' }); if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
-    cameFrom = { ...from, pair: current }; refreshTwo(); at = 0;
+    const h = hook(), v = comparing(), two = m.twoOf(im, stays, moves), ng = h.core.state(), given = [stays, moves].map((k) => m.lookOf(im, ng.layers, k)), was = { aligned: !!c.aligned, corrected: !!c.corrected }, from = { info: im, ng, given, arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), ...was, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
+    // they open where they lie now and as they are shown now. What was kept before waits on the way back, so nothing asks about it here
+    c.aligned = c.corrected = false; await openEntry({ ...two, how: 'layers', arrive: (o) => ({ ...o, info: m.laidAsBefore(o.info, m.placedNow(im, stays, moves)) }), dress: (s, info) => { s.layers = given.reduce((l, k, i) => m.withLook(info, l, i, k), s.layers); return given.some((k) => k && k.gray); } });
+    if (current === c) Object.assign(c, was); if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
+    Object.assign(current, was); cameFrom = { ...from, pair: current, laid: current.image.beside[0] }; refreshTwo(); at = 0;
   }
   if (how === 'hand') { const l = m.besideLayers(current.image), names = m.namesOf(current.image, l); await byHand.start(at, { own: names[l.findIndex((q) => q.beside === at)], other: names[0] }); return {}; }
   return alignAuto(at, told);
@@ -410,22 +412,22 @@ async function alignTwo(stays, moves, how, told) {
 /** what was on screen before two images were opened on each other, with the fit that was kept */
 async function goBack() {
   const f = cameFrom, c = current; if (!f || !c || f.pair !== c) return; if (autoOn) autoOn.end();
-  const m = await layerNamed(), b = c.image.beside[0], fit = b.how === 'hand' ? m.broughtBack(f.info, f.stays, f.moves, b) : { info: f.info, say: '' }, bad = typeof fit === 'string'; if (bad && !await ask('The fit cannot be taken along:', [fit])) return;
-  const was = c.aligned; c.aligned = false; await leave(imageAt(f.info), () => openSpec(specOf(bad ? f.info : fit.info), f.ng, 'link', f.arrangement, bad ? '' : fit.say));
-  if (current === c) { c.aligned = was; return; } if (!current) return; current.corrected = f.corrected; current.aligned = f.aligned || !bad && fit.info !== f.info; if (f.before) cameFrom = { ...f.before, pair: current }; refreshTwo();
+  const m = await layerNamed(), b = c.image.beside[0], fit = JSON.stringify(b.matrix) !== JSON.stringify(f.laid.matrix) || b.hand?.by !== f.laid.hand?.by ? m.broughtBack(f.info, f.stays, f.moves, b) : { info: f.info, say: '' }, bad = typeof fit === 'string'; if (bad && !await ask('The fit cannot be taken along:', [fit])) return;
+  const h = hook(), ng = m.viewMoved({ ...f.ng, layers: h && h.ready ? m.looksBack({ ...f, layers: f.ng.layers }, c.image, h.core.state().layers) : f.ng.layers }, bad ? undefined : fit.moved), was = { aligned: c.aligned, corrected: c.corrected };
+  c.aligned = c.corrected = false; await leave(imageAt(f.info), () => openSpec(specOf(bad ? f.info : fit.info), ng, 'link', f.arrangement, bad ? '' : fit.say));
+  if (current === c) { Object.assign(c, was); return; } if (!current) return; current.corrected = f.corrected; current.aligned = f.aligned || !bad && fit.info !== f.info; if (f.before) cameFrom = { ...f.before, pair: current }; refreshTwo();
 }
 const alignRun = {
   images: openOnes, first: firstOnes,
   run: (stays, moves, told) => alignTwo(stays, moves, 'software', (p) => told(p.step === 'read' ? p : { step: 'align', done: p.done, total: 1 })).then((r) => (r.stopped || r.error ? r : { lines: r.no ? [`${r.no} Nothing was changed.`, ...r.say] : ['Fitted by software, not checked. Compare before and after beside this panel, then keep it or drop it.', ...r.say] })),
   stop: () => { if (autoOn) autoOn.end(); },
 };
-const twoSlot = document.createElement('span'); twoSlot.id = 'two-slot';          // its place on a slab: beside Display, where the bar over the views has no room for it
 let twoBar = null;
-/** the button stands under an opened image, and beside Display on a slab */
+/** the button stands under an opened image. Not on a slab: the dataset places its stains, and none of them can be aligned */
 function refreshTwo() {
   if (!layerNames || !current) return;
   twoBar ||= layerNames.installAlignTwo({ images: openOnes, first: firstOnes, back: () => (cameFrom && cameFrom.pair === current ? cameFrom.text : ''), goBack: () => void goBack(), start: async (stays, moves, how) => (await alignTwo(stays, moves, how)).error || '' });
-  if (!twoSlot.isConnected && $('hw-fl')) $('hw-fl').append(twoSlot); const into = current.image ? $('planebar') : twoSlot; if (twoBar.element.parentElement !== into) into.append(twoBar.element); twoBar.element.hidden = !!current.image && openOnes().images.length < 2; twoBar.refresh();   // one image: nothing to align, and its bar stays one row
+  const box = $('planebar'); if (twoBar.element.parentElement !== box) box.append(twoBar.element); twoBar.element.hidden = openOnes().images.length < 2; twoBar.refresh();   // one image: nothing to align, and its bar stays one row
 }
 const byHand = {
   async start(i, names) { const bar = await alignTools(), { besideLayers } = await import('./open-data.js'), c = current; if (!c || !c.image || !c.image.beside) return; if (autoOn) autoOn.end();
@@ -457,7 +459,7 @@ function placeFor(info) {
 }
 /** show an opened image ({ info, files, windows }) in a new frame; ng, arrangement: the view of a link or project file, and its images side by side. Null when the person stays. */
 function showImage(im, ng = null, what = 'link', arrangement = null) {
-  const at = imageAt(im.info), { info } = im, own = isListed(info) ? listed : null;
+  const own = isListed(im.info) ? listed : null; if (own && own.arrive) im = own.arrive(im); const at = imageAt(im.info), { info } = im;
   return leave(at, () => {
     if (own) { listed = null; if (own.opening) own.opening(); }
     if (!swOk) throw new Error('this browser runs no service worker here, which images from other dandisets need');
@@ -469,6 +471,7 @@ function showImage(im, ng = null, what = 'link', arrangement = null) {
     const say = [own && own.say, im.say];
     let asIs = true;                                                             // the image opens with the brightness of its data; a link or file that shows it keeps its own
     if (im.dress && !ng) { const looks = () => JSON.stringify(state.layers.map((l) => l.shaderControls)), was = looks(); im.dress(state); if (looks() !== was) dressed = opens; }
+    if (own && own.dress && !ng && own.dress(state, info)) asIs = false;
     if (ng) { const o = ownImage(ng, state); asIs = !(o.state.layers || []).some((l) => l.type === 'image' && l.shaderControls && Object.keys(l.shaderControls).length); say.push(o.say); Object.assign(state, admitView(o.state, what, { ids: [info.id], levels }, [info.id], state)); if (im.places) say.push(im.places(state)); }   // the image on screen is the named one
     const note = say.filter(Boolean).join(' '); if (note) { banner.log(note, 'error'); $('imagenote').firstChild.textContent = note; $('imagenote').hidden = false; }
     const f = document.createElement('iframe'); f.id = 'ng'; f.title = 'Neuroglancer'; f.allow = 'fullscreen';
@@ -1684,8 +1687,8 @@ async function openSample(o) {
   });
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it; `view`: that of the card of its dataset */
-async function openEntry({ assets: files, facts, how = '', opening, same = false, say = '', view }) {
-  const mine = listed = { files, opening, same, say }, spec = view && view.ui && view.ui.image;
+async function openEntry({ assets: files, facts, how = '', opening, same = false, say = '', view, arrive, dress }) {       // arrive: changes the image before it is shown; dress: its layers, true when that counts as set by a person
+  const mine = listed = { files, opening, same, say, arrive, dress }, spec = view && view.ui && view.ui.image;
   try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts, how); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
 /** what a card of "Open an image" stands for: as Explore opens it (`how`), and its list is then that of the dataset, with the filters of the person when it was that already. When the person stays with the image on screen, the list stays too */

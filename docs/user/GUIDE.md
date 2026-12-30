@@ -191,21 +191,24 @@ Some datasets hold scene files: views in which their makers put several images t
 
 ##### Align them automatically
 
-**Align two images** lets software lay one open image on another. The button is under the image, or beside **Display** on a slab, however the images are
+**Align two images** lets software lay one open image on another. The button is under the image, however the images are
 shown: on each other, one after the other, or side by side. Choose which image stays, which one moves, and **Align automatically** or
 **By hand…**. The tool **Align two images** under **Run** has the same list of images. **Align automatically** in the list of images on each
-other does the same for that image. On a slab the button says why its images cannot be aligned.
+other does the same for that image. A slab has no such button: the dataset says where its stains, MRI, and photo lie.
 
 1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
    most that it moves one, and 25 degrees the most that it turns one.
 2. It works on the plane that you see, and takes a few seconds. When the images still load, it waits for them first. **Stop** ends it.
-3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Zoom and move
-   to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
+3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Of a color image
+   you see how light it is; on white glass, how dark, so that the tissue has the color and the glass is black. Zoom and move to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
    Drawing, shapes, and Save wait until then.
 4. **Adjust** with the name of an image opens **Display** for it: black point, white point, gamma, and Auto. **Own colors** shows both images in
-   their own colors, one over the other.
+   their own colors, one over the other. What you set before counts here, and what you set here stays when you go back.
 5. Images that were side by side or one after the other are opened on each other for this. **Back to side by side** or **Back to the stack**
-   returns, with the fit that you kept. There an image is only turned, moved, and sized as a whole. The page says how much that changes.
+   returns, with the whole fit that you kept. When you align the two again, the software starts from there. A view side by side shows its image
+   turned and sized as a whole; a stretch in one direction shows in the outlines and in the place that the views share.
+   Of three images or more on each other, only the one that you chose moves. When that is the first one, it stands still on the screen and the
+   others are laid on it anew, because places are counted in the first image.
 6. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
    can really differ that much, or the fit can be wrong. The 5 % is a choice, not a measured limit.
 
@@ -214,11 +217,11 @@ stretches the image. It does not bend it, so torn or squeezed tissue will not fi
 "fitted by software, not checked". When the images do not get better, or would move too far, the page says so and changes nothing.
 
 It runs in your browser, on the graphics card (WebGPU). When the browser has none, or the graphics card fails, it runs on the processor, and the page says
-so. No image is sent anywhere. The result is kept like an alignment by hand, and **Align…** can correct it: mark pairs of places then.
+so. No image is sent anywhere. The result is kept like an alignment by hand, and **Align by hand…** can correct it: mark pairs of places then.
 
 ##### Align them by hand
 
-**Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
+**Align by hand…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
 volume, and for two slides or slabs.
 
 1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
@@ -426,7 +429,8 @@ image is an outline in the others.](img/compare-images.jpg)
 **Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
 says "placed by its file". The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
 says "not aligned". Press
-**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
+**Align two images**, then **By hand…**. It offers to lay the image of the active view on that of the first view (the second view's image when the
+first is active).
 
 - **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
   and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.

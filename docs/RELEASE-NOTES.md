@@ -9,7 +9,7 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 **Align two images** lays one open image on another, for example two neighboring sections, whether they are on each other, one after the other, or
 side by side. You choose which one moves. The tool of that name under **Run** has the same list of images. **Display** works on the result, for
-each image by itself, and a button leads back to what was on screen before. It runs in your browser, on the graphics card where there is one. You
+each image by itself, and a button leads back to what was on screen before, with the fit that you kept and what you set in **Display**. It runs in your browser, on the graphics card where there is one. You
 see the images before and after, and keep the result or drop it. Nobody has checked it, and the page says so. **On each other, to align them** in **Open** opens sections as layers for this.
 See [the guide](user/GUIDE.md#align-them-automatically).
 

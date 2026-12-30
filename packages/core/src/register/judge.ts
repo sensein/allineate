@@ -48,7 +48,7 @@ export function moved(
 export function notUsed(f: Fitted, p: Pick<Pair, 'w' | 'h' | 'mw' | 'mh'>): string {
   const { far, turn, stretch } = moved(f.found, f.start, p);
   const wide = Math.max(...stretch, ...stretch.map((s) => 1 / Math.max(s, 1e-9)));
-  const start = 'Lay the image roughly by hand first ("Align…"), then try again.';
+  const start = 'Lay the image roughly by hand first, then try again.';
   if (![far, turn, wide].every(Number.isFinite) || stretch[1] <= 0) return `No fit was found. ${start}`;
   if (f.after.part < LIMITS.part * f.before.part || f.after.part < 0.05)
     return `After the fit the images would hardly lie on each other. ${start}`;

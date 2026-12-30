@@ -1,15 +1,15 @@
 // Aligning two images that are open together by software (issue #654); align3d_test.mjs runs it with its archive and its pages. Three slides
 // are made up: one, the same one turned, stretched, moved, and in another contrast, and one without tissue. First the way of a
-// person: the button in the list, before and after, keep, drop, a link, and the tool in Run. Then the parts that need WebGPU, with the one
+// person: the button in the list, before and after, keep, drop, a link, and the tool in Run ("Align two images": align_two_test.mjs). Then the parts that need WebGPU, with the one
 // that Chromium plays on the CPU: it finds the same transform as the CPU version, and a device that is lost in the middle ends on the CPU.
 import { chromium } from 'playwright';
 import { makeZarr } from './zarr_stores.mjs';
 
-const [W, H] = [640, 520], rad = (5 * Math.PI) / 180;
+export const [W, H] = [640, 520]; const rad = (5 * Math.PI) / 180;
 /** from -1..1 in the first slide to -1..1 in the second one */
 const T = [Math.cos(rad) * 1.03, -Math.sin(rad) * 0.98, 0.04, Math.sin(rad) * 1.03, Math.cos(rad) * 0.98, -0.03];
-const D = T[0] * T[4] - T[1] * T[3], back = (X, Y) => [(T[4] * (X - T[2]) - T[1] * (Y - T[5])) / D, (T[0] * (Y - T[5]) - T[3] * (X - T[2])) / D];
-function tissue(x, y) {
+const D = T[0] * T[4] - T[1] * T[3], warp = (X, Y) => [(T[4] * (X - T[2]) - T[1] * (Y - T[5])) / D, (T[0] * (Y - T[5]) - T[3] * (X - T[2])) / D];
+export function tissue(x, y) {
   const r = Math.hypot(x / 0.75, y / 0.68) + 0.05 * Math.sin(5 * Math.atan2(y, x) + 1); if (r > 1) return 0;
   const inner = r + 0.12 * Math.sin(9 * Math.atan2(y, x + 0.1)) * r < 0.7, grain = 0.08 * Math.sin(31 * x + 5 * Math.sin(7 * y)) * Math.cos(27 * y - 3 * x) + 0.05 * Math.sin(13 * x * y + 11 * x);
   return Math.hypot(x - 0.12, (y + 0.1) / 1.6) < 0.09 ? 0.1 : (inner ? 0.75 : 0.45) + grain;
@@ -18,7 +18,7 @@ const um = (n) => ({ name: n, type: 'space', unit: 'micrometer' });
 const slide = (f) => makeZarr({ version: '0.5', axes: [{ name: 'c', type: 'channel' }, um('y'), um('x')], shape: [1, H, W], chunk: [1, 128, 128], dtype: 'uint16', scale: [1, 1, 1], levels: 2, value: ([, y, x]) => Math.round(9000 * Math.max(0, f((2 * x) / (W - 1) - 1, (2 * y) / (H - 1) - 1))) });
 export const SLIDES = [
   ['first_FS.ome.zarr', slide(tissue)],
-  ['second_FS.ome.zarr', slide((X, Y) => { const v = tissue(...back(X, Y)); return v && 1 - 0.8 * v; })],
+  ['second_FS.ome.zarr', slide((X, Y) => { const v = tissue(...warp(X, Y)); return v && 1 - 0.8 * v; })],
   ['empty_FS.ome.zarr', slide((X, Y) => 0.5 + 0.002 * Math.sin(40 * X) * Math.sin(40 * Y))],
 ];
 /** where the second slide lies: the farthest that a place of it is from where it belongs, in pixels of the first one */
@@ -65,25 +65,6 @@ export async function alignAuto({ check, fresh, pick, up, shot, frame, url, arch
   check('Run offers it, with the image that stays and the one that moves', (await A.isVisible('#hw-run-align')) && /first/.test(await A.textContent('#hw-run-stays')) && /second/.test(await A.textContent('#hw-run-moves')) && !(await A.isVisible('#hw-run-label')), await A.textContent('#hw-run-align').catch(() => ''));
   await A.click('#hw-run-go'); await done(A); await shot(A, 'auto_run_found'); await A.click('#ala-keep'); await A.waitForTimeout(2500); r = await lies(A); check('   and it gives the same alignment', r.by === 'software' && off(r.matrix) < 2, `${off(r.matrix)}`); await A.context().close();
 
-  // ---- "Align two images" from side by side: the two open on each other, Display works on the result, and the kept fit goes along on the way back
-  const beside = async () => { const p = await fresh(`${url}?app=explore&sub=MITU01`); await p.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 }); await pick(p, 'first_FS', 'second_FS', 'beside'); await p.waitForFunction(() => { const c = window.__shell.current, q = window.__shell.hook(); return c && c.image && c.image.shape === 'sections' && q && q.ready && q.views && q.views.on; }, null, { timeout: 90000 }); await p.waitForSelector('#two-open:visible', { timeout: 15000 }); return p; };
-  const stands = (p) => p.evaluate(() => { const v = window.__shell.current.image, q = window.__shell.hook().views; return { shape: v.shape, views: q && q.on ? q.info().views.length : 0, by: (v.planes || []).map((q) => (q.align && q.align.how) || ''), heads: [...document.getElementById('ng').contentDocument.querySelectorAll('.hwv-head')].some((e) => /fitted by software, not checked/.test(e.textContent)) }; });
-  const copies = (p) => frame(p).evaluate(() => window.viewer.layerManager.managedLayers.filter((l) => /^After: /.test(l.name)).map((l) => l.layer.shaderControlState.toJSON() || {}));
-  { const p = await beside(); await p.click('#two-open'); const names = await p.$$eval('#two-pop select', (l) => l.map((s) => [...s.options].map((x) => x.text))), chosen = await p.$$eval('#two-pop select', (l) => l.map((s) => s.value)); await shot(p, 'two_beside');
-    check('side by side: "Align two images" lists both images, each once chosen', names.length === 2 && names.every((l) => l.length === 2 && /first/.test(l[0]) && /second/.test(l[1])) && chosen[0] !== chosen[1], JSON.stringify([names, chosen]));
-    await p.selectOption('#two-moves', chosen[0]); check('   the same image twice cannot be aligned, and the page says why', (await p.isDisabled('#two-auto')) && /two different/.test(await p.textContent('#two-say'))); await p.selectOption('#two-moves', chosen[1]);
-    await p.click('#two-auto'); await done(p); const s0 = await says(p); check('   the two open on each other, before and after', /^Fitted by software/.test(s0[0]) && (await views(p)).length === 2, s0.join(' | '));
-    const c0 = await copies(p); await p.click('#ala-look-own'); await p.waitForSelector('#ci-gamma:visible', { timeout: 5000 }).catch(() => {}); const seen = await p.isVisible('#ci-gamma'), over = await clear(p);
-    await p.evaluate(() => { const e = document.getElementById('ci-gamma'); e.value = '2'; e.dispatchEvent(new Event('input', { bubbles: true })); }); await p.waitForTimeout(1500); const c1 = await copies(p); await shot(p, 'two_display');
-    check('   Display is there on the result, off the bar, and changes that image alone', seen && over && JSON.stringify(c0[0]) === JSON.stringify(c1[0]) && c1[1].gamma === 2, JSON.stringify([seen, over, c0, c1]));
-    await p.click('#ala-colors'); await p.waitForTimeout(1500); const c2 = await copies(p); await p.click('#ala-colors'); await p.waitForTimeout(1500); const c3 = await copies(p); check('   "Own colors" takes green and magenta away and brings them back', !c2.some((c) => /^#(00ff00|ff00ff)$/.test(c.color)) && JSON.stringify(c3) === JSON.stringify(c1), JSON.stringify([c2, c3]));
-    await p.click('#ala-keep'); await p.waitForTimeout(2500); const k = await lies(p); check('   it is kept where it belongs', k.by === 'software' && off(k.matrix) < 2, `${off(k.matrix)}`);
-    await p.click('#two-back'); await p.waitForFunction(() => { const c = window.__shell.current, q = window.__shell.hook(); return !!(c && c.image && c.image.shape === 'sections' && q && q.views && q.views.on); }, null, { timeout: 60000 }).catch(() => {}); await p.waitForTimeout(2500); const b = await stands(p); await shot(p, 'two_back');
-    check('   and the way back leads to side by side, with the fit, as made by software', b.shape === 'sections' && b.views === 2 && b.by[1] === 'software' && b.heads, JSON.stringify(b)); await p.context().close(); }
-  { const p = await beside(); await p.click('#hw-modeswitch button[data-mode="annotate"]'); await p.evaluate(() => document.querySelector('#hw-sidetabs [data-side="run"]').click()); await p.waitForSelector('#hw-run-model:visible', { timeout: 15000 }).catch(() => {}); await p.waitForFunction(() => [...document.querySelectorAll('#hw-run-model option')].some((x) => x.value === 'align:images'), null, { timeout: 15000 }).catch(() => {}); await p.selectOption('#hw-run-model', 'align:images');
-    await p.waitForSelector('#hw-run-align:not([hidden])', { timeout: 15000 }).catch(() => {}); const l = await p.$$eval('#hw-run-stays, #hw-run-moves', (q) => q.map((s) => [...s.options].map((x) => x.text))); await shot(p, 'run_beside'); check('Run lists the images that are side by side, with which one moves', l.length === 2 && l.every((q) => q.length === 2 && /first/.test(q[0]) && /second/.test(q[1])), JSON.stringify(l));
-    await p.click('#hw-run-go'); await done(p); const s1 = await says(p); check('   and aligns them', /^Fitted by software/.test(s1[0]), s1.join(' | ')); await p.context().close(); }
-
   // ---- pressed at once, while the viewer still waits for the files: the page says so, and starts by itself
   const early = async () => { let open, held = 0; const gate = new Promise((r) => { open = r; }), p = await fresh('about:blank'); await p.context().route(/dandiarchive/, async (r) => { if (r.request().frame() !== p.mainFrame()) { held++; await gate; } await r.fallback(); }); await p.goto(link); await p.waitForSelector('#layerlist button:has-text("Align automatically")', { timeout: 60000 }); return { p, open, held: () => held }; };
   { const { p, open: go, held } = await early(); await press(p); await p.waitForTimeout(700); const w = await says(p), seen = await p.isVisible('#ala-stop'); await shot(p, 'auto_early'); await p.click('#ala-stop', { timeout: 5000 }).catch(() => {}); const gone = !(await p.isVisible('#autoalign')); await press(p); await p.waitForTimeout(300); go(); await done(p); const f = await says(p);
@@ -91,7 +72,7 @@ export async function alignAuto({ check, fresh, pick, up, shot, frame, url, arch
   { // Annotate says how its tool works in the same line, before the press or after it: the page still says that it waits
     const { p, open: go } = await early(), told = (re, no = false) => p.waitForFunction(([q, n]) => { const e = document.getElementById('told'); return new RegExp(q).test(e.hidden ? '' : e.textContent) !== n; }, [re, no], { timeout: 10000 }).then(() => true, () => false), WAIT = '^The images are still loading';
     const tool = () => p.evaluate(() => { const e = document.getElementById('told'); e.hidden = false; e.dataset.kind = 'tool'; e.textContent = 'Click a shape to select it.'; });
-    await tool(); await p.click('#layerlist li:nth-child(2) button:text-is("Align…")'); const before = await told(WAIT); await tool(); const after = await told(WAIT), w = await p.textContent('#told'); await shot(p, 'auto_early_hand'); go(); const on = await p.waitForFunction(() => document.body.classList.contains('hw-align3d'), null, { timeout: 60000 }).then(() => true, () => false); const gone = await told(WAIT, true);
+    await tool(); await p.click('#layerlist li:nth-child(2) button:text-is("Align by hand…")'); const before = await told(WAIT); await tool(); const after = await told(WAIT), w = await p.textContent('#told'); await shot(p, 'auto_early_hand'); go(); const on = await p.waitForFunction(() => document.body.classList.contains('hw-align3d'), null, { timeout: 60000 }).then(() => true, () => false); const gone = await told(WAIT, true);
     check('   by hand it waits as well, says so, and starts', before && after && on && gone, `${before} ${after} ${w} | ${on} ${gone}`); await p.context().close(); }
   { const { p, open: go } = await early(); await p.click('#hw-modeswitch button[data-mode="annotate"]').catch(() => {}); await p.evaluate(() => document.querySelector('#hw-sidetabs [data-side="run"]').click()); await p.waitForSelector('#hw-run-align:not([hidden])', { timeout: 15000 }).catch(() => {}); await p.click('#hw-run-go', { timeout: 5000 }).catch((e) => check('   Run can be pressed', false, e.message)); await p.waitForTimeout(700); const w = await says(p); await shot(p, 'auto_early_run'); go(); await done(p).catch(() => {}); const f = await says(p);
     check('   and the tool in Run', /^Waiting until/.test(w[0]) && /^Fitted by software/.test(f[0]), JSON.stringify([w, f])); await p.context().close(); }

@@ -2,20 +2,29 @@
 // side by side. "Align two images", the tool in Run, and the names in the views take them from here, so that they offer the same ones. And how
 // two of them are opened on each other, and how the fit found there comes back. Pure.
 import {
+  apartName,
+  applied,
+  besideName,
+  colorDisplay,
+  colorSetOf,
   compose,
-  fitByHand,
   inverse,
+  isColorShader,
+  isColorStack,
+  isGrayShader,
   layByHand,
+  withColorDisplay,
   type Affine,
   type BesideImage,
-  type HandAlign,
+  type ColorDisplay,
+  type LayerSpec,
   type PlaneInfo,
   type VolumeInfo,
 } from '@allineate/core';
 import type { Facts } from '../facts.js';
 import { placedOf, specOf, type SpecAsset } from '../image-spec.js';
 import { besideLayers, namesOf } from '../layer-list.js';
-import { apply, compose as after, fitPoints, lay, poseOf, stackImages, withAligns, type Pose, type XY } from './align.js';
+import { compose as after, invert, lay, letGo, poseOf, stackImages, withAligns, type Pose } from './align.js';
 import { handOf } from './auto-align.js';
 import { sameSection, tellApart, type Placed } from './together.js';
 
@@ -98,50 +107,145 @@ export function twoOf(v: VolumeInfo, stays: number, moves: number): { assets: Sp
 }
 
 const SAME: Affine = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]; // prettier-ignore
-/** a distance in um, for a person */
-const far = (um: number) => (um >= 1000 ? `${+(um / 1000).toPrecision(2)} mm` : `${Math.round(um)} µm`);
+/** where the image at `k` of those laid on each other lies, in the voxels of the first one */
+const laidAt = (v: VolumeInfo, k: number): Affine => (k ? v.beside![k - 1]!.matrix : SAME);
+/** a flat place in the pixels of an image, as the matrix of an image on another one, and back */
+const flatOf = ([, y, x]: Affine): Pose => ({ a: x![2]!, b: y![2]!, c: x![1]!, d: y![1]!, x: x![3]!, y: y![3]! });
+const affineOf = (p: Pose): Affine => [[1, 0, 0, 0], [0, p.d, p.b, p.y], [0, p.c, p.a, p.x]]; // prettier-ignore
+
 /**
- * The fit found while the two were open on each other, in the images as they were open before. `b`: the image that moved, laid on the one that
- * stayed. A stack turns, moves, and sizes an image as a whole: what is lost by that is said. Images laid on each other keep all of it.
+ * Where `moves` lies on `stays` when the page or a person laid it there; null: only the files say it, or nothing does, and the two open with
+ * that. The two are opened on each other there, so that a second fit starts from what was kept.
  */
-export function broughtBack(
-  v: VolumeInfo,
-  stays: number,
-  moves: number,
-  b: Pick<BesideImage, 'matrix' | 'hand'>,
-): { info: VolumeInfo; say: string } | string {
+export function placedNow(v: VolumeInfo, stays: number, moves: number): { matrix: Affine; by?: 'software' } | null {
+  if (v.beside?.length) {
+    const hands = [stays, moves].flatMap((k) => (k ? (v.beside![k - 1]!.hand ?? []) : []));
+    const back = inverse(laidAt(v, stays));
+    if (!hands.length || !back) return null;
+    return { matrix: compose(back, laidAt(v, moves)), ...(hands.some((h) => h.by) ? { by: 'software' } : {}) };
+  }
+  const aligns = (v.planes ?? []).map((p) => p.align);
+  const [a, b] = [aligns[stays], aligns[moves]];
+  if (!a || !b || a.set !== b.set || (a.how === 'file' && b.how === 'file')) return null;
+  const images = stackImages(v);
+  const pose = after(invert(poseOf(images[stays]!, a)), poseOf(images[moves]!, b));
+  return { matrix: affineOf(pose), ...([a, b].some((x) => x.how === 'software') ? { by: 'software' } : {}) };
+}
+/** the two as they were opened, laid as they lay before (placedNow) */
+export function laidAsBefore(pair: VolumeInfo, at: ReturnType<typeof placedNow>): VolumeInfo {
+  const b = pair.beside?.[0];
+  if (!at || !b) return pair;
+  const laid = layByHand(b, handOf(at.matrix, b.size, at.by), pair);
+  return typeof laid === 'string' ? pair : { ...pair, beside: [laid, ...pair.beside!.slice(1)] };
+}
+
+export interface Back {
+  info: VolumeInfo;
+  /** the first image moved, and places are counted in its voxels: from a place before to the same place on the others now */
+  moved?: Affine;
+  say: string;
+}
+export const FIRST_MOVED =
+  'The image that moved is the one that places are counted in. It stands still on the screen, and the others are laid on it anew.';
+/**
+ * The place found while the two were open on each other, in the images as they were open before. `b`: the image that moved, laid on the one that
+ * stayed. Every other image keeps its place on the one that stayed.
+ */
+export function broughtBack(v: VolumeInfo, stays: number, moves: number, b: Pick<BesideImage, 'matrix' | 'hand' | 'how'>): Back | string {
   const by = b.hand?.by;
   if (v.beside?.length) {
-    const at = (k: number) => (k ? v.beside![k - 1]!.matrix : SAME);
-    // the first image is the one that the view counts in: where it moved, the other one goes the other way
-    const [k, matrix] = moves ? [moves, compose(at(stays), b.matrix)] : [stays, inverse(b.matrix)];
-    if (!matrix) return 'The fit has no way back.';
-    const own = v.beside[k - 1]!;
-    const hand: HandAlign = handOf(matrix, own.size, by);
-    if (typeof fitByHand(hand, own, v) === 'string') return 'The fit does not hold for these images.';
-    const laid = layByHand(own, hand, v);
-    return typeof laid === 'string' ? laid : { info: { ...v, beside: v.beside.map((q, i) => (i === k - 1 ? laid : q)) }, say: '' };
+    const put = (k: number, matrix: Affine): BesideImage | string => {
+      const own = v.beside![k - 1]!;
+      return layByHand(own, handOf(matrix, own.size, by), v);
+    };
+    const now = compose(laidAt(v, stays), b.matrix);
+    // the first image is the one that places are counted in: where it moves, all others go the other way
+    const moved = moves ? null : inverse(now);
+    if (!moves && !moved) return 'The fit has no way back.';
+    const beside = v.beside.map((q, i) => (moved ? put(i + 1, compose(moved, q.matrix)) : i === moves - 1 ? put(moves, now) : q));
+    const bad = beside.find((q) => typeof q === 'string');
+    if (bad !== undefined) return bad as string;
+    return { info: { ...v, beside: beside as BesideImage[] }, ...(moved ? { moved } : {}), say: moved ? FIRST_MOVED : '' };
   }
   const images = stackImages(v);
   const planes: readonly PlaneInfo[] = v.planes ?? images.map(() => ({}));
-  const [m, im] = [b.matrix, images[moves]!];
-  const flat: Pose = { a: m[2]![2]!, b: m[1]![2]!, c: m[2]![1]!, d: m[1]![1]!, x: m[2]![3]!, y: m[1]![3]! };
   const aligns = images.map((_, i) => planes[i]?.align);
-  const pose = after(poseOf(images[stays]!, aligns[stays]), flat);
-  const corners: XY[] = [[0, 0], [im.w, 0], [0, im.h], [im.w, im.h]]; // prettier-ignore
-  const to = corners.map((q) => apply(pose, q));
-  const f = fitPoints(im, corners, to, { mirror: pose.a * pose.d - pose.b * pose.c < 0, scale: true });
-  if (!f) return 'The fit has no way back.';
-  const next = lay(images, aligns, moves, stays, f.pose, by === 'software' ? 'software' : 'hand');
-  const [w, h] = [Math.hypot(pose.a, pose.b) * im.w, Math.hypot(pose.c, pose.d) * im.h];
-  // less than a thousandth of the image: nobody sees it
-  const say =
-    f.worst > 0.001 * Math.max(w, h)
-      ? `Here an image is turned, moved, and sized as a whole. On each other it was also stretched in one direction: its corners differ by up to ${
-          im.sized ? far(f.worst) : `${Math.round(f.worst)} pixels`
-        }.`
-      : '';
-  return { info: { ...v, planes: withAligns(planes, next) }, say };
+  // taken back to the middle of the other image: nothing says that they belong together
+  if (b.how === 'center') return { info: { ...v, planes: withAligns(planes, letGo(aligns, moves)) }, say: '' };
+  const pose = after(poseOf(images[stays]!, aligns[stays]), flatOf(b.matrix));
+  const next = lay(images, aligns, moves, stays, pose, by === 'software' ? 'software' : b.how === 'hand' ? 'hand' : 'file');
+  return { info: { ...v, planes: withAligns(planes, next) }, say: '' };
+}
+/** The view before, looking at the same place of the images that stayed. */
+export function viewMoved(ng: NgState, moved?: Affine): NgState {
+  const names = Object.keys(ng.dimensions ?? {});
+  const at = ['z', 'y', 'x'].map((n) => names.indexOf(n));
+  if (!moved || !ng.position || at[1]! < 0 || at[2]! < 0) return ng;
+  const position = [...ng.position];
+  const to = applied(moved, at.map((i) => (i < 0 ? 0.5 : position[i]!)) as [number, number, number]);
+  at.forEach((i, k) => i >= 0 && (position[i] = to[k]!));
+  return { ...ng, position };
+}
+interface NgState {
+  dimensions?: Record<string, unknown>;
+  position?: readonly number[];
+  layers?: readonly LayerSpec[];
+}
+
+// ---------------------------------------------------------------- brightness and colors go along
+type Controls = Readonly<Record<string, unknown>>;
+/** how an image is shown: of a color image the settings of Display, else the controls of its layers */
+export type Look = { color: ColorDisplay } | { gray: { controls: Controls; visible: boolean }[] };
+/** the layers of an open image, and which settings of a stack are its own */
+function layersOf(v: VolumeInfo, k: number) {
+  const beside = v.beside?.length && k ? k - 1 : -1;
+  const im = beside < 0 ? v : v.beside![beside]!;
+  const names = (im.apart ? im.channels : im.channels.slice(0, 1)).map((_, c) => (beside < 0 ? apartName(c) : besideName(beside, c)));
+  return { names, color: im.rgb && !im.apart, set: isColorStack(v) ? colorSetOf(v, k) : 0 };
+}
+/** How the open image at `k` is shown. null: in a way of its own, or its layer is gone. */
+export function lookOf(v: VolumeInfo, layers: readonly LayerSpec[], k: number): Look | null {
+  const { names, color, set } = layersOf(v, k);
+  const own = names.map((n) => layers.find((l) => l.name === n));
+  if (own.some((l) => !l || !(color ? isColorShader(l.shader) : isGrayShader(l.shader)))) return null;
+  const controls = (l: LayerSpec) => (l.shaderControls ?? {}) as Controls;
+  if (color) return { color: colorDisplay(controls(own[0]!), set) };
+  const sorted = (c: Controls) => Object.fromEntries(Object.entries(c).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return { gray: own.map((l) => ({ controls: sorted(controls(l!)), visible: l!.visible !== false })) };
+}
+/** The layers with the open image at `k` shown so. An image of another kind stays as it is. */
+export function withLook(v: VolumeInfo, layers: readonly LayerSpec[], k: number, look: Look | null): LayerSpec[] {
+  const { names, set, color } = layersOf(v, k);
+  if (!look || color !== 'color' in look) return [...layers];
+  return layers.map((l) => {
+    const c = names.indexOf(l.name);
+    if (c < 0) return l;
+    if ('color' in look) return { ...l, shaderControls: withColorDisplay((l.shaderControls ?? {}) as Controls, look.color, set) };
+    const own = look.gray[c];
+    if (!own) return l;
+    const out: LayerSpec = { ...l, shaderControls: { ...own.controls } };
+    if (names.length < 2) return out;
+    if (own.visible) delete out.visible;
+    else out.visible = false;
+    return out;
+  });
+}
+/**
+ * What a person set while the two were open on each other, in the view before. `given`: how the two were shown when they opened. In a stack,
+ * images of one stain have one setting: what was changed counts, and of two changes that of the image that moved.
+ */
+export function looksBack(
+  before: { info: VolumeInfo; layers: readonly LayerSpec[]; stays: number; moves: number; given: readonly (Look | null)[] },
+  pair: VolumeInfo,
+  now: readonly LayerSpec[],
+): LayerSpec[] {
+  return [before.stays, before.moves].reduce<LayerSpec[]>(
+    (l, k, i) => {
+      const look = lookOf(pair, now, i);
+      return JSON.stringify(look) === JSON.stringify(before.given[i]) ? l : withLook(before.info, l, k, look);
+    },
+    [...before.layers],
+  );
 }
 /** where "Back" leads, in words */
 export const backTo = (o: OpenImages, views: number): string =>

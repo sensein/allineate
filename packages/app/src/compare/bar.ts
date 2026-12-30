@@ -27,7 +27,6 @@ export function installCompareBar(o: CompareBarOptions) {
     return b;
   });
   const flip = button('Next stain (F)', 'cmp-flip', '', () => void api()?.flip(1));
-  const alignButton = button('Align…', 'cmp-align-open', 'Lay the image of the active view on another one', () => void openAlign());
   const outlines = h('input', {
     type: 'checkbox',
     id: 'cmp-outlines',
@@ -39,7 +38,6 @@ export function installCompareBar(o: CompareBarOptions) {
     { id: 'cmp-bar', role: 'group', 'aria-label': 'Compare images' },
     h('span', { id: 'cmp-counts', role: 'group', 'aria-label': 'Views' }, 'Views ', ...counts),
     flip,
-    alignButton,
     h(
       'label',
       { className: 'check', title: 'Shapes of the other images, dashed, where they lie on this one' },

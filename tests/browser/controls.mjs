@@ -101,3 +101,9 @@ export const runNamed = (page, id) => page.evaluate((m) => { const h = window.__
 export const arranged = (p, id = '#hw-ex-by') => p.$$eval(`${id} .arr-one`, (l) => l.map((e) => (e.querySelector('.arr-way').getAttribute('aria-pressed') === 'true' ? '-' : '') + e.querySelector('.arr-name').textContent).join(', '));
 export const arrangeBy = async (p, key, choice, id = '#hw-ex-by') => { await p.click(key ? `${id} [data-key="${key}"] .arr-name` : `${id} .arr-add`); await p.click(`${id} .arr-menu button:has-text("${choice}")`); };
 export const turnAround = (p, key, id = '#hw-ex-by') => p.click(`${id} [data-key="${key}"] .arr-way`);
+/** "Align two images", with the two that it offers, by hand */
+export async function byHand(page) {
+  await page.click('#two-open');
+  await page.click('#two-hand');
+  await page.waitForSelector('#cmp-align:visible', { timeout: 10000 });
+}

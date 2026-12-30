@@ -176,6 +176,12 @@ const FLIP_SAY = 250;
 const AHEAD_AFTER = 120;
 const AHEAD_MAX = 3;
 const APART = 'not aligned: linked by center and size';
+const LAID_TEXT: Readonly<Record<PlaneAlign['how'], string>> = {
+  outline: 'roughly aligned by outline',
+  software: 'fitted by software, not checked',
+  file: 'placed by its file',
+  hand: 'aligned by hand',
+};
 /** where nothing is placed, a drag starts here */
 const DRAG = 4;
 /** a press this near to a point takes it */
@@ -534,7 +540,8 @@ export function installViews(o: ViewsOptions) {
   /** how images that lie on each other came there: the least sure way counts, and the files only where nobody changed it */
   const laidHow = (of: readonly number[]): PlaneAlign['how'] => {
     const all = of.map((k) => aligns()[k]?.how);
-    return all.includes('outline') ? 'outline' : all.every((x) => x === 'file') ? 'file' : 'hand';
+    const least = (['outline', 'software'] as const).find((x) => all.includes(x));
+    return least ?? (all.every((x) => x === 'file') ? 'file' : 'hand');
   };
   /** what is known about the image of view `i`, beside the first view's */
   function status(i: number): { text: string; warn: boolean }[] {

@@ -1,8 +1,23 @@
-import type { BesideImage, VolumeInfo } from '@allineate/core';
+import { colorDisplay, colorShader, grayShader, type BesideImage, type LayerSpec, type VolumeInfo } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
 import { apply, poseOf, stackImages } from '../src/compare/align.js';
 import { handOf } from '../src/compare/auto-align.js';
-import { ALONE, backTo, broughtBack, firstTwo, inPlace, openImages, SLAB, twoOf } from '../src/compare/open-images.js';
+import {
+  ALONE,
+  backTo,
+  broughtBack,
+  firstTwo,
+  inPlace,
+  laidAsBefore,
+  lookOf,
+  looksBack,
+  openImages,
+  placedNow,
+  SLAB,
+  twoOf,
+  viewMoved,
+  withLook,
+} from '../src/compare/open-images.js';
 
 const file = (n: string) => ({
   name: `${n}.ome.zarr`,
@@ -87,7 +102,11 @@ describe('a fit that comes back', () => {
     const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
     return [[1, 0, 0, 0], [0, c * sy, s * sx, 5], [0, -s * sy, c * sx, 9]] as unknown as BesideImage['matrix']; // prettier-ignore
   };
-  const fit = (matrix: BesideImage['matrix'], size: [number, number, number]) => ({ matrix, hand: handOf(matrix, size, 'software') });
+  const fit = (matrix: BesideImage['matrix'], size: [number, number, number]) => ({
+    matrix,
+    how: 'hand' as const,
+    hand: handOf(matrix, size, 'software'),
+  });
   it('to a stack: every pixel lies where it lay, and the image is marked as fitted by software', () => {
     const m = turn(7, 1.1);
     const r = broughtBack(stack, 0, 2, fit(m, [1, 80, 120]));
@@ -105,9 +124,17 @@ describe('a fit that comes back', () => {
       apply(poseOf(im[2]!, at[2]), [x, y]).forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 2));
     }
   });
-  it('to a stack: says what is lost when it was stretched in one direction', () => {
+  it('to a stack: with what it was stretched in one direction', () => {
     const r = broughtBack(stack, 0, 2, fit(turn(0, 1.1, 1), [1, 80, 120]));
-    expect(typeof r === 'string' ? r : r.say).toMatch(/corners differ by up to \d+ µm/);
+    if (typeof r === 'string') throw new Error(r);
+    expect(r.say).toBe('');
+    r.info.planes![2]!.align!.m.forEach((v, i) => expect(v).toBeCloseTo([1.1, 0, 0, 1][i]!, 6));
+  });
+  it('to a stack: an image that was taken back to the middle is not aligned any more', () => {
+    const laid = broughtBack(stack, 0, 2, fit(turn(7), [1, 80, 120]));
+    if (typeof laid === 'string') throw new Error(laid);
+    const r = broughtBack(laid.info, 0, 2, { matrix: turn(0), how: 'center' });
+    expect(typeof r === 'string' ? r : r.info.planes!.map((p) => p.align)).toEqual([undefined, undefined, undefined]);
   });
   it('to images laid on each other: also where the first one moved, and it is the other one that is laid', () => {
     const m = turn(7, 1.1, 1);
@@ -116,8 +143,69 @@ describe('a fit that comes back', () => {
     // the one that stayed lies 10 to the right
     expect(r.info.beside![1]!.matrix[2]![3]).toBeCloseTo(m[2]![3]! + 10, 3);
     expect([r.info.beside![0], r.info.beside![1]!.hand!.by]).toEqual([on.beside![0], 'software']);
-    const back = broughtBack(on, 1, 0, fit([[1, 0, 0, 0], [0, 1, 0, -5], [0, 0, 1, 7]], [1, 100, 200])); // prettier-ignore
-    if (typeof back === 'string') throw new Error(back);
-    expect(back.info.beside![0]!.matrix.map((q) => +q[3]!.toFixed(3) + 0)).toEqual([0, 5, -7]);
+  });
+  it('where the first one moved, the others are laid anew, and keep their places on each other', () => {
+    const m = [[1, 0, 0, 0], [0, 1, 0, -5], [0, 0, 1, 7]] as unknown as BesideImage['matrix']; // prettier-ignore
+    const r = broughtBack(on, 2, 0, fit(m, [1, 100, 200]));
+    if (typeof r === 'string') throw new Error(r);
+    // the one that stayed lay 20 to the right of the first one, which lies 7 to the right of it now, and 5 up
+    expect(r.info.beside!.map((b) => b.matrix.map((q) => +q[3]!.toFixed(3) + 0))).toEqual([[0, 5, -17], [0, 5, -7]]); // prettier-ignore
+    expect(r.say).toMatch(/stands still/);
+    // the view looks at the same place of those that stayed
+    const ng = { dimensions: { y: [2e-6, 'm'], x: [2e-6, 'm'], z: [1, ''] }, position: [50, 60, 0.5] };
+    expect(viewMoved(ng, r.moved).position).toEqual([55, 33, 0.5]);
+    expect(viewMoved(ng).position).toBe(ng.position);
+  });
+});
+describe('a second alignment starts from the place that was kept', () => {
+  const m = [[1, 0, 0, 0], [0, 1.1, 0.05, 5], [0, -0.05, 0.97, 9]] as unknown as BesideImage['matrix']; // prettier-ignore
+  const near = (a: BesideImage['matrix'], b: BesideImage['matrix']) =>
+    a.forEach((r, i) => r.forEach((v, k) => expect(v).toBeCloseTo(b[i]![k]!, 4)));
+  it('in a stack, and laid on each other', () => {
+    expect([placedNow(stack, 0, 2), placedNow(on, 0, 1), placedNow(on, 1, 2)]).toEqual([null, null, null]);
+    const own = { matrix: m, how: 'hand' as const, hand: handOf(m, [1, 80, 120], 'software') };
+    const r = broughtBack(stack, 0, 2, own);
+    if (typeof r === 'string') throw new Error(r);
+    const at = placedNow(r.info, 0, 2)!;
+    near(at.matrix, m);
+    expect(at.by).toBe('software');
+    const b = broughtBack(on, 1, 2, { matrix: m, how: 'hand', hand: handOf(m, [1, 100, 200]) });
+    if (typeof b === 'string') throw new Error(b);
+    near(placedNow(b.info, 1, 2)!.matrix, m);
+    const pair = laidAsBefore({ ...on, beside: [beside('c', 0)] } as unknown as VolumeInfo, at);
+    near(pair.beside![0]!.matrix, m);
+    expect(pair.beside![0]!.hand!.by).toBe('software');
+  });
+  it('where only the files say it, the files are left to say it', () => {
+    const align = { set: 1, m: [1, 0, 0, 1], x: 3, y: 0, how: 'file' };
+    const v = { ...stack, planes: stack.planes!.map((p) => ({ ...p, align })) } as unknown as VolumeInfo;
+    expect(placedNow(v, 0, 1)).toBeNull();
+  });
+});
+describe('brightness and colors go along', () => {
+  const rgb = (v: VolumeInfo) => ({ ...v, rgb: true, beside: v.beside?.map((b) => ({ ...b, rgb: true })) }) as unknown as VolumeInfo;
+  const [many, two] = [rgb(stack), rgb({ ...on, beside: on.beside!.slice(0, 1) } as VolumeInfo)];
+  const color = (name: string, shaderControls = {}) => ({ name, type: 'image', shader: colorShader(true), shaderControls }) as LayerSpec;
+  it('from the settings of a stain to those of an image, and what was changed comes back', () => {
+    // the second stain of the stack has settings of its own
+    const layers = [color('image', { gamma: 0.8, gamma_1: 1.6, white_1: 0.5 })];
+    const given = [0, 1].map((k) => lookOf(many, layers, k));
+    expect(given.map((l) => l && 'color' in l && [l.color.gamma, l.color.white])).toEqual([[0.8, 1], [1.6, 0.5]]); // prettier-ignore
+    let there = [color('image'), color('image 2')];
+    given.forEach((l, i) => (there = withLook(two, there, i, l)));
+    expect(there.map((l) => colorDisplay(l.shaderControls as Record<string, unknown>).gamma)).toEqual([0.8, 1.6]);
+    const before = { info: many, layers, stays: 0, moves: 1, given };
+    expect(looksBack(before, two, there)).toEqual(layers);
+    there = [there[0]!, color('image 2', { gamma: 2 })];
+    expect(looksBack(before, two, there)[0]!.shaderControls).toEqual({ gamma: 0.8, gamma_1: 2 });
+  });
+  it('of an image without colors, its controls as they are', () => {
+    const gray = (name: string, shaderControls = {}) => ({ name, type: 'image', shader: grayShader(1), shaderControls }) as LayerSpec;
+    const layers = [gray('image', { value: { range: [3, 90] }, gamma: 1.4 })];
+    const look = lookOf(stack, layers, 1);
+    expect(withLook(on, [gray('image'), gray('image 2')], 1, look)[1]!.shaderControls).toEqual({ gamma: 1.4, value: { range: [3, 90] } });
+    // an image of the other kind keeps its own
+    expect(withLook(two, [color('image')], 0, look)).toEqual([color('image')]);
+    expect(lookOf(stack, [{ name: 'image', type: 'image', shader: 'void main() {}' }], 0)).toBeNull();
   });
 });

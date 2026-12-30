@@ -510,9 +510,13 @@ jobs:
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node tests/browser/open_together_test.mjs
       - name: Aligning images that are open together by hand (a block and a slide cut out of a made-up volume; no view moves while a point is placed; under two minutes)
-        if: matrix.shard == 1
+        if: matrix.shard == 11
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
         run: node tests/browser/align3d_test.mjs
+      - name: Two images aligned by software, from side by side, of three, on a phone, and from Run (made-up sections in dark and bright field; the way back; about three minutes)
+        if: matrix.shard == 3
+        env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }
+        run: node tests/browser/align_two_test.mjs
       - name: The scene file of a dataset (three made-up scans, each at its place in the scene; a link; nothing of another site; under two minutes)
         if: matrix.shard == 1
         env: { SITE: "${{ runner.temp }}/site", SHOT_DIR: "${{ runner.temp }}" }

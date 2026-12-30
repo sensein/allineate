@@ -9,10 +9,16 @@ import {
   fitInWorker,
   colorDisplay,
   grayShader,
+  colorShader,
+  DIM,
   isAsStored,
+  isBright,
   isColorShader,
   isGrayShader,
   layByHand,
+  lightnessOf,
+  GROUND,
+  withColorDisplay,
   type Affine,
   type FitAnswer,
   type BesideImage,
@@ -34,10 +40,12 @@ export interface AutoStart {
 }
 /** `read`: files of the images; `fit`: the fit, 0 to 1 */
 export type AutoStep = { step: 'read'; done: number; total: number } | { step: 'fit'; done: number; total: 1 };
-/** the values that are black and full color in the two views, for each image */
-type Ranges = Record<'own' | 'other', [number, number]>;
-export type AutoEnd = (AutoResult & { plan?: Plan; ranges?: Ranges }) | { stopped: true } | { error: string };
+/** what was read of each image: its darkest and brightest values, and whether its ground is light, so that its tissue is what is dark */
+type Seen = Record<'own' | 'other', { range: [number, number]; light: boolean }>;
+export type AutoEnd = (AutoResult & { plan?: Plan; seen?: Seen }) | { stopped: true } | { error: string };
 const NAMES = ['Before', 'After'] as const;
+/** the lightness of a gray */
+const shade = (v: number) => lightnessOf([v, v, v]);
 const COLORS = { other: '#00ff00', own: '#ff00ff' };
 const CSS = `
 .al-auto { position:fixed; z-index:20; pointer-events:none; padding:3px 10px; border-radius:0 0 8px 0; color:#eee; background:rgba(20,21,26,.9); }
@@ -71,7 +79,7 @@ export function installAutoAlign(o: {
     info: VolumeInfo;
     now: BesideImage;
     next: Affine;
-    ranges: Ranges;
+    seen: Seen;
     layers: AutoStart['layers'];
     layout: unknown;
     bar: boolean | undefined;
@@ -111,7 +119,10 @@ export function installAutoAlign(o: {
     const channels = b.apart ? [at] : b.rgb ? [0, 1, 2] : [0];
     const got = await cutOut(layer, b.zarr.axes, { w: f.w, h: f.h, m, channels }, { signal: a, told });
     const range = ends(got.data, got.mask);
-    return { data: evened(got.data, range, !b.rgb && b.dtype !== 'uint8'), mask: got.mask, range };
+    // a value of 0 to 1 as an eye sees it; values of other types than these two are counts, on a dark ground
+    const most = b.dtype === 'uint8' ? 255 : b.rgb && b.dtype === 'uint16' ? 65535 : 0;
+    const light = !!most && isBright(got.data.filter((_, i) => got.mask[i]).map((v) => shade(v / most)));
+    return { data: evened(got.data, range, !b.rgb && b.dtype !== 'uint8'), mask: got.mask, seen: { range, light } };
   }
   async function fit(s: AutoStart, told: (p: AutoStep) => void, a: AbortSignal): Promise<AutoEnd> {
     const b = s.info.beside![s.beside]!;
@@ -152,24 +163,34 @@ export function installAutoAlign(o: {
     );
     if (!r) return { stopped: true };
     last = { ...r, plan: p };
-    return { ...resultOf(p, r, b, s.info), plan: p, ranges: { other: fixed.range, own: moving.range } };
+    return { ...resultOf(p, r, b, s.info), plan: p, seen: { other: fixed.seen, own: moving.seen } };
   }
   let last: (FitAnswer & { plan: Plan }) | null = null;
 
   // ------------------------------------------------------------ before and after
   const copyOf = (i: number, name: string) => `${NAMES[i]}: ${name}`;
-  /** in green or magenta, with the black and white point that the person gave the image; without one, those of its values */
+  /**
+   * In green or magenta, with what the person or Auto gave the image; where nobody set anything, from its darkest to its brightest value. Of a
+   * color image its lightness is drawn. On a light ground it is the negative, so that the tissue has the color and not the glass.
+   */
   function tinted(l: LayerSpec, side: 'own' | 'other', b: Pick<BesideImage, 'dtype'>): Partial<LayerSpec> {
     const now = (l.shaderControls ?? {}) as Record<string, unknown>;
     const color = COLORS[side];
-    const value = { range: shown!.ranges[side] };
+    const { range, light } = shown!.seen[side];
     if (isColorShader(l.shader)) {
       const d = colorDisplay(now);
       const most = b.dtype === 'uint16' ? 65535 : 255;
-      if (isAsStored(d)) return { shaderControls: { value, color } };
-      return { shaderControls: { value: { range: [d.black * most, d.white * most] }, gamma: d.gamma, color } };
+      const set = isAsStored(d) ? { ...d, black: shade(range[0] / most), white: shade(range[1] / most) } : { ...d };
+      // Auto leaves a dark ground a little light. Here it is black, so that no image has a frame
+      if (d.ground === GROUND.dark) set.black += DIM * (set.white - set.black);
+      const glass = d.ground === GROUND.unknown ? light : d.ground === GROUND.light;
+      const negative = glass !== (d.gray > 0 && d.invert > 0);
+      return { shader: colorShader(false, true), shaderControls: { ...withColorDisplay({}, set), color, negative: +negative } };
     }
-    return { shaderControls: isGrayShader(l.shader) && now.value ? { ...now, fire: false, color } : { value, color } };
+    const own = isGrayShader(l.shader) && now.value ? (now.value as { range?: unknown[] }) : null;
+    const ends = own?.range ?? range;
+    const value = { ...own, range: light ? [...ends].reverse() : ends };
+    return { shader: grayShader(1), shaderControls: { ...(own ? now : {}), fire: false, value, color } };
   }
   function make(list: readonly LayerSpec[]): LayerSpec[] {
     if (!shown) return [];
@@ -193,7 +214,7 @@ export function installAutoAlign(o: {
                     blend: l.blend ?? 'default',
                     shaderControls: l.shaderControls ?? {},
                   }
-                : { visible: true, opacity: 1, blend: 'additive', shader: grayShader(1), ...tinted(l, side, side === 'own' ? now : info) }),
+                : { visible: true, opacity: 1, blend: 'additive', ...tinted(l, side, side === 'own' ? now : info) }),
             } as LayerSpec,
           ];
         }),
@@ -205,14 +226,14 @@ export function installAutoAlign(o: {
     const after = new Set([...shown!.layers.other, ...shown!.layers.own].map((n) => copyOf(1, n)));
     return [names.filter((n) => !after.has(n)), names.filter((n) => after.has(n))];
   }
-  function show(s: AutoStart, next: Affine, p: Plan, ranges: Ranges): void {
+  function show(s: AutoStart, next: Affine, p: Plan, seen: Seen): void {
     plain = false;
     const bar = viewer.uiControlVisibilityState?.showLayerPanel;
     shown = {
       info: s.info,
       now: s.info.beside![s.beside]!,
       next,
-      ranges,
+      seen,
       layers: s.layers,
       layout: viewer.layout.toJSON(),
       bar: bar?.value,
@@ -313,7 +334,7 @@ export function installAutoAlign(o: {
           if (late) return { error: late };
           const laid = layByHand(s.info.beside![s.beside]!, r.hand, s.info);
           if (typeof laid === 'string') return { error: laid };
-          show(s, laid.matrix, r.plan!, r.ranges!);
+          show(s, laid.matrix, r.plan!, r.seen!);
         }
         return r;
       } catch (e) {
