@@ -403,7 +403,7 @@ const layersFor = (all, i) => { const from = all.findIndex((q) => q.beside === i
 let autoBar = null, autoOn = null;                                               // its promise, and the bar once it is there
 const autoViews = () => { const h = hook(); return (h && h.ready && h.autoAlign) || null; };
 let shutAfter = null;                                                             // Display was closed when the alignment began, so it closes with the bar; null: none runs
-const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, busy: (on, bar) => { if (window.__modes) { if (bar) shutAfter ??= !window.__modes.displayOpen; else { if (shutAfter) window.__modes.closeDisplay(); shutAfter = null; } } document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
+const autoTools = () => (autoBar ||= import('./open-data.js').then((m) => (autoOn = m.installAutoBar({ bar: $('autoalign'), views: autoViews, image: () => current && current.image, apply: layAs, next: () => otherWay(), adjust: (l) => { colors.choose(l); window.__modes.openDisplay(); }, busy: (on, bar) => { if (window.__modes) { if (bar) shutAfter ??= !window.__modes.displayOpen; else { if (shutAfter) window.__modes.closeDisplay(); shutAfter = null; } } document.body.classList.toggle('hw-align3d', on); document.body.classList.toggle('hw-autobar', bar); if (window.__modes) { window.__modes.compare(on); window.__modes.updatePlane(); } } }))));
 async function alignAuto(i, told) {
   const bar = await autoTools(), { besideLayers, namesOf } = await import('./open-data.js'), im = current && current.image, no = !im || !im.beside || !im.beside[i] ? 'This image is not open.' : laying() || byHand.waits ? 'Finish aligning by hand first.' : ''; if (no) { bar.refuse(no); return { error: no }; }
   const all = besideLayers(im), names = namesOf(im, all), r = await bar.start({ info: im, beside: i, layers: layersFor(all, i), names: { own: names[all.findIndex((q) => q.beside === i)], other: names[0] } }, told); banner.log(`align automatically: ${r.error || r.no || (r.hand ? 'a fit was found' : 'stopped')}. ${(r.say || []).join(' ')}`, r.error ? 'error' : undefined); return r;
@@ -419,19 +419,42 @@ let onesOf = [];
 const openOnes = () => { if (!layerNames) return NO_IMAGES; const im = current && current.image || null, slab = isSlab(current); if (onesOf[0] !== im || onesOf[1] !== slab) onesOf = [im, slab, layerNames.openImages(im, slab)]; return onesOf[2]; };
 /** the images in the views come first, the active one moves */
 const firstOnes = () => { if (!layerNames) return { stays: 0, moves: 0 }; const v = comparing() && comparing().info(), z = v ? v.views.map((q) => q.plane) : [planeNow()]; return layerNames.firstTwo(openOnes(), !v ? (openOnes().shown === 'stack' ? z : []) : v.active > 0 ? [z[0], z[v.active]] : z); };
+/** pressed right after an image was opened: waits for its view, and says so. false: another image came, or it does not come */
+async function viewThere() {
+  const c = current, there = () => { const h = hook(); return !!h && h.ready; }, WAITS = 'The images are still loading. They are shown in the other way when they are there.';
+  for (let k = 0; k < 1200 && current === c && !there(); k++) { if (!$('told').textContent) tell(WAITS, 'hint'); await new Promise((r) => setTimeout(r, 100)); } if ($('told').textContent === WAITS) tell(''); return current === c && there();
+}
+/** opens images that are on screen in another way. What was done on them waits meanwhile, so nothing asks about it; `why`: they are not opened, and all is as before */
+async function reopen(what) {
+  const c = current, way = cameFrom, was = { aligned: !!c.aligned, corrected: !!c.corrected }; let why = ''; cameFrom = null; c.aligned = c.corrected = false;
+  try { await openEntry(what); } catch (e) { why = e.message; } if (current === c) { Object.assign(c, was); cameFrom = way; } return { was, why, there: current !== c && !!current && !!current.image };
+}
+const looksOn = (m, given) => (s, info) => { s.layers = given.reduceRight((l, k, i) => m.withLook(info, l, i, k), s.layers); return given.some((k) => k && k.gray); };
+/** `how`: 'software', 'hand', or 'on', which only opens the two on each other */
 async function alignTwo(stays, moves, how, told) {
   const m = await layerNamed(), c = current, im = c && c.image, all = openOnes(), no = all[how] || (stays === moves ? 'Choose two different images.' : laying() || byHand.waits || autoOn && autoOn.on ? 'Two images are being aligned already.' : ''); if (no) return { error: no };
   let at = m.inPlace(all, stays, moves);
   if (at === null && how === 'hand' && all.shown === 'stack') { await (await compareBar).openAlign({ stays, moves }); return {}; }
   if (at === null) {
-    const h = hook(), v = comparing(), display = window.__modes.displayOpen, two = m.twoOf(im, stays, moves), ng = h.core.state(), given = [stays, moves].map((k) => m.lookOf(im, ng.layers, k)), was = { aligned: !!c.aligned, corrected: !!c.corrected }, from = { info: im, ng, given, arrangement: v && v.arrangement(), stays, moves, text: m.backTo(all, v ? v.info().views.length : 1), ...was, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
+    if (!await viewThere()) return { stopped: true };
+    const h = hook(), v = comparing(), display = window.__modes.displayOpen, two = m.twoOf(im, stays, moves), ng = h.core.state(), given = [stays, moves].map((k) => m.lookOf(im, ng.layers, k)), was = { aligned: !!c.aligned, corrected: !!c.corrected }, from = { info: im, ng, given, arrangement: v && v.info().views.length > 1 ? v.arrangement() : { views: [{ plane: stays }, { plane: moves }], active: 1 }, stays, moves, text: m.backTo(all), ...was, before: cameFrom && cameFrom.pair === c ? cameFrom : null };
     // they open where they lie now and as they are shown now. What was kept before waits on the way back, so nothing asks about it here
-    const way = cameFrom; cameFrom = null; c.aligned = c.corrected = false; await openEntry({ ...two, how: 'layers', arrive: (o) => ({ ...o, info: m.laidAsBefore(o.info, m.placedNow(im, stays, moves)) }), dress: (s, info) => { s.layers = given.reduce((l, k, i) => m.withLook(info, l, i, k), s.layers); return given.some((k) => k && k.gray); } });
-    if (current === c) { Object.assign(c, was); cameFrom = way; } if (current === c || !current || !current.image || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
+    const r = await reopen({ ...two, how: 'layers', arrive: (o) => ({ ...o, info: m.laidAsBefore(o.info, m.placedNow(im, stays, moves)) }), dress: looksOn(m, given) });
+    if (r.why) return { error: r.why }; if (!r.there || !current.image.beside) return { stopped: true };   // the person stays with what is not saved
     cameFrom = { ...from, display, pair: current, laid: current.image.beside[0] }; refreshTwo(); at = 0;
   }
+  if (how === 'on') return {};
   if (how === 'hand') { const l = m.besideLayers(current.image), names = m.namesOf(current.image, l); await byHand.start(at, { own: names[l.findIndex((q) => q.beside === at)], other: names[0] }); return {}; }
   return alignAuto(at, told);
+}
+/** the other way to see the images on screen, in words: the way back when there is one, else side by side, or two of them on each other; '' for a volume */
+const otherWay = () => { const all = openOnes(); return cameFrom && cameFrom.pair === current ? cameFrom.text : !layerNames || !current ? '' : layerNames.notApart(current.image || null) !== null ? layerNames.APART : all.shown === 'stack' && all.images.length === 2 && !all.software ? 'On each other' : ''; };
+async function goOther() {
+  if (cameFrom && cameFrom.pair === current) return goBack();
+  const m = await layerNamed(); if (!await viewThere()) return; const im = current.image, h = hook(), why = m.notApart(im || null); if (laying() || byHand.waits || autoOn && autoOn.on) return;
+  if (why) return tell(why, 'error'); if (why === null) { const r = await alignTwo(0, 1, 'on'); if (r.error) tell(r.error, 'error'); return; }
+  const keys = openOnes().images.map((q) => q.key), layers = h.core.state().layers, given = keys.map((k) => m.lookOf(im, layers, k)), set = m.twoOf(im, ...keys), r = await reopen({ assets: set.assets, facts: set.facts.map((f, i) => (f.section === undefined && toldOf.get(set.assets[i].asset)) || f), how: 'beside', arrive: (o) => ({ ...o, info: m.laidApart(im, o.info) }), dress: looksOn(m, given) });
+  if (r.why) tell(r.why, 'error'); if (r.there) { Object.assign(current, r.was); refreshTwo(); }
 }
 /** what was on screen before two images were opened on each other, with the fit that was kept */
 async function goBack() {
@@ -450,7 +473,7 @@ let twoBar = null;
 /** the button stands under an opened image. Not on a slab: the dataset places its stains, and none of them can be aligned */
 function refreshTwo() {
   if (!layerNames || !current) return;
-  twoBar ||= layerNames.installAlignTwo({ images: openOnes, first: firstOnes, back: () => (cameFrom && cameFrom.pair === current ? cameFrom.text : ''), goBack: () => void goBack(), start: async (stays, moves, how) => (await alignTwo(stays, moves, how)).error || '' });
+  twoBar ||= layerNames.installAlignTwo({ images: openOnes, first: firstOnes, back: otherWay, goBack: () => void goOther(), start: async (stays, moves, how) => (await alignTwo(stays, moves, how)).error || '' });
   const box = $('planebar'); if (twoBar.element.parentElement !== box) box.append(twoBar.element); twoBar.element.hidden = openOnes().images.length < 2; twoBar.refresh();   // one image: nothing to align, and its bar stays one row
 }
 const byHand = {
@@ -1720,8 +1743,9 @@ async function openSample(o) {
   });
 }
 /** open an image of Explore's list by its assets in the archive (packages/app/src/entries.ts); `facts`: what is known about each; `same`: it is of the sample on screen, and keeps the place if both have the same voxels; `say`: said over it; `view`: that of the card of its dataset */
+const toldOf = new Map();                                                        // what a list said about an image, by its asset: of images on each other only the first one keeps it
 async function openEntry({ assets: files, facts, how = '', opening, same = false, say = '', view, arrive, dress }) {       // arrive: changes the image before it is shown; dress: its layers, true when that counts as set by a person
-  const mine = listed = { files, opening, same, say, arrive, dress }, spec = view && view.ui && view.ui.image;
+  files.forEach((f, i) => { if (facts && facts[i] && facts[i].section !== undefined) toldOf.set(f.asset, facts[i]); }); const mine = listed = { files, opening, same, say, arrive, dress }, spec = view && view.ui && view.ui.image;
   try { const p = await dataPanel(); if (!spec) await p.openAssets(files, facts, how); else { const im = await p.fromSpec(spec, 'link', view.ng); if (im && listed === mine) await showImage(im, view.ng); } } finally { if (listed === mine) listed = null; }
 }
 /** what a card of "Open an image" stands for: as Explore opens it (`how`), and its list is then that of the dataset, with the filters of the person when it was that already. When the person stays with the image on screen, the list stays too */
@@ -1757,7 +1781,7 @@ try {                                                                           
 { try { window.__modes = await (await import('./modes.js')).installModes({ shell: window.__shell, ui, search: from.search, hash: from.hash, again: from.again && from.again.explore, log: (m) => banner.log(m, 'error'), css: new URL('modes.css', location.href).href }); } catch (e) { banner.log('UI modes unavailable: ' + (e.message || e), 'error'); document.body.classList.remove('hw-modes'); for (const k of Object.keys(document.body.dataset)) if (/^hw[A-Z]/.test(k)) delete document.body.dataset[k]; } }
 const startNote = nameNote;                                                       // for what opens no view of the link: clearView forgets it
 if (window.__modes && window.__modes.structures.pending && !shared) { const n = opens, set = window.__modes.structures; await set.start(); if (n === opens || set.open) sayOver(startNote); }   // a review set (#288): it opens its own images. Without a set, what the person opened meanwhile stays as it is
-else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); await shown; if (from.again && current && current.image && firstView === opens) { current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
+else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.views, nameNote); firstView = opens; started(); const c = await shown; if (from.again && c && c === current) { startUp = true;   /* the kept view is up: it does not come again (openKept) */ current.corrected = !!from.again.corrected; current.aligned = !!from.again.aligned; } } else if (q.get('data')) {
   // ?data=<dandiset>[/<version>][/<path>], a link or an asset (docs/user/SHARING.md), or what the front page's field gives (front/index.ts): a dandiset is listed, one image opens. A plus in a name is a plus. Nothing else is loaded for it, also when the person closes the dialog without an image
   let text = q.get('data'); try { text = decodeURIComponent(/[?&]data=([^&]*)/.exec(from.search)[1]); } catch (e) { /* as the browser reads it */ }
   const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text);

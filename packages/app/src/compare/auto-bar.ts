@@ -14,6 +14,8 @@ export interface AutoBarOptions {
   apply(beside: number, hand: HandAlign): Promise<void>;
   /** `on`: before and after are on screen, and the page hides what does not belong there; `bar`: the page makes room for the bar */
   busy(on: boolean, bar: boolean): void;
+  /** the button that shows the images in another way, when there is one: it is away until the person decided */
+  next?(): string;
   /** opens the brightness and colors of a layer */
   adjust(layer: string): void;
 }
@@ -47,7 +49,8 @@ export function installAutoBar(o: AutoBarOptions) {
   // the brightness of each image while one looks at the result: the settings are those of the list of images
   const own = h('input', { type: 'checkbox', id: 'ala-colors', onchange: () => (views?.colors(own.checked), tell()) });
   const looks = h('span', { id: 'ala-looks', className: 'al3-row' });
-  o.bar.replaceChildren(say, h('div', { className: 'al3-row' }, part, stop, drop, keep, close, looks), more);
+  const next = h('span', { id: 'ala-next' });
+  o.bar.replaceChildren(say, h('div', { className: 'al3-row' }, part, stop, drop, keep, close, looks, next), more);
   keep.classList.add('primary');
   /** the viewer that the work is in: another image has another one */
   let views: Views | null = null;
@@ -59,7 +62,7 @@ export function installAutoBar(o: AutoBarOptions) {
     part.hidden = stop.hidden = state !== 'runs';
     drop.hidden = keep.hidden = state !== 'found';
     close.hidden = state !== 'no';
-    looks.hidden = state !== 'found';
+    next.hidden = looks.hidden = state !== 'found';
     say.textContent = text;
     more.textContent = lines.join(' ');
     more.hidden = !lines.length;
@@ -151,6 +154,8 @@ export function installAutoBar(o: AutoBarOptions) {
           }),
         );
         look('found', '', r.say);
+        const way = o.next?.();
+        next.textContent = way ? `Keep it or drop it first. Then "${way}" is here.` : '';
         tell();
       }
       return r;

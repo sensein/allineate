@@ -8,9 +8,11 @@ import {
   broughtBack,
   firstTwo,
   inPlace,
+  laidApart,
   laidAsBefore,
   lookOf,
   looksBack,
+  notApart,
   openImages,
   placedNow,
   SLAB,
@@ -90,11 +92,7 @@ describe('the images that are open, however they are shown', () => {
       assets: [{ asset: 'c' }, { asset: 'a' }],
       facts: [{ section: 'c19s11' }, { section: 'c19s10' }],
     });
-    expect([backTo(openImages(on), 1), backTo(openImages(stack), 2), backTo(openImages(stack), 1)]).toEqual([
-      'Back to all 3 images',
-      'Back to side by side',
-      'Back to the stack',
-    ]);
+    expect([backTo(openImages(on)), backTo(openImages(stack))]).toEqual(['Back to all 3 images', 'Side by side']);
   });
 });
 describe('a fit that comes back', () => {
@@ -155,6 +153,31 @@ describe('a fit that comes back', () => {
     const ng = { dimensions: { y: [2e-6, 'm'], x: [2e-6, 'm'], z: [1, ''] }, position: [50, 60, 0.5] };
     expect(viewMoved(ng, r.moved).position).toEqual([55, 33, 0.5]);
     expect(viewMoved(ng).position).toBe(ng.position);
+  });
+});
+describe('images on each other, shown side by side', () => {
+  const laid = (b: BesideImage, x: number, by?: 'software'): BesideImage => {
+    const matrix = [[1, 0, 0, 0], [0, 1.1, 0, 4], [0, 0, 0.9, x]] as unknown as BesideImage['matrix']; // prettier-ignore
+    return { ...b, how: 'hand', matrix, hand: handOf(matrix, b.size, by) };
+  };
+  const [b, c] = on.beside!;
+  const v = { ...on, beside: [laid(b!, 10, 'software'), c!] } as VolumeInfo;
+  it('each lies where it lay, and one that nothing places is not aligned', () => {
+    const s = laidApart(v, { ...stack, planes: stack.planes!.map((p) => ({ name: p.name! })) });
+    const [im, al] = [stackImages(s), s.planes!.map((p) => p.align)];
+    expect([al[1]!.how, al[1]!.set === al[0]!.set, al[2]]).toEqual(['software', true, undefined]);
+    const want = apply(poseOf(im[0]!, al[0]), [0.9 * 30 + 10, 1.1 * 70 + 4]);
+    apply(poseOf(im[1]!, al[1]), [30, 70]).forEach((q, i) => expect(q).toBeCloseTo(want[i]!, 3));
+    expect(s.voxel).toEqual(stack.voxel);
+  });
+  it('the pixel size that a person corrected goes along', () => {
+    const s = laidApart({ ...v, voxel: [null, 3, 3] }, stack);
+    expect([s.voxel, s.planes!.map((p) => p.pixel)]).toEqual([[null, null, null], [3, 2, 2]]); // prettier-ignore
+  });
+  it('only flat images of one kind', () => {
+    const but = (o: object) => notApart({ ...on, beside: [b!, { ...c!, ...o }] } as VolumeInfo);
+    expect([notApart(on), notApart(stack), notApart(null), but({ size: [9, 5, 5] })]).toEqual(['', null, null, null]);
+    expect(but({ rgb: true })).toMatch(/^Only images of one kind/);
   });
 });
 describe('a second alignment starts from the place that was kept', () => {

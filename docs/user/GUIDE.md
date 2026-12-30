@@ -204,8 +204,10 @@ other does the same for that image. A slab has no such button: the dataset says 
    Drawing, shapes, and Save wait until then.
 4. **Adjust** with the name of an image opens **Display** for it: black point, white point, gamma, and Auto. **Own colors** shows both images in
    their own colors, one over the other. What you set before counts here, and what you set here stays when you go back.
-5. Images that were side by side or one after the other are opened on each other for this. **Back to side by side** or **Back to the stack**
-   returns, with the whole fit that you kept. When you align the two again, the software starts from there.
+5. After **Keep it** or **Drop it**, **Side by side** is beside **Align two images**. It shows the images apart, up to four at a time, each still
+   where you aligned it. The button is there whenever flat images lie on each other, however they were opened. Volumes have no such view.
+   Of two images side by side, the same button is **On each other**. Two that you chose from three or more on each other have **Back to all 3 images**
+   there instead. When you align the two again, the software starts from there.
    While only the two are open, a project file holds only these two: go back first to save all images. **Save** says so when others were aligned.
    A view side by side shows its image turned and sized as a whole; a stretch in one direction shows in the outlines and in the place that the views share.
    Of three images or more on each other, only the one that you chose moves. When that is the first one, it stands still on the screen and the

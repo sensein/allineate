@@ -1,6 +1,6 @@
 // "Align two images" (issue #654): one button in the same words wherever images are on screen, however they are shown. It asks which image stays
-// and which one moves, and who aligns them. The list of images comes from open-images.ts. Beside it stands the way back to what was on screen
-// before two images were opened on each other for this.
+// and which one moves, and who aligns them. The list of images comes from open-images.ts. Beside it stands the other way to see them: side by side
+// when they lie on each other, and back to what was on screen before two images were opened on each other for this.
 import { h } from '../modes/dom.js';
 import type { OpenImages } from './open-images.js';
 
@@ -10,7 +10,7 @@ export interface AlignTwoOptions {
   first(): { stays: number; moves: number };
   /** starts it; a text: why not */
   start(stays: number, moves: number, how: 'software' | 'hand'): Promise<string>;
-  /** what "Back" leads to, or '' */
+  /** the other way to see these images, in words, or '' */
   back(): string;
   goBack(): void;
 }
@@ -101,7 +101,7 @@ export function installAlignTwo(o: AlignTwoOptions) {
     /** another image, or the way back came or went */
     refresh(): void {
       const t = o.back();
-      back.textContent = t && `‹ ${t}`;
+      back.textContent = /^Back/.test(t) ? `‹ ${t}` : t;
       back.hidden = !t;
       if (pop && !element.isConnected) close();
     },

@@ -88,13 +88,16 @@ export { installAlign3dBar } from './compare/align3d-bar.js';
 export { installAutoBar } from './compare/auto-bar.js';
 export { installAlignTwo } from './compare/align-two.js';
 export {
+  APART,
   backTo,
   broughtBack,
   firstTwo,
   inPlace,
+  laidApart,
   laidAsBefore,
   lookOf,
   looksBack,
+  notApart,
   openImages,
   placedNow,
   twoOf,

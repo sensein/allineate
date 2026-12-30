@@ -94,8 +94,8 @@ export function firstTwo(o: OpenImages, seen: readonly number[] = []): { stays: 
 }
 /** which of the images beside the first one is laid when `moves` goes to `stays` in the view as it is; null: the two are opened for it */
 export const inPlace = (o: OpenImages, stays: number, moves: number): number | null => (o.shown === 'on' && stays === 0 ? moves - 1 : null);
-/** the files of the two, the one that stays first */
-export function twoOf(v: VolumeInfo, stays: number, moves: number): { assets: SpecAsset[]; facts: Facts[] } {
+/** the files of these images, in this order: of two that are aligned, the one that stays first */
+export function twoOf(v: VolumeInfo, ...keys: number[]): { assets: SpecAsset[]; facts: Facts[] } {
   const spec = specOf(v);
   const files = v.options.reverse ? [...spec.files].reverse() : spec.files;
   const all = (v.beside?.length ? [spec.files[0]!, ...spec.beside!] : files) as SpecAsset[];
@@ -103,7 +103,7 @@ export function twoOf(v: VolumeInfo, stays: number, moves: number): { assets: Sp
     const { section, contrast, position, from } = (v.beside?.length && k ? undefined : v.planes?.[v.beside?.length ? 0 : k]) ?? {};
     return { section, contrast, position, from };
   };
-  return { assets: [all[stays]!, all[moves]!], facts: [facts(stays), facts(moves)] };
+  return { assets: keys.map((k) => all[k]!), facts: keys.map(facts) };
 }
 
 const SAME: Affine = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]; // prettier-ignore
@@ -247,6 +247,31 @@ export function looksBack(
     [...before.layers],
   );
 }
-/** where "Back" leads, in words */
-export const backTo = (o: OpenImages, views: number): string =>
-  o.shown === 'on' ? `Back to all ${o.images.length} images` : views > 1 ? 'Back to side by side' : 'Back to the stack';
+/** where the way back leads, in words */
+export const backTo = (o: OpenImages): string => (o.shown === 'on' ? `Back to all ${o.images.length} images` : APART);
+
+// ---------------------------------------------------------------- images on each other, shown side by side
+export const APART = 'Side by side';
+/** Why images that lie on each other cannot stand side by side; '' when they can. null: a volume is among them, or nothing lies on another. */
+export function notApart(v: VolumeInfo | null): string | null {
+  if (!v?.beside?.length || [v, ...v.beside].some((q) => q.size[0] !== 1)) return null;
+  const alike = v.beside.every((b) => b.dtype === v.dtype && b.channels.length === v.channels.length && b.rgb === v.rgb);
+  return alike ? '' : 'Only images of one kind can stand side by side. These differ in their channels or in how their values are stored.';
+}
+/** The same images as a stack, `s` as it was opened, each where it lies on the others now, and at the pixel size that the first one has now. */
+export function laidApart(v: VolumeInfo, s: VolumeInfo): VolumeInfo {
+  const first = stackImages(s)[0]!;
+  const um = v.voxel[2];
+  let out = s;
+  if (um !== null && um === v.voxel[1] && (!first.sized || Math.abs(first.um[0] / um - 1) > 1e-6)) {
+    const pixels = [v, ...v.beside!].map((q) => q.voxel[2]);
+    const planes = (s.planes ?? pixels.map(() => ({}))).map((p, i) => ({ ...p, ...(pixels[i] ? { pixel: pixels[i]! } : {}) }));
+    out = { ...s, voxel: [s.voxel[0], null, null], planes };
+  }
+  v.beside!.forEach((b, i) => {
+    if (b.how === 'center') return; // nothing says where it lies
+    const back = broughtBack(out, 0, i + 1, b);
+    if (typeof back !== 'string') out = back.info;
+  });
+  return out;
+}
