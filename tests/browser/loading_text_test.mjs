@@ -72,7 +72,7 @@ async function slow(name, query, says, { over = false, o = {}, act = null } = {}
   check(`${name}: the text goes as the content comes`, top && !top.lines && frames.slice(frames.indexOf(top)).every((f) => !f.lines));
   check(`${name}: the viewer stays where it is while the page loads`, frames.filter((f) => !f.bar).every((f) => f.main.join() === m.join()), JSON.stringify([...new Set(frames.map((f) => f.main.join()))]));
   const missed = read.filter(([f, from, to]) => top && from > frames[0].t && to < top.t && !early.includes(f)).map(([f]) => f);
-  const times = (f) => once.filter((a) => a === f).length, twice = early.filter((f) => f !== 'shell.js' && times(f) !== 1 && !(f === 'assets.json' && /Explore/.test(says) && times(f) === 2));   // Explore's list reads this one again, from the browser's cache, which Playwright switches off
+  const times = (f) => once.filter((a) => a === f).length, twice = early.filter((f) => f !== 'shell.js' && times(f) !== 1 && !(f === 'collections/index.json' && /Explore/.test(says) && times(f) === 2));   // Explore's list reads this one again, from the browser's cache, which Playwright switches off
   check(`${name}: every file that the top bar waits for is asked for early, and once`, early.length > 1 && !missed.length && !twice.length, `not early: ${missed.join(', ') || 'none'}; not once: ${twice.map((f) => `${f} ${times(f)}`).join(', ') || 'none'}`);
   check(`${name}: the first example for Python is asked for on ${later ? 'the first visit only' : 'a first visit'}`, once.includes('py/demos/03_blobs.py') === !later);
 }

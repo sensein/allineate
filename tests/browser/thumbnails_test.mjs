@@ -6,6 +6,8 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { TILED } from './manifest_stub.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8457), t0 = Date.now(), N = 30;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -15,7 +17,7 @@ const checks = [], check = (what, ok, got = '') => { checks.push({ what, ok: !!o
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }), csp = watchCsp(browser), problems = [];
 
 // the strips: strip k of a slab sits at y = (k - 1) * 0.9 * its height; the coarsest level has 2 x 2 chunks
-const rows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')), strip = new Map(rows.map((a) => [a.zarr, a])), TOP = 2;
+const rows = ROWS, strip = new Map(rows.map((a) => [a.zarr, a])), TOP = 2;
 const SP = [2.564, 3.625, 2.564], L0 = [32, 128, 256], CORS = { 'access-control-allow-origin': '*' };
 const blosc = (u16) => { const raw = Buffer.from(u16.buffer), h = Buffer.alloc(16); h[0] = 2; h[1] = 1; h[2] = 0x02; h[3] = 2; for (const [at, n] of [[4, 0], [8, 0], [12, 16]]) h.writeUInt32LE(raw.length + n, at); return Buffer.concat([h, raw]); };   // memcpyed
 const sizeAt = (l) => L0.map((n) => n / 2 ** l), chunkAt = (l) => (l === TOP ? sizeAt(l).map((n, a) => (a ? n / 2 : n)) : sizeAt(l));
@@ -26,7 +28,7 @@ function chunk(l, k, cy, cx) { const f = 2 ** l, [nz, ny, nx] = chunkAt(l), out 
 async function open(query, worker = '', always = false) {
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } }), seen = [];
   await ctx.route((u) => !['localhost', 'api.dandiarchive.org'].includes(u.hostname), (r) => { problems.push(`off site: ${r.request().url().slice(0, 100)}`); return r.abort(); });
-  await ctx.route('**/collections/**', (r) => r.fulfill({ json: /index\.json$/.test(r.request().url()) ? { v: 1, datasets: [] } : { v: 1, dataset: '000108', entries: [] } }));
+  await ctx.route('**/collections/**', (r) => r.fulfill({ json: /index\.json$/.test(r.request().url()) ? { v: 1, datasets: [TILED] } : { v: 1, dataset: '000108', entries: [] } }));
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', (r) => {
     const u = new URL(r.request().url()), m = /^\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(u.pathname), a = m && strip.get(m[1]), json = (o) => r.fulfill({ json: o, headers: CORS });
     if (u.pathname === '/') { const p = u.searchParams.get('prefix'), keys = [0, 1, 2].flatMap((l) => (l === TOP ? ['0/0', '0/1', '1/0', '1/1'] : ['0/0']).map((c) => `${p}${l}/0/0/0/${c}`)); return r.fulfill({ contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); }

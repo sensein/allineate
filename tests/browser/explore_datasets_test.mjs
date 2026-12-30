@@ -8,9 +8,11 @@ import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { TILED } from './manifest_stub.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { arrangeBy, arranged, openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -34,7 +36,7 @@ const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
 const entry = (n, section, contrast, open, position) => ({ id: `e${n}`, path: `sub-M1/${n}`, props: { subject: 'M1', region: 'V1' }, facts: { section, contrast, position, from: 'stated' }, open });
 const asset = (n) => ({ assets: [{ asset: id(n) }] });
 const sets = {
-  'index.json': { v: 1, front: {}, datasets: [{ id: '000108', name: 'built in' }, { id: '000001', name: 'Made-up sections', entries: '000001.json', license: 'CC-BY-4.0', citation: 'Nobody (2026). Made-up sections.', front: { cite_also: ['Somebody (2024). The other files.'] } },
+  'index.json': { v: 1, front: {}, datasets: [{ ...TILED, name: 'built in' }, { id: '000001', name: 'Made-up sections', entries: '000001.json', license: 'CC-BY-4.0', citation: 'Nobody (2026). Made-up sections.', front: { cite_also: ['Somebody (2024). The other files.'] } },
     { id: '000002', name: 'Other sections', entries: '000002.json', license: 'CC0-1.0', citation: 'Nobody (2025).' }, { id: '000003', name: 'Broken list', entries: '000003.json' }] },
   // section 2 names an asset that the archive does not have; section 1 has a stain that only Neuroglancer opens
   '000001.json': { v: 1, dataset: '000001', version: '0.1.0', entries: [entry(1, '1', 'Nissl', asset(1), 0), entry(5, '1', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 0), entry(2, '2', 'Nissl', asset(9), 100), entry(3, '3', 'Nissl', asset(3), 200), entry(6, '4', 'DAPI', { neuroglancer: NG, why: 'It has 40 channels.' }, 300)] },
@@ -85,9 +87,9 @@ check('a link with a dataset opens the list of that dataset', await until(p, () 
 check('grouped as the link says', (await cards(p)).filter((k) => k[0] === '#').join() === '# DAPI 2 samples,# Nissl 3 samples', (await cards(p)).filter((k) => k[0] === '#').join());
 check('name, license and citation of the dataset', /DANDI 000001: Made-up sections/.test(await p.textContent('#hw-ex-heading')) && (await p.textContent('#hw-ex-dataset')) === 'License: CC-BY-4.0. Cite: Nobody (2026). Made-up sections. And: Somebody (2024). The other files.', await p.textContent('#hw-ex-dataset'));
 // nothing of the built-in dataset is read beside another dataset's list; its first image opens, and the list stays open
-const SLABS = new Set(JSON.parse(fs.readFileSync(new URL('../../packages/app/site/assets.json', import.meta.url), 'utf8')).map((a) => a.zarr)), ofSlabs = (p) => p.asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
+const SLABS = new Set(ROWS.map((a) => a.zarr)), ofSlabs = (p) => p.asked.filter((u) => (u.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) || []).some((z) => SLABS.has(z)));
 check('its first image that can be opened stands beside the list', await shows(p, 1) && await visible(p, '#hw-ex-list') && await p.evaluate(() => document.body.dataset.hwExplore === 'browse')); await p.waitForTimeout(2000);
-check('... and nothing of the built-in dataset was asked for', !ofSlabs(p).length, ofSlabs(p).slice(0, 3).join(' '));
+check('... and nothing of the built-in dataset was asked for, its list of files neither', !ofSlabs(p).length && !p.asked.some((u) => /assets\.jsonld$|\/dandisets\/000108\/$/.test(u)), [...ofSlabs(p), ...p.asked.filter((u) => /assets\.jsonld$|000108/.test(u))].slice(0, 3).join(' '));
 { const e = await fresh(listLink({ filter: { dataset: '000009' } })); check('a dataset without a list: no image, and the page says how to choose one', await until(e, () => !document.getElementById('openwait').hidden && /^No image is open\. Choose one/.test(document.getElementById('openwait').textContent), null, 40000) && await e.evaluate(() => !window.__shell.current), await e.textContent('#openwait')); await e.waitForTimeout(2000); check('... and nothing of the built-in dataset either', !ofSlabs(e).length, ofSlabs(e).slice(0, 3).join(' ')); await e.context().close(); }
 { const made = sets['index.json'].datasets[1].front; made.view = { ui: { image: { v: 2, id: 'f' + '9'.repeat(64), files: [{ asset: id(9), dandiset: '000001', version: '0.1.0', path: 'sub-M1/9' }], options: {}, voxel: [null, 1, 1], shape: 'plane' } }, ng: { layers: [] } };
   const e = await fresh(listLink({ filter: { dataset: '000001' } })); check('the image of the card is gone: the first of the list opens', await shows(e, 1), await e.textContent('#openfail')); check('... and the page asked for the one of the card first', e.asked.some((u) => u.includes(id(9)))); delete made.view; await e.context().close(); }

@@ -1,9 +1,9 @@
 // Explore mode (issue #150), where the page opens: a browser for DANDI 000108. The list shows every sample with its stains and
-// key metadata (listed live from the DANDI API, kept for the session; the snapshot packages/app/site/catalog.json when the API fails), each card's sidecar is fetched once and kept for the session, a thumbnail is
+// key metadata (listed from DANDI's manifest; the snapshot packages/app/site/catalog.json while it is read or when it cannot be), each card's sidecar is fetched once and kept for the session, a thumbnail is
 // rendered from the coarsest level, the filters (subject, stain, region, text) narrow the list, and "Open" loads the sample
 // in the viewer with its channels (the other stains of its acquisition) and switches to the viewing layout.
-// Hermetic: nothing leaves the machine. The DANDI API listing is stubbed from the page's own tables (every strip 1 byte, so a
-// card's size counts its strips, plus one slab the page cannot open), then made to fail for a second tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
+// Hermetic: nothing leaves the machine. DANDI's manifest is made from the strips of tests/fixtures (every strip 1 byte, so a
+// card's size counts its strips), then made to fail for a later tab. The sidecars (DANDI blobs on S3) are stubbed, and every zarr is a small synthetic
 // OME-Zarr served by Playwright routing (two levels, one memcpy-Blosc chunk each, strips stacked along y with an overlap),
 // so the thumbnails and the opened slab need no DANDI. The service worker's requests (it stitches the slab Neuroglancer
 // shows) go through the same routes (Playwright's service-worker network events, Chromium); any other off-site request
@@ -13,6 +13,7 @@ import * as D from './display.mjs';
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { blobItem, CHANGED, stubManifest, TILED, zarrItem } from './manifest_stub.mjs';
 import { packedHash, viewIn } from './link.mjs';
 import { arrangeBy, arranged, lookOf, turnAround, zoomThenFit } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
@@ -39,7 +40,7 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const offsite = [];
 await ctx.route((u) => u.hostname !== 'localhost' && u.hostname !== '127.0.0.1', (route) => { offsite.push(route.request().url().slice(0, 120)); return route.abort('blockedbyclient'); });
 // the synthetic zarrs: strip k of a slab sits at y = (k - 1) * 0.9 * its height
-const assetRows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
+const assetRows = JSON.parse(fs.readFileSync(new URL('../fixtures/strips-000108.json', import.meta.url), 'utf8'));
 const stripOf = new Map(assetRows.map((a) => [a.zarr, a.chunk]));
 const SP = [2.564, 3.625, 2.564], L0 = [32, 64, 128];   // z, y, x
 const zarrHits = { meta: 0, chunks: 0 }, gone = new Set();   // gone: strips the archive does not hold (any more)
@@ -72,24 +73,22 @@ await ctx.route((u) => u.hostname === 'dandiarchive.s3.amazonaws.com' && u.pathn
   return route.fulfill({ status: 200, contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` });
 });
 // only the built-in dataset: others that the site lists are explore_datasets_test's
-await ctx.route('**/collections/**', (route) => (/index\.json$/.test(route.request().url()) ? route.fulfill({ json: { v: 1, datasets: [] } }) : route.fulfill({ json: { v: 1, dataset: '000108', entries: [] } })));
-// the DANDI API listing (paged as the API pages it)
+await ctx.route('**/collections/**', (route) => (/index\.json$/.test(route.request().url()) ? route.fulfill({ json: { v: 1, datasets: [TILED] } }) : route.fulfill({ json: { v: 1, dataset: '000108', entries: [] } })));
+// DANDI's manifest (every strip 1 byte, and the sidecars), and its API, which is asked when the dataset last changed
 const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stain}`, s.sidecar]));
 const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
-const notOpenable = { zarr: '00000000-0000-4000-8000-000000000999', sub: 'MITU01', session: '20990101h00m00s00', sample: '999', stain: 'YO', chunk: 1 };
-const LIST = {
-  '*.ome.zarr': [...assetRows, notOpenable].map((a) => ({ asset_id: a.zarr, path: bids(a) + '.ome.zarr', zarr: a.zarr, blob: null, size: 1 })),
-  '*_SPIM.json': assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => ({ path: bids(a) + '.json', zarr: null, blob: slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`), size: 300 })),
-};
+const MANIFEST = [...assetRows.map((a) => zarrItem(bids(a) + '.ome.zarr', a.zarr)),
+  ...assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => blobItem(bids(a) + '.json', slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)))];
+const listStore = { fail: false, asked: 0, same: 0 };
+await stubManifest(ctx, { '000108': MANIFEST }, () => { listStore.asked++; return listStore.fail ? 503 : undefined; });
+ctx.on('response', (r) => { if (r.url().endsWith('/assets.jsonld') && r.status() === 304) listStore.same++; });
 const api = { hits: 0, fail: false, hang: false, leaks: [] };
 const dandiApi = await stubDandiApi(ctx, (route) => {
-  const req = route.request(), u = new URL(req.url()), hd = req.headers(); api.hits++;
+  const req = route.request(), hd = req.headers(); api.hits++;
   if (hd.cookie || hd.referer || hd.authorization) api.leaks.push(Object.keys(hd).join(','));
   if (api.fail) return route.fulfill({ status: 503, headers: CORS, body: 'unavailable (stub)' });
   if (api.hang) return new Promise(() => {});   // never answers (the tab is closed instead)
-  const all = LIST[u.searchParams.get('glob')] || [], n = +u.searchParams.get('page_size') || 100, p = +u.searchParams.get('page') || 1;
-  let next = null; if (p * n < all.length) { const v = new URL(u); v.searchParams.set('page', String(p + 1)); next = v.href; }
-  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ count: all.length, next, previous: null, results: all.slice((p - 1) * n, p * n) }) });
+  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ draft_version: { modified: CHANGED } }) });
 });
 const blobHits = new Map();
 await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
@@ -104,7 +103,7 @@ failedRequests(page, problems, { skip: (r) => chunk.test(r.url()) && [403, 404].
 const check = (name, ok, detail = '') => { checks.push({ name, ok: !!ok }); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '')); };
 const shot = (name) => page.screenshot({ path: path.join(OUT, `explore-${name}.png`) }).catch(() => {});
 const done = async () => {
-  check('hermetic: no request left the machine; the zarrs and the API listing were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
+  check('hermetic: no request left the machine; the zarrs, the manifest, and the API were the stubs', !offsite.length && zarrHits.meta > 0 && zarrHits.chunks > 0 && api.hits > 0 && listStore.asked > 0, `${offsite.slice(0, 3).join(' ; ')} | ${JSON.stringify(zarrHits)} | api ${api.hits}`);
   check('the API was asked with no credentials and no referrer; nothing went past the stub', !api.leaks.length && dandiApi.seen <= dandiApi.stubbed, `${api.leaks.slice(0, 2).join(' ; ')} | ${dandiApi.stubbed} stubbed, ${dandiApi.seen} made`);
   check('no page errors or failed requests', !problems.length, listProblems(problems));
   check('no Content Security Policy violations', csp.ok(), csp.summary());
@@ -123,18 +122,18 @@ check('the page and the viewer start', hookUp);
 if (!hookUp) await done();
 
 // 1. the list
-// the snapshot is listed at once (source snapshot-pending) and the live listing replaces it: wait for the live one
+// the snapshot is listed at once (source snapshot-pending) and DANDI's list replaces it: wait for that one
 const listed = await until((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, 30000);
 let cs = await cards();
 check(`Explore lists every sample (${samples.size}) with its stains`, listed && (await page.evaluate(() => document.body.dataset.hwMode === 'explore' && document.body.dataset.hwExplore === 'browse'))
   && cs.every((c) => c.stains.length > 0 && JSON.stringify([...c.stains].sort()) === JSON.stringify([...samples.get(`${c.sub}/${c.sample}`).stains].sort())), `${cs.length} cards`);
 const c90 = cs.find((c) => c.sub === 'MITU01' && c.sample === '90');
-const n90 = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90').length;   // its size, live: 1 byte a strip
+const n90 = assetRows.filter((a) => a.sub === 'MITU01' && a.sample === '90').length;   // its size in the manifest: 1 byte a strip
 check('a card shows subject, sample, stains and key metadata (strips, voxel size, size from the live listing, region)', c90 && c90.stains.join() === 'YO,NN,LEC'
   && /MITU01 · sample 90/.test(c90.text) && /strips/.test(c90.text) && /voxel [\d.]+ x [\d.]+ x [\d.]+ µm/.test(c90.text) && c90.text.includes(`${n90} B`) && /region: Entire brain/.test(c90.text), c90 && c90.text.slice(0, 200));
 const intro = () => page.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e.dataset.source, text: e.textContent }; });
 let it0 = await intro();
-check('the list is the live DANDI API listing (paged), and says so; a listed slab the page cannot open is counted', it0.source === 'live' && /Listed live from the DANDI API/.test(it0.text) && /1 more slabs/.test(it0.text) && api.hits >= 2 + 2 * Math.floor(LIST['*.ome.zarr'].length / 1000), `${api.hits} requests | ${it0.text.slice(-160)}`);
+check('the list is DANDI\'s list of files, and says of when it is; the API was asked once', it0.source === 'live' && /list of files that DANDI wrote on 2026-12-01/.test(it0.text) && api.hits === 1, `${api.hits} requests | ${it0.text.slice(-160)}`);
 check('the old full panel is not in Explore (data pickers, models)', !(await visible('#stain')) && !(await visible('#model')));
 check('About stays in the top bar', await visible('#bn-about'));
 await shot('list');
@@ -315,46 +314,76 @@ check('"All samples" returns to the list', await until(() => document.body.datas
     await paste(ours.slice(0, -9)); check('one that was cut is not opened, and it says why', await until(() => /^The link could not be read: it is not complete/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); }
   await paste(link([{ source: 'precomputed://gs://x/y' }])); check('a link with nothing of the archive is not opened, and it says why', await until(() => /None of the images in this link/.test(document.getElementById('od-say').textContent), null, 5000)); await page.click('#od-close'); await page.click('#hw-ex-back'); }
 
-// 6. the listing is kept for the session: a reload asks the API nothing
-const hits0 = api.hits;
+// 6. a reload asks the API once again, and reads the manifest again only if it changed: the browser keeps a copy
+const hits0 = api.hits, same0 = listStore.same;
 await page.evaluate(() => { window.__modes.setMode('explore'); }); await arrangeBy(page, '', 'Number'); await turnAround(page, 'section');   // a reload stays in its mode (#483)
 await page.reload();
-await until((n) => document.querySelectorAll('#hw-ex-list li').length === n, samples.size, 60000);
+await until((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, 60000);
 it0 = await intro();
 check('the order is as the person left it', (await arranged(page)) === '-Number, Along the brain', await arranged(page));
-check('a reload lists from the session copy (no API request)', it0.source === 'live' && api.hits === hits0, `${api.hits - hits0} requests`);
+check('a reload asks the API once, and has the manifest from the browser\'s copy', it0.source === 'live' && api.hits === hits0 + 1 && listStore.same === same0 + 1, `${api.hits - hits0} API requests, ${listStore.same - same0} unchanged answers`);
 
-// 7. the API fails (a new tab: its own session): the snapshot is listed, and the page says so
+// 7. the API fails: the manifest is used, and the page says how old it is
+const listedIn = (p, source, timeout = 90000) => p.waitForFunction(([n, source]) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === source, [samples.size, source], { timeout }).then(() => true, () => false);
 api.fail = true;
 const p2 = await ctx.newPage();
 await p2.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
-const snapListed = await p2.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot', samples.size, { timeout: 90000 }).then(() => true, () => false);
-const it2 = await p2.evaluate(() => { const e = document.getElementById('hw-ex-intro'); return { source: e?.dataset.source, text: e?.textContent || '' }; });
-const big = await p2.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
-check('the API failing: the snapshot is listed (every sample, its sizes), and the page says so', snapListed && it2.source === 'snapshot'
-  && /DANDI API did not answer \(HTTP 503\)/.test(it2.text) && it2.text.includes(`snapshot of ${cat.built}`) && /\d (GB|TB)/.test(big), it2.text.slice(-160));
+const liveAnyway = await listedIn(p2, 'live');
+const said = await p2.waitForFunction(() => /API did not answer, so the list of files is the one that DANDI wrote on 2026-12-01/.test(document.body.textContent), null, { timeout: 30000 }).then(() => true, () => false);
+check('the API failing: the manifest is listed, and the page says how old it is', liveAnyway && said);
 await p2.close();
 
-// 8. the API hangs (a new tab): the snapshot is listed at once, not after the listing's 30 s limit, and says it is asking
-api.fail = false; api.hang = true;
-const p3 = await ctx.newPage(), ts3 = Date.now();
+// 8. the manifest cannot be read (and the browser has no copy): the snapshot is listed, the page says so plainly, and it can be tried again
+api.fail = false; listStore.fail = true;
+await page.evaluate(() => new Promise((done) => { const r = indexedDB.deleteDatabase('allineate-files'); r.onsuccess = r.onerror = r.onblocked = () => done(); }));
+const p3 = await ctx.newPage();
 await p3.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
-const snapNow = await p3.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'snapshot-pending', samples.size, { timeout: 20000 }).then(() => true, () => false);
-const it3 = await p3.evaluate(() => document.getElementById('hw-ex-intro')?.textContent || '');
-check('the API hanging: the snapshot is listed at once (well before the 30 s limit), and the page says it is still asking', snapNow && /asking the DANDI API/.test(it3), `${((Date.now() - ts3) / 1000).toFixed(1)} s | ${it3.slice(-120)}`);
+const snapListed = await listedIn(p3, 'snapshot');
+const it3 = await p3.evaluate(() => ({ text: document.getElementById('hw-ex-intro')?.textContent || '', view: document.getElementById('openfail')?.textContent || '' }));
+const big = await p3.evaluate(() => document.querySelector('#hw-ex-list li[data-sub="MITU01"][data-sample="90"]')?.textContent || '');
+check('an unreadable manifest: the snapshot is listed (every sample, its sizes), and the list and the view say why', snapListed && /could not be read: HTTP 503/.test(it3.text) && it3.text.includes(`snapshot of ${cat.built}`)
+  && /\d (GB|TB)/.test(big) && /No slab can be shown.*HTTP 503/.test(it3.view), `${it3.text.slice(-200)} | ${it3.view}`);
+listStore.fail = false;
+await p3.click('#hw-ex-again');
+check('trying again reads the list', await listedIn(p3, 'live', 30000));
 await p3.close();
-api.hang = false;
 
 // 9. a page opened in another mode (here Annotate) fetches nothing for Explore until Explore is shown
-// (the catalog, the API listing and the sidecars are Explore's alone; the shell itself reads assets.json and the zarrs)
+// (the catalog and the sidecars are Explore's alone; the shell itself reads the manifest and the zarrs)
 const p4 = await ctx.newPage(), asked = [];
-p4.on('request', (r) => { if (/\/catalog\.json$|api\.dandiarchive\.org|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
+p4.on('request', (r) => { if (/\/catalog\.json$|dandiarchive\.s3\.amazonaws\.com\/blobs\//.test(r.url())) asked.push(r.url().slice(0, 100)); });
 await p4.goto(`http://localhost:${PORT}/?app=annotate&sub=MITU01`);
 await p4.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.core); }, null, { timeout: 150000 }).catch(() => {});
 await p4.waitForTimeout(3000);
 const before4 = asked.length, cards4 = await p4.evaluate(() => document.querySelectorAll('#hw-ex-list li').length);
 await p4.click('#hw-modeswitch button[data-mode="explore"]');
 const shown4 = await p4.waitForFunction((n) => document.querySelectorAll('#hw-ex-list li').length === n && document.getElementById('hw-ex-intro').dataset.source === 'live', samples.size, { timeout: 30000 }).then(() => true, () => false);
-check('a page opened in Annotate loads no catalog, listing or sidecar until Explore is shown, then lists it', before4 === 0 && cards4 === 0 && shown4 && asked.length > 0, `before ${before4} (${asked.slice(0, 2).join(' ; ')}), cards ${cards4}, after ${asked.length}`);
+check('a page opened in Annotate loads no catalog or sidecar until Explore is shown, then lists it', before4 === 0 && cards4 === 0 && shown4 && asked.length > 0, `before ${before4} (${asked.slice(0, 2).join(' ; ')}), cards ${cards4}, after ${asked.length}`);
 await p4.close();
+
+// 10. files found by their paths (packages/app/src/dandi-files.ts): a strip that was replaced, its old file kept under sourcedata/,
+// and a made-up second dataset with another pattern, which the page knows by its dataset file alone
+const OLD = assetRows.find((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'YO' && a.chunk === 1).zarr, NEW = '00000000-0000-4000-8000-00000000000a';
+const OTHER = ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'];
+const moved = MANIFEST.flatMap((i) => (i.identifier !== OLD ? [i] : [zarrItem(i.path, NEW), zarrItem(`sourcedata/ome-zarr-0.4/${i.path}`, OLD)]));
+const second = { id: '000999', name: 'Made-up strips', listing: { dandiset: '000999', version: 'draft', files: '*.zarr' }, features: { tiles: { path: '{sub}/{session}/tiles/{stain}-{sample}.tile{chunk}.zarr' } } };
+stripOf.set(NEW, 1); OTHER.forEach((z, i) => stripOf.set(z, i + 1));
+await stubManifest(ctx, { '000108': moved, '000999': OTHER.map((z, i) => zarrItem(`Z9/day2/tiles/DAPI-s7.tile${i + 1}.zarr`, z)) });
+const newDataset = await ctx.newPage();
+await newDataset.route('**/collections/index.json', (r) => r.fulfill({ json: { v: 1, datasets: [TILED, second] } }));
+const slabIds = (p, sub) => p.waitForFunction((sub) => { const c = window.__shell && window.__shell.current, h = window.__shell && window.__shell.hook(); return !!(c && c.at.sub === sub && h && h.ready && h.core) && c.ids; }, sub, { timeout: 150000 }).then((h) => h.jsonValue(), () => []);
+await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01&stain=YO&sample=90`);
+const now = await slabIds(newDataset, 'MITU01');
+check('a replaced strip opens the new file at its path', now.includes(NEW) && !now.includes(OLD), now.join(' ').slice(0, 200));
+const link = { v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'YO', sample: '90', mode: 'slab' }, ng: { layers: [{ type: 'image', name: 'old', source: `precomputed://http://localhost:${PORT}/virtual/slab/${OLD}` }], layout: 'xy' } };
+const old = await ctx.newPage();
+await old.goto(`http://localhost:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(link))}`);
+await slabIds(old, 'MITU01');
+const kept = await old.waitForFunction((id) => { const h = window.__shell.hook(), g = window.__stateGuard; return !!(h && h.ready && h.core && h.core.layerSourceUrls().some((u) => u.includes(id))) && !!g && !g.last.refused.length; }, OLD, { timeout: 150000 }).then(() => true, () => false);
+check('a link made before still opens the replaced strip', kept, await old.evaluate(() => JSON.stringify(window.__stateGuard && window.__stateGuard.last)).then((s) => String(s).slice(0, 300)));
+await old.close();
+await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
+const made = await slabIds(newDataset, 'Z9');
+check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));
+await newDataset.close();
 await done();

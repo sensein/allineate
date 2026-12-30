@@ -7,6 +7,7 @@ import { retired, tinyModels, withTiny } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { WEIGHTS_HOST } from '../../scripts/weights_route.mjs';
 import { packedHash } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, SHOTS = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const base = path.resolve(ROOT);
@@ -100,7 +101,7 @@ check('no model in the link: none is chosen, and the menu lists them', r.model =
 // a link that is not what a link should be (#356): the page opens, says what could not be read, and works; the rest of the link is used
 {
   const A = 'the state of its viewer is nested too deeply (more than 100 levels)', ui = { sub: 'MITU01', stain: 'YO', sample: '90' }, deep = '['.repeat(20000) + ']'.repeat(20000);
-  const image = { type: 'image', name: 'mine', source: `precomputed://http://127.0.0.1:${PORT}/virtual/slab/${JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90').zarr}` };
+  const image = { type: 'image', name: 'mine', source: `precomputed://http://127.0.0.1:${PORT}/virtual/slab/${ROWS.find((a) => a.stain === 'YO' && a.sub === 'MITU01' && a.sample === '90').zarr}` };
   const bad = {
     'text that was cut off': ['{"v":1,"ui":', 'The link could not be read: it is not complete, or not a link of this page.'],
     'no view at all': ['[7]', 'The link could not be read: it does not hold a view.'],
