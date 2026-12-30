@@ -84,8 +84,8 @@
       "ng": {
         "dimensions": { "x": [4.39701e-7, "m"], "y": [4.39701e-7, "m"], "z": [1, ""] },
         "displayDimensions": ["x", "y"],
-        "position": [32295, 47248, 0.5],
-        "crossSectionScale": 34,
+        "position": [53096, 36936, 0.5],
+        "crossSectionScale": 120,
         "projectionScale": 1024,
         "layers": [
           {

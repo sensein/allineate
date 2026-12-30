@@ -452,6 +452,8 @@ body[data-hw-list="thumbs"] .hw-ex-card[aria-current] .hw-ex-cap { color:var(--a
 .hw-ex-dl { grid-template-columns:auto 1fr; margin-top:4px; }
 #hw-ex-info > dl { margin-top:2px; } #hw-ex-info .run, #hw-ex-meta:not(:empty) + #hw-ex-info .same { display:none; }
 .hw-ex-next { margin-top:12px; }
+/* over images that are open on each other, when all of them are off (layer-list.ts) */
+#hw-alloff { position:absolute; z-index:4; left:50%; top:50%; transform:translate(-50%,-50%); margin:0; padding:8px 12px; border-radius:6px; background:#000c; color:#eef0f2; font-size:14px; pointer-events:none; } #hw-alloff[hidden], body.hw-align3d #hw-alloff { display:none; }
 /* over the stack of all slabs: the slab at the cross, and the way to it and back (compare/stack-chip.ts) */
 #hw-stackchip { position:absolute; z-index:6; left:50%; bottom:44px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; max-width:calc(100% - 380px); padding:6px 10px; border-radius:6px; background:#000c; color:#eef0f2; font-size:13px; } #hw-stackchip button { flex:none; width:auto; margin:0; padding:4px 9px; white-space:nowrap; color:#eef0f2; background:#2d3136; border-color:#59616a; }
 #hw-stackchip.one { left:auto; right:72px; bottom:8px; transform:none; padding:0; background:none; }   /* over one slab: beside Fit, not in the way of the image */

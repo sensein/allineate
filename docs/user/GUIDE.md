@@ -415,7 +415,7 @@ image is an outline in the others.](img/compare-images.jpg)
   section when you flip. **Outlines of other images** turns this off.
 
 **Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
-says "placed by its file". The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
+says "placed by its file", or "placed by its dataset" when only other files there name it. The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
 says "not aligned". Press
 **Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
 

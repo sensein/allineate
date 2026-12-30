@@ -2,7 +2,7 @@
 // project files name it.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { VolumeInfo } from '@allineate/core';
+import { laidText, type VolumeInfo } from '@allineate/core';
 import { inOrder } from '../src/arrange.js';
 import { bidsProperties, inheritedFrom, sideFile } from '../src/bids.js';
 import { API, assetOf, blobUrl, cutPath, DandiCollection, dandisetInfo, openTarget, parseTarget, type Get } from '../src/dandi.js';
@@ -365,7 +365,12 @@ describe('facts beside the archive', () => {
       dandi: { asset: '', dandiset, version: 'draft', path },
     });
     const v = (first: string, ...b: [string, string, string?][]) =>
-      ({ files: [f(first)], beside: b.map(([p, how, d]) => ({ file: f(p, d), how })) }) as unknown as Parameters<typeof inKnownSpace>[1];
+      ({
+        name: 'n',
+        notes: ['x'],
+        files: [f(first)],
+        beside: b.map(([p, how, d]) => ({ file: f(p, d), how, voxel: [1, 1, 1] })),
+      }) as unknown as Parameters<typeof inKnownSpace>[1];
     const how = (x: ReturnType<typeof v>) => inKnownSpace(k, x).beside!.map((b) => [b.how, b.space]);
     expect(how(v('a', ['b', 'own'], ['c', 'own'], ['b', 'center'], ['b', 'own', '000026']))).toEqual([
       ['space', 'MRI of this brain'],
@@ -374,6 +379,14 @@ describe('facts beside the archive', () => {
       ['own', undefined],
     ]);
     expect(how(v('c', ['b', 'own']))).toEqual([['own', undefined]]);
+    // the line that the reader wrote is said anew, so that the page does not say two things
+    const read = v('a', ['b', 'own']);
+    const line = laidText(read.beside, 'n');
+    expect(line).toMatch(/not an alignment/);
+    expect(inKnownSpace(k, { ...read, notes: [line, 'x'] }).notes).toEqual([
+      'The images are placed by the space "MRI of this brain", which other files of their dataset name. Look whether they fit: the page does not check it.',
+      'x',
+    ]);
     // together they can have a name, but only when no other image is among them
     const named = readKnown({ spaces: [{ name: 's', title: 'Slabs on MRI', dandiset: '000108', files: ['a', 'b'] }] });
     expect(inKnownSpace(named, v('a', ['b', 'own'])).title).toBe('Slabs on MRI');

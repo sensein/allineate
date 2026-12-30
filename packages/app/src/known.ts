@@ -1,6 +1,6 @@
 // Facts about images of the archive that their own files do not say (issue #269): packages/app/site/open-data.json, a small file of data. Today it
 // holds pixel sizes that were measured. Also the examples of the dialog. The code names no dataset. Pure; the file is checked when read.
-import type { FileRef, VolumeInfo } from '@allineate/core';
+import { laidText, type FileRef, type VolumeInfo } from '@allineate/core';
 
 export interface Known {
   examples: { name: string; open: string }[];
@@ -40,12 +40,21 @@ export function readKnown(x: unknown): Known {
   };
 }
 /** Images that lie where the numbers in their files say: known to be in the space of the first one, or not. */
-export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside' | 'title'>>(k: Known, v: V): V {
+export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside' | 'title' | 'name' | 'notes'>>(k: Known, v: V): V {
   const of = (f?: FileRef) => k.spaces.find((s) => f?.dandi && s.files.has(`${f.dandi.dandiset}/${f.dandi.path}`));
   const mine = v.beside && of(v.files[0]);
   if (!mine) return v;
-  const beside = v.beside!.map((b) => (b.how === 'own' && of(b.file) === mine ? { ...b, how: 'space' as const, space: mine.name } : b));
-  return { ...v, beside, ...(mine.title && v.beside!.every((b) => of(b.file) === mine) ? { title: mine.title } : {}) };
+  const beside = v.beside!.map((b) =>
+    b.how === 'own' && of(b.file) === mine ? { ...b, how: 'space' as const, space: mine.name, toldBeside: true as const } : b,
+  );
+  // the reader wrote its line about the places before this was known
+  const [old, now] = [laidText(v.beside, v.name), laidText(beside, v.name)];
+  return {
+    ...v,
+    beside,
+    notes: v.notes.map((t) => (t === old ? now : t)),
+    ...(mine.title && v.beside!.every((b) => of(b.file) === mine) ? { title: mine.title } : {}),
+  };
 }
 
 /** The pixel size known for these images: um (down, across) of the image as shown, or why the known sizes do not give one for all. */

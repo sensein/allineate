@@ -29,6 +29,8 @@ export interface LayerItem {
   hand?: true;
   /** for an image beside the first one: what says where it lies */
   how?: BesideImage['how'];
+  /** true: other files of the dataset say it, those of the images do not */
+  toldBeside?: true;
   /** the first layer of an image beside the first one: which of them it is */
   beside?: number;
 }
@@ -49,6 +51,7 @@ export function besideLayers(v: Shown): LayerItem[] {
     hand = false,
     beside = -1,
     how?: BesideImage['how'],
+    toldBeside?: true,
   ): LayerItem[] =>
     (x.apart ? x.channels : x.channels.slice(0, 1)).map((c, i) => ({
       id: x.apart ? `${zarr}:${i}` : zarr,
@@ -59,11 +62,22 @@ export function besideLayers(v: Shown): LayerItem[] {
       ...(hand ? { hand } : {}),
       ...(beside >= 0 && i === 0 ? { beside } : {}),
       ...(how ? { how } : {}),
+      ...(toldBeside ? { toldBeside } : {}),
     }));
   return [
     ...of(v, v.zarr?.[0]?.zarr ?? '', true, apartName),
     ...(v.beside ?? []).flatMap((b, i) =>
-      of(b, b.zarr.zarr, ['space', 'hand', 'scene'].includes(b.how), (c) => besideName(i, c), other(b), b.how === 'hand', i, b.how),
+      of(
+        b,
+        b.zarr.zarr,
+        ['space', 'hand', 'scene'].includes(b.how),
+        (c) => besideName(i, c),
+        other(b),
+        b.how === 'hand',
+        i,
+        b.how,
+        b.toldBeside,
+      ),
     ),
   ];
 }
@@ -177,6 +191,8 @@ export function installLayerList(o: LayerListOptions) {
   const places = h('div', { className: 'll-scene', hidden: true });
   const box = h('details', { open: true }, h('summary', {}, 'Images ', count), rows, places, note);
   o.root.replaceChildren(box);
+  const none = h('p', { id: 'hw-alloff', role: 'status', hidden: true }, 'All images are off. Press one of their names to see it.');
+  o.root.after(none);
   const made = new Map<string, { li: HTMLLIElement; on: HTMLInputElement; opacity: HTMLInputElement; bad: HTMLElement }>();
   /** reads the layers of the view; called again and again, it changes the page only when they changed */
   function refresh() {
@@ -194,6 +210,7 @@ export function installLayerList(o: LayerListOptions) {
     });
     // before the first of them is there, the view is still being built
     const up = now.some((q) => q.there);
+    none.hidden = !up || now.some((q) => q.there && q.on);
     const s = JSON.stringify(now);
     if (s === sig) return;
     sig = s;
@@ -235,6 +252,7 @@ export function installLayerList(o: LayerListOptions) {
       said = null;
       o.root.hidden = !items.length;
       sig = '';
+      none.hidden = true;
       made.clear();
       if (!v || !items.length) return void rows.replaceChildren();
       const names = namesOf(v, items, o.words);
@@ -266,7 +284,9 @@ export function installLayerList(o: LayerListOptions) {
                 : i.how === 'scene'
                   ? ['placed by the scene file', 'A scene file of the dataset says where it lies. The page does not check it']
                   : i.how === 'space'
-                    ? ['placed by its file', 'Both files name the same space. The page does not check it']
+                    ? i.toldBeside
+                      ? ['placed by its dataset', 'Other files of the dataset name one space for both. The page does not check it']
+                      : ['placed by its file', 'Both files name the same space. The page does not check it']
                     : null;
           const tool = (text: string, title: string, onclick: () => void) => h('button', { type: 'button', title, onclick }, text);
           const at = i.beside;
