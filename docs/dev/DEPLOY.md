@@ -229,7 +229,7 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   **Run workflow** (CI, branch `main`) makes a new one.
 
 **Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
-`assets.json`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
+`collections/`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
 own service worker, with scope `/allineate/pr-<n>/`. The production worker's scope `/allineate/` also covers the
 previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
