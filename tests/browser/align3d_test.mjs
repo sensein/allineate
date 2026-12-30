@@ -51,8 +51,8 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 async function fresh(at, more = {}) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, ...more }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `align3d_${name}.png`) }), said = (p) => p.textContent('#od-say');
-/** `on` as the last name: open on each other */
-async function pick(p, ...names) { const b = names.at(-1) === 'on' && names.pop() ? '#od-on' : '#od-open';
+/** `on` as the last name: open on each other; `beside`: side by side */
+async function pick(p, ...names) { const b = names.at(-1) === 'on' && names.pop() ? '#od-on' : names.at(-1) === 'beside' && names.pop() ? '#od-beside' : '#od-open';
   await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
   for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent(b); await p.click(b); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
 }

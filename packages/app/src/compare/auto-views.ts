@@ -58,6 +58,7 @@ export function installAutoAlign(o: {
     showScaleBar?: { value: boolean };
     uiControlVisibilityState?: Record<string, { value: boolean | undefined }>;
     layerManager: { managedLayers: readonly ManagedLayerLike[] };
+    state: { changed: { add(f: () => void): () => void } };
     layerSpecification: { subsets?: Iterable<{ layerManager: unknown }> };
     display: { updateFinished?: { add(f: () => void): () => void } };
     position: { value: Float32Array; restoreState(x: unknown): void };
@@ -81,6 +82,15 @@ export function installAutoAlign(o: {
   } | null = null;
   let heads: HTMLElement[] = [];
   let quiet: (() => void) | null = null;
+  let still: (() => void) | null = null;
+  let soon = 0;
+  /** what Display changes on a layer reaches its copies in the two views */
+  function follow(): void {
+    soon ||= window.setTimeout(() => {
+      soon = 0;
+      if (shown) core.refreshViews();
+    }, 60);
+  }
 
   /** one plane of an image, between 0 and 1 */
   async function read(
@@ -175,8 +185,14 @@ export function installAutoAlign(o: {
               ...l,
               name: copyOf(i, name),
               source,
+              // said in full: the layer in the view was green or magenta a moment ago
               ...(plain
-                ? {}
+                ? {
+                    visible: l.visible !== false,
+                    opacity: l.opacity ?? 0.5,
+                    blend: l.blend ?? 'default',
+                    shaderControls: l.shaderControls ?? {},
+                  }
                 : { visible: true, opacity: 1, blend: 'additive', shader: grayShader(1), ...tinted(l, side, side === 'own' ? now : info) }),
             } as LayerSpec,
           ];
@@ -237,6 +253,7 @@ export function installAutoAlign(o: {
     });
     place();
     quiet = viewer.display.updateFinished?.add(place) ?? null;
+    still = viewer.state.changed.add(follow);
   }
   function place(): void {
     const views = [...document.querySelectorAll<HTMLElement>('.neuroglancer-layer-group-viewer')];
@@ -253,6 +270,7 @@ export function installAutoAlign(o: {
     const { layout, bar, scale, at, zoom } = shown;
     shown = null;
     quiet?.();
+    still?.();
     heads.forEach((e) => e.remove());
     heads = [];
     document.body.classList.remove('al-auto-on');

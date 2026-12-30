@@ -191,7 +191,10 @@ Some datasets hold scene files: views in which their makers put several images t
 
 ##### Align them automatically
 
-**Align automatically** in the list lets software lay an image on the first one. The tool **Align two images** under **Run** does the same.
+**Align two images** lets software lay one open image on another. The button is under the image, or over the views, however the images are
+shown: on each other, one after the other, or side by side. Choose which image stays, which one moves, and **Align automatically** or
+**By hand…**. The tool **Align two images** under **Run** has the same list of images. **Align automatically** in the list of images on each
+other does the same for that image. On a slab the button says why its images cannot be aligned.
 
 1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
    most that it moves one, and 25 degrees the most that it turns one.
@@ -199,7 +202,11 @@ Some datasets hold scene files: views in which their makers put several images t
 3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Zoom and move
    to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
    Drawing, shapes, and Save wait until then.
-4. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
+4. **Adjust** with the name of an image opens **Display** for it: black point, white point, gamma, and Auto. **Own colors** shows both images in
+   their own colors, one over the other.
+5. Images that were side by side or one after the other are opened on each other for this. **Back to side by side** or **Back to the stack**
+   returns, with the fit that you kept. There an image is only turned, moved, and sized as a whole. The page says how much that changes.
+6. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
    can really differ that much, or the fit can be wrong. The 5 % is a choice, not a measured limit.
 
 The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
