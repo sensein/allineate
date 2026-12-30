@@ -236,5 +236,5 @@ export function readAlign(x: unknown): PlaneAlign | undefined {
   if (set === null || !Number.isInteger(set) || px === null || py === null || m.length !== 4) return undefined;
   const [a, b, c, d] = m as [number, number, number, number];
   if (Math.abs(a * d - b * c) < 1e-4) return undefined; // flat, or next to nothing
-  return { set, m: [a, b, c, d], x: px, y: py, how: o.how === 'outline' || o.how === 'file' ? o.how : 'hand' };
+  return { set, m: [a, b, c, d], x: px, y: py, how: o.how === 'outline' || o.how === 'file' || o.how === 'software' ? o.how : 'hand' };
 }

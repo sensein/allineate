@@ -623,7 +623,7 @@ spreads the sink rules together with the code-from-strings rules. Build elements
 
 **Undefined names (issue #256).** The page sources also get `no-undef`, in the same entry, with the globals of where each
 file runs, from the `globals` package. A page source gets a page's. The worker entries are the runtime's module worker
-(`packages/app/site/runtime-worker.js`), the file reader's (`packages/app/site/reader-worker.js`), the chunk unpacker's (`packages/app/site/unpack-worker.js`,
+(`packages/app/site/runtime-worker.js`), the one that aligns two images (`packages/app/site/register-worker.js`), the file reader's (`packages/app/site/reader-worker.js`), the chunk unpacker's (`packages/app/site/unpack-worker.js`,
 itself a page source, which gets a worker's) and the service worker (`packages/app/site/sw.js`, which imports no page source). A
 module that an entry imports, directly or through other modules, gets only the names a page and that worker both have
 (no `document`, no `window`, no `importScripts`). `eslint.config.js` follows the imports and turns the missing names off

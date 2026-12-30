@@ -40,6 +40,7 @@ const seen = {};
 for (const [name, open] of Object.entries(IMAGES)) {
   const p = await open(); await ready(p); await sleep(2500);
   check(`${name}: the panel is closed at first, and its button is there`, await p.isVisible('#hw-display') && !(await p.isVisible('#hw-display-pop')));
+  check(`${name}: "Align two images" is there for a stack only`, await p.isVisible('#two-open') === (name === 'color stack'));
   const lists = [], places = [], titles = [];
   for (const m of MODES) {
     if (await p.evaluate(() => window.__modes.mode) !== m) await p.evaluate((x) => window.__modes.setMode(x), m); await sleep(1200); await D.open(p); await sleep(500); titles.push(await title(p)); await D.more(p); await sleep(600); titles.push(await title(p)); await p.evaluate(() => { document.getElementById('ci-more').open = false; });

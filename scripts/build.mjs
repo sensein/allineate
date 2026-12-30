@@ -42,6 +42,7 @@ const MODULES = {
   'packages/app/src/image.ts': 'packages/app/site/image.js',
   'packages/app/src/open-data.ts': 'packages/app/site/open-data.js',
   'packages/readers/src/worker.ts': 'packages/app/site/reader-worker.js',
+  'packages/core/src/register/worker.ts': 'packages/app/site/register-worker.js',
   'packages/app/src/regions/index.ts': 'packages/app/site/regions.js',
   'packages/app/src/warnings.ts': 'packages/app/site/warnings.js',
   'packages/app/src/compare/index.ts': 'packages/app/site/views.js',

@@ -50,9 +50,10 @@ import {
   type ViewSpec,
 } from './arrangement.js';
 import { placedOf } from '../image-spec.js';
+import { planeName } from './open-images.js';
 import { movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match, type Side } from './match.js';
 import { outlineOf, roughFit } from './rough.js';
-import { nextStain, pickViews, relation, RELATION_TEXT, sameSection, sectionsOf, stainsAhead, tellApart, type Placed } from './together.js';
+import { nextStain, pickViews, relation, RELATION_TEXT, sameSection, sectionsOf, stainsAhead, type Placed } from './together.js';
 
 export interface OutlineLike {
   id: string;
@@ -175,6 +176,12 @@ const FLIP_SAY = 250;
 const AHEAD_AFTER = 120;
 const AHEAD_MAX = 3;
 const APART = 'not aligned: linked by center and size';
+const LAID_TEXT: Readonly<Record<PlaneAlign['how'], string>> = {
+  outline: 'roughly aligned by outline',
+  software: 'fitted by software, not checked',
+  file: 'placed by its file',
+  hand: 'aligned by hand',
+};
 /** where nothing is placed, a drag starts here */
 const DRAG = 4;
 /** a press this near to a point takes it */
@@ -514,29 +521,7 @@ export function installViews(o: ViewsOptions) {
     const back = invert({ ...toView(planes()[views[i]!.plane]?.align, placeNow(views[i]!), [0, 0]), x: 0, y: 0 });
     return apply(back, [dx, dy]);
   }
-  /** what an image is called beside the others of its section: its stain, and what tells it from another one with the same stain */
-  const stain = (i: number): string => {
-    const p = planes()[i];
-    const twins = sameSection(placed_(), i).filter((k) => planes()[k]?.contrast === p?.contrast);
-    const file = p?.name ?? `Image ${i + 1}`;
-    if (!p?.contrast) return file;
-    return twins.length > 1
-      ? `${p.contrast} (${
-          tellApart(
-            file,
-            twins.map((k) => planes()[k]?.name ?? ''),
-          ) || file
-        })`
-      : p.contrast;
-  };
-  const name = (i: number): string => {
-    const p = planes()[i];
-    // without a stain, the file tells the images of a section apart
-    const what = p?.contrast || sameSection(placed_(), i).length > 1 ? stain(i) : '';
-    const who = new Set(placed_().map((q) => q.subject)).size > 1 ? placed_()[i]?.subject : undefined;
-    const parts = [who ?? '', p?.section !== undefined ? `Section ${p.section}` : '', what].filter(Boolean);
-    return parts.length ? parts.join(' · ') : (p?.name ?? `Image ${i + 1}`);
-  };
+  const name = (i: number): string => planeName(planes(), placed_(), i);
   /** where a view is on the page, for a person */
   function where(i: number): string {
     const r = panels.map((p) => p.panel.element.getBoundingClientRect());
@@ -555,7 +540,8 @@ export function installViews(o: ViewsOptions) {
   /** how images that lie on each other came there: the least sure way counts, and the files only where nobody changed it */
   const laidHow = (of: readonly number[]): PlaneAlign['how'] => {
     const all = of.map((k) => aligns()[k]?.how);
-    return all.includes('outline') ? 'outline' : all.every((x) => x === 'file') ? 'file' : 'hand';
+    const least = (['outline', 'software'] as const).find((x) => all.includes(x));
+    return least ?? (all.every((x) => x === 'file') ? 'file' : 'hand');
   };
   /** what is known about the image of view `i`, beside the first view's */
   function status(i: number): { text: string; warn: boolean }[] {
@@ -564,10 +550,7 @@ export function installViews(o: ViewsOptions) {
     const laid = (a: number, b: number) => {
       const on = laidTogether(aligns(), a, b);
       const how = laidHow([a, b]);
-      return {
-        text: on ? { outline: 'roughly aligned by outline', file: 'placed by its file', hand: 'aligned by hand' }[how] : APART,
-        warn: how === 'outline' || !on,
-      };
+      return { text: on ? LAID_TEXT[how] : APART, warn: how === 'outline' || how === 'software' || !on };
     };
     if (matching(i)) {
       const rough = laid(views[align!.view]!.plane, views[align!.on]!.plane);

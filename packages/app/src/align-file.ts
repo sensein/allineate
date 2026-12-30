@@ -42,6 +42,7 @@ export function alignFile(
     name,
     axes: axes.map((k) => ({ name: 'zyx'[k]!, type: 'space', ...(known(x) ? { unit: 'micrometer' } : {}) })),
   });
+  const auto = b.hand.by === 'software';
   const [a, c] = [
     { path: b.name, name: own.space },
     { path: v.name, name: first.space },
@@ -53,18 +54,23 @@ export function alignFile(
         { path: a.path, ...system(b, a.name, from) },
         { path: c.path, ...system(v, c.name, to) },
       ],
-      coordinateTransformations: [{ type: 'affine', name: 'aligned by hand', input: a, output: c, affine }],
+      coordinateTransformations: [{ type: 'affine', name: auto ? 'fitted by software' : 'aligned by hand', input: a, output: c, affine }],
     },
     allineate: {
       note:
-        'Aligned by hand from pairs of places. Nobody else checked it. Lengths are in micrometers where a unit is given, ' +
+        (auto
+          ? 'Fitted by software, not checked. Method of FireANTs (Jena, Chaudhari, Gee, Nat Commun 2026, doi 10.1038/s41467-026-72508-3), affine in ' +
+            'one plane. The points are the corners of the image. '
+          : 'Aligned by hand from pairs of places. Nobody else checked it. ') +
+        'Lengths are in micrometers where a unit is given, ' +
         'also when the file of an image states its coordinate system in another unit. ' +
         'Places are z, y, x in voxels; voxel 0 covers 0 to 1.',
       images: { input: source(b.file), output: source(v.files[0]!) },
       fit: { rigid: 'turned and moved', similar: 'turned, moved and stretched alike in all directions', affine: 'affine' }[b.hand.kind],
       ...(b.hand.mirror ? { mirrored: true } : {}),
-      points: b.hand.points.map(([p, q], k) => ({ input: p, output: q, off: +fit.off[k]!.toPrecision(4) })),
-      off: { rms: +fit.rms.toPrecision(4), unit: fit.um ? 'micrometer' : 'voxel', pairsBeyondNeeded: fit.spare },
+      points: b.hand.points.map(([p, q], k) => ({ input: p, output: q, ...(auto ? {} : { off: +fit.off[k]!.toPrecision(4) }) })),
+      // the corners fit by the way they were made: how far they are off says nothing
+      ...(auto ? {} : { off: { rms: +fit.rms.toPrecision(4), unit: fit.um ? 'micrometer' : 'voxel', pairsBeyondNeeded: fit.spare } }),
     },
   };
 }
