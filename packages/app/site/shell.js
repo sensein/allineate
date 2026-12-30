@@ -419,13 +419,13 @@ const alignRun = {
   run: (stays, moves, told) => alignTwo(stays, moves, 'software', (p) => told(p.step === 'read' ? p : { step: 'align', done: p.done, total: 1 })).then((r) => (r.stopped || r.error ? r : { lines: r.no ? [`${r.no} Nothing was changed.`, ...r.say] : ['Fitted by software, not checked. Compare before and after beside this panel, then keep it or drop it.', ...r.say] })),
   stop: () => { if (autoOn) autoOn.end(); },
 };
-const twoSlot = document.createElement('span');                                  // its place in the line over a slab
+const twoSlot = document.createElement('span'); twoSlot.id = 'two-slot';          // its place on a slab: beside Display, where the bar over the views has no room for it
 let twoBar = null;
-/** the button stands under an opened image, and over a slab */
+/** the button stands under an opened image, and beside Display on a slab */
 function refreshTwo() {
   if (!layerNames || !current) return;
   twoBar ||= layerNames.installAlignTwo({ images: openOnes, first: firstOnes, back: () => (cameFrom && cameFrom.pair === current ? cameFrom.text : ''), goBack: () => void goBack(), start: async (stays, moves, how) => (await alignTwo(stays, moves, how)).error || '' });
-  const into = current.image ? $('planebar') : twoSlot; if (twoBar.element.parentElement !== into) into.append(twoBar.element); twoBar.refresh();
+  if (!twoSlot.isConnected && $('hw-fl')) $('hw-fl').append(twoSlot); const into = current.image ? $('planebar') : twoSlot; if (twoBar.element.parentElement !== into) into.append(twoBar.element); twoBar.element.hidden = !!current.image && openOnes().images.length < 2; twoBar.refresh();   // one image: nothing to align, and its bar stays one row
 }
 const byHand = {
   async start(i, names) { const bar = await alignTools(), { besideLayers } = await import('./open-data.js'), c = current; if (!c || !c.image || !c.image.beside) return; if (autoOn) autoOn.end();
@@ -546,7 +546,7 @@ function fitResults(h) {
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-const setBar = installSetBar({ bar: $('setbar'), more: twoSlot, has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set && h && h.sets && h.sets.on && h.sets.colored() ? inColors(set) : set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { setBar.refresh(); if (isSlab(current)) void layerNamed().then(refreshTwo); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.updatePlane(); } }

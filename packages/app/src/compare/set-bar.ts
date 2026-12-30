@@ -31,8 +31,6 @@ export { readLooks } from './picture-look.js';
 
 export interface SetBarOptions {
   bar: HTMLElement;
-  /** what else stands at its end */
-  more?: HTMLElement;
   /** what the slab on screen has, and the stain it was opened with; null: no slab, or a mode without sets */
   has(): (Has & { first: string }) | null;
   views(): SetViewsApi | null;
@@ -176,7 +174,6 @@ export function installSetBar(o: SetBarOptions) {
         : []),
       h('span', { id: 'set-note', role: 'status' }, text),
       ...(text ? [button('OK', 'set-ok', 'Hide this note', () => say(''))] : []),
-      ...(o.more ? [o.more] : []),
     );
   }
   /** F and Shift+F step, Enter enlarges, Escape goes back; also bound inside the Neuroglancer page */

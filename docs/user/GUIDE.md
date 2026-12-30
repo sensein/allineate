@@ -191,7 +191,7 @@ Some datasets hold scene files: views in which their makers put several images t
 
 ##### Align them automatically
 
-**Align two images** lets software lay one open image on another. The button is under the image, or over the views, however the images are
+**Align two images** lets software lay one open image on another. The button is under the image, or beside **Display** on a slab, however the images are
 shown: on each other, one after the other, or side by side. Choose which image stays, which one moves, and **Align automatically** or
 **By hand…**. The tool **Align two images** under **Run** has the same list of images. **Align automatically** in the list of images on each
 other does the same for that image. On a slab the button says why its images cannot be aligned.
