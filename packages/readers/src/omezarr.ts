@@ -19,6 +19,8 @@ import {
   type BesideImage,
   type DataType,
   type FileRef,
+  type Layable,
+  type PlaneAlign,
   type PlaneInfo,
   type StatedPlace,
   type VolumeInfo,
@@ -662,10 +664,17 @@ export async function openOmeZarrs(
   const many = all.length > ZARR_LIMITS.layers;
   const common = share(layable);
   const apart = how === 'apart' && alike;
+  const placed = apart ? flatPlaces(layable) : null;
   if (apart || (!how && alike && (many || !common))) {
     const z = await stackOf(files, all, id);
     // a link or a project opens them the same way
     if (apart && common) z.opened.info.options = { apart: true };
+    // side by side, too, an image lies where its file says
+    const { info } = z.opened;
+    if (placed) {
+      info.planes = info.planes!.map((p, i) => ({ ...p, ...(placed[i] ? { align: placed[i] } : {}) }));
+      if (placed.every(Boolean)) info.notes = info.notes.filter((t) => t !== ELSEWHERE);
+    }
     const pair = commonSpace(layable);
     if (pair && !apart)
       z.opened.info.notes.push(`${pair.n} of these images name the space "${pair.space}". Open only these to see them on each other.`);
@@ -779,6 +788,34 @@ export async function openOmeZarrs(
         .join(' ');
     },
   };
+}
+/**
+ * Where slides lie on the first one that names a space with another slide, in the plane that the views of a stack share (um). Undefined: no space
+ * is shared, a pixel size is missing, or the file tilts the slide. Null: that holds for all.
+ */
+export function flatPlaces(all: readonly Layable[]): (PlaneAlign | undefined)[] | null {
+  const pair = commonSpace(all);
+  const first = all.findIndex((q) => q.places.some((p) => p.space === pair?.space));
+  if (!pair || first < 0) return null;
+  const [, vy, vx] = all[first]!.voxel;
+  if (vy === null || vx === null) return null;
+  const { laid } = layTogether(all, first);
+  const out = all.map((q, i): PlaneAlign | undefined => {
+    const [, h, w] = q.size;
+    const [, py, px] = q.voxel;
+    const { matrix, how, space } = laid[i]!;
+    const [z, y, x] = matrix as [number[], number[], number[]];
+    if (i !== first && (how !== 'space' || space !== pair.space)) return undefined;
+    if (py === null || px === null || Math.abs(z[1]!) * h + Math.abs(z[2]!) * w > 1e-3) return undefined;
+    return {
+      set: 1,
+      m: [(x[2]! * vx) / px, (y[2]! * vy) / px, (x[1]! * vx) / py, (y[1]! * vy) / py],
+      x: vx * ((x[2]! * w + x[1]! * h + x[0]!) / 2 + x[3]! - all[first]!.size[2] / 2),
+      y: vy * ((y[2]! * w + y[1]! * h + y[0]!) / 2 + y[3]! - all[first]!.size[1] / 2),
+      how: 'file',
+    };
+  });
+  return out.filter(Boolean).length > 1 ? out : null;
 }
 /** One image, or slides of one kind as a stack. */
 async function stackOf(files: readonly FileRef[], all: readonly One[], id: (text: string) => Promise<string>): Promise<OpenedZarr> {
