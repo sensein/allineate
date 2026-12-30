@@ -29,6 +29,17 @@
   "url": "nifti://https://dandiarchive.s3.amazonaws.com/blobs/3ce/8d9/3ce8d9e7-fdbe-422b-a4d4-d3bf94fac0b9",
   "bytes": 9454637,
   "axes": "xyz",
+  "shape": [
+   192,
+   320,
+   256
+  ],
+  "voxel_um": [
+   250.0,
+   250.0,
+   250.0
+  ],
+  "dandiset": "001372",
   "origin_um": {
    "x": -32000.0,
    "y": -30125.0,

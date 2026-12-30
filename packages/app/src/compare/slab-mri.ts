@@ -139,8 +139,17 @@ export interface Beside {
   /** of a photo: its file in the archive */
   asset?: string;
   /** what the page reads it from, once it is open here: then a person can draw on it. `from`: what says where it lies. `pixels`: its size is not known, its
-   *  voxels of 1 um stand for pixels */
-  drawOn?: { src: { ids: string[]; virtual: boolean; seams: boolean }; from: string; pixels?: boolean; cut?: CutImage };
+   *  voxels of 1 um stand for pixels. `file` and `transform`: of another image of the piece, what its file says and where it lies on the first one; its layer
+   *  has the dimensions of its file, so the transform of x, y and z is stated apart. `own`: what the first image is called among them */
+  drawOn?: {
+    src: { ids: string[]; virtual: boolean; seams: boolean };
+    from: string;
+    pixels?: boolean;
+    cut?: CutImage;
+    file?: VolumeInfo;
+    own?: string;
+    transform?: { outputDimensions: Record<string, [number, string]>; matrix: number[][] };
+  };
   /** how much of it has come (0 to 1), while it loads */
   part?: () => number | undefined;
   /** what it is and how sure its place is */
@@ -246,19 +255,24 @@ export function placeOf(p: SlabPlaces, at: SlabGrid): Affine | null {
 /** what the page needs so that a person can draw on the MRI: null when it is not in the archive, or its grid is not known */
 function drawOnMri(p: SlabPlaces, place: Affine, by: string, at: SlabGrid): Beside['drawOn'] | null {
   const { url, origin_um: o, shape, voxel_um: size, dandiset } = p.mri;
-  const id = /\/zarr\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\//.exec(url)?.[1];
+  // an OME-Zarr, or a NIfTI file of the archive
+  const id = /\/(?:zarr|blobs\/[0-9a-f]{3}\/[0-9a-f]{3})\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:[/|]|$)/.exec(url)?.[1];
   if (!id || !shape || !size) return null;
-  const { outputDimensions: dims, matrix } = sourceTransform(place, 'xyz', { x: 0, y: 0, z: 0 }, at);
+  const t = sourceTransform(place, 'xyz', { x: 0, y: 0, z: 0 }, at);
+  const { matrix } = t;
+  const dims = at.flat ? withoutDepth(t).outputDimensions : t.outputDimensions;
+  // a label document has the middle of the first voxel; the list has its edge for a NIfTI, which the viewer counts from there
+  const half = url.startsWith('nifti://') ? size.map((s) => s / 2) : [0, 0, 0];
   const rows = matrix.map((r, i) => [...r.slice(0, 3).map((v) => v / at.sp[2 - i]!), r[3]]) as unknown as Affine;
   const volume = {
     shape,
     voxel_size_um: size,
-    origin_um: [o.z, o.y, o.x],
+    origin_um: [o.z + half[0]!, o.y + half[1]!, o.x + half[2]!],
     level: 0 as const,
     ...(dandiset ? { dandiset } : {}),
     asset: id,
   };
-  const from = `slab-places.json, ${by}${at.corrected ? ', corrected places' : ''}`;
+  const from = `${p.piece ?? 'slab'}-places.json, ${by}${at.corrected ? ', corrected places' : ''}`;
   return { src: { ids: [id], virtual: false, seams: false }, from, cut: { rows, dims, volume } };
 }
 

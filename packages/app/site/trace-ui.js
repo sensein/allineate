@@ -20,7 +20,7 @@
 //              re-import as label-schema JSON (docs/labels/SCHEMA.md; provenance source=human, tool=allineate.trace).
 import { TraceStore, renderBox, shapeEdit, changedVoxels, viewportToDisplay, displayToGlobal, planeAxis, pathToPlane, constantAxis, planeSlab, inPlaneAxes, AXIS_INDEX, outlineSkipReason, taskBounds, countLabels,
   isClosedKind, minVertices, endsAtStart, simplifyClosed, listLabel, shapeId, roundVertices, simplifyOpen, draftKey, shapeMeta, shapeFromMeta, axisIndices, outlinePoints,
-  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, BESIDE_ROLES, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet, fitRuns, freeRuns, boxOfRuns, StoredChunks, tooMuch, cellsName, CELL_CHUNKS, MAX_CELL_BYTES } from './trace.js';
+  inSlab, displayToViewport, shapeGlobal, globalToPlane, nearestVertex, nearestEdge, pointInPolygon, polygonArea, holdsVoxelCentre, applyShapeOp, sanitizeLabel, shapeColor, shapeName, shapeNumber, shapeCentre, besideVolume, isBesideRole, planeOfCut, onCut, placesOf, verticesOf, tiltedBox, readPlane, factorAt, rescaleLabels, countTilted, mergedSets, MERGED, NEW, peopleNames, personSet, fitRuns, freeRuns, boxOfRuns, StoredChunks, tooMuch, cellsName, CELL_CHUNKS, MAX_CELL_BYTES } from './trace.js';
 import { ShapeNumbers, labelKey } from './labels.js';
 import { placeTags } from './tags.js';
 import { madeOn as replacedBy } from './zarr.js';
@@ -222,7 +222,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const fromView = (b, x, y, of) => { const [[a, c, e], [d, f, h]] = lies(b, of).m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
   /** the image beside the first one that a panel shows, when it can be drawn on */
   const sideOf = (panel) => { const id = panel && imageIn(panel.element), b = id && besides.get(id); return b && b.standing ? b : null; };
-  const nameOfRole = (role) => (role === 'mri' ? 'MRI' : role), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : rangeOnly(s) ? `on planes ${s.axis} ${planesOf(s).join(' to ')}` : `on plane ${s.axis} ${planeOf(s)}`);
+  let mriName = 'MRI';   // the reference cut in the plane of the image: the MRI of a slab, the template of a section
+  let firstName = 'stain';   // the first image, in the words of the others: the images of a section have names (DF)
+  const nameOfRole = (role) => (role === 'mri' ? mriName : role.replace(/^image-/, '')), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : rangeOnly(s) ? `on planes ${s.axis} ${planesOf(s).join(' to ')}` : `on plane ${s.axis} ${planeOf(s)}`);
   /** how the picture was shown as a shape was drawn on it: a record only (nothing is worked out from it) */
   const shownAs = (b) => ({ beside: { asset: grid.asset, ...(b.cut ? { x_y_z_from_um: b.place ? b.place.cut : null } : { x_y_from_pixel: b.place ? b.place.m : null }), ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
 
@@ -357,12 +359,13 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const all = s.closed ? [...s.vertices, s.vertices[0]] : s.vertices;           // cut: in a link, places in the picture (um); in a view, where they are there
     return { type: 'polyline', id: 'trace-' + s.id, points: b.cut ? (names.length > 2 ? all.map((v) => [...onIt(b, v, s), 0]) : s.plane ? placesOf(s.plane, all) : all.map((v) => { const at = { [s.axis]: s.index }, { voxel_size_um: vs, origin_um: o } = b.volume; inPlaneAxes(s.axis).forEach((k, i) => { at[k] = v[i]; }); return ['x', 'y', 'z'].map((k) => o[AXIS_INDEX[k]] + at[k] * vs[AXIS_INDEX[k]]); })) : outlinePoints(s, ['x', 'y'], b.off, b.f, () => 0).map((p) => names.map((k, i) => p[i] ?? 0)), description: JSON.stringify(m), props: [-1, 0, 0, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
+  const fillSource = (b, url) => (b.zarr ? segSource(url, [0, 0, 0], 0, { file: true }) : url);
   /** what a view draws over the picture `asset`: the fill of its shapes and their outlines; null: it cannot be drawn on. Only for the views (viewLayers of the
    *  viewer core), so no link or list has it */
   function sideLayers(asset) {
     const b = besides.get(asset); if (!b || !b.standing) return null; const edits = editsOn(asset), z = b.cut && depth(), drawn = edits.filter((e) => drawable(e) && (!b.cut || near(b, e.shape, z))), tasks = new Set(inSets(edits.filter((e) => e.data.length)).map((e) => e.task)), rev = `${nonce}${store.rev}.${hideRev}`;
     const line = drawn.length ? [{ type: 'annotation', name: ON_VIEW + b.role, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS, source: { url: 'local://annotations', transform: viewTransform(b) }, annotations: drawn.map((e) => sideAnnotation(e, b, ['x', 'y', 'z'])) }] : [];
-    return [...[...tasks].filter((t) => TRACE_TASKS[listOf(t)] && !unseen(t, [])).map((t) => ({ type: 'segmentation', name: `view: fill on ${b.role}, ${t}`, source: { url: segUrl({ kind: 'trace', task: t, doc, level: 0, src: b.src }, rev), transform: b.at }, selectedAlpha: fillAlpha(), notSelectedAlpha: 0,
+    return [...[...tasks].filter((t) => TRACE_TASKS[listOf(t)] && !unseen(t, [])).map((t) => ({ type: 'segmentation', name: `view: fill on ${b.role}, ${t}`, source: { url: fillSource(b, segUrl({ kind: 'trace', task: t, doc, level: 0, src: b.src }, rev)), transform: b.at }, selectedAlpha: fillAlpha(), notSelectedAlpha: 0,
       segmentColors: Object.fromEntries(TRACE_TASKS[listOf(t)].map((c) => [c, colorOfLabel(listLabel(listOf(t), c, className(c))) || COLORS[c]])) })), ...line];
   }
   const hasLoaded = () => editsOn().some((e) => e.loaded);
@@ -765,9 +768,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   // ---- the shapes of one image on the others (#461): a dashed line about where they lie, never a fill, as no alignment is exact. A layer of the page over each
   // panel, for this view only: no link and no file has it, and nothing can be changed there. A shape on the photo shows on all planes: its depth is not known.
   // One on the MRI, or on a stain, shows where the view passes through its own plane
-  const nameOfImage = (s) => (s.on ? nameOfRole(besides.get(s.on).role) : 'stain'), noDepth = (s) => !!s.on && !besides.get(s.on).cut;
+  const nameOfImage = (s) => (s.on ? nameOfRole(besides.get(s.on).role) : firstName), noDepth = (s) => !!s.on && besides.get(s.on).role === 'photo';
   /** the image as the names on the outlines have it: the stain by its letters */
-  const shortImage = (s) => (s.on ? nameOfImage(s) : (naming && naming.stain()) || 'stain');
+  const shortImage = (s) => (s.on ? nameOfImage(s) : (naming && naming.stain()) || firstName);
   let naming = null;                                                            // the page's names of the shapes (packages/app/src/modes/ui.ts)
   const fromWhere = (s) => `${shortImage(s)}, ${noDepth(s) ? 'depth not known' : 'about here'}`;
   /** the shapes of its own image that a panel shows: no name of a dashed one lies on a smaller one of them */
@@ -1326,7 +1329,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   }
   /** the images beside the first one that the outlines of a link say they are on: not the first one itself. A picture that stands here is known better */
   function sidesOf(items) {
-    for (const { m, role, layer } of items) { const at = placeIn(layer), v = BESIDE_ROLES.includes(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, at && !!at.cut === (role === 'mri') ? at : null)); }
+    for (const { m, role, layer } of items) { const at = placeIn(layer), v = isBesideRole(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, at && !!at.cut === (role === 'mri') ? at : null)); }
   }
   /** the place of a picture that the layer of its outlines states */
   function placeIn(l) {
@@ -1541,9 +1544,12 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** An image stands beside the first one now: shapes can be on it, in a document of their own (#461). src: as openSource takes it. pixels: its size is not
    *  known, and its voxels of 1 um stand for pixels. transform: the one of its layer (x, y and z of the picture first); without it, it cannot be drawn on. from: what
    *  says where it lies. cut: of a picture that the views cut at an angle, its place and its grid (CutImage of slab-mri.ts) */
-  async function standBeside({ role, src, transform = null, pixels = false, from = '', cut = null }) {
+  async function standBeside({ role, src, transform = null, pixels = false, from = '', cut = null, called = '', own = '' }) {
+    if (role === 'mri') mriName = called || 'MRI';
+    if (own) firstName = own;
     const asset = src.ids.join('+'), g = await makeGrid(0, src); if (g.asset === imageIds()) throw new Error('this is the first image');
     const b = besideGrid(role, asset, cut ? cut.volume : { ...volumeDict(g), ...(pixels ? { pixel_axes: ['z', 'y', 'x'] } : {}) }); b.src = src;
+    b.zarr = role.startsWith('image-') && !!g.z.file;   // a section can have no depth: its fill then takes the form of an image from a file, as on the first image
     if (cut) {
       const { rows, dims } = cut, corner = b.volume.origin_um.map((o, a) => o - 0.5 * b.volume.voxel_size_um[a]).reverse(); b.place = { cut: rows, dims, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
       b.at = { outputDimensions: dims, matrix: rows.map((r, i) => { const k = dims['xyz'[i]][0] * 1e6; return [r[0] * k, r[1] * k, r[2] * k, r[0] * corner[0] + r[1] * corner[1] + r[2] * corner[2] + r[3]]; }) };   // of the fill, whose first voxel begins at 0

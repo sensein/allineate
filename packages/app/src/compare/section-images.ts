@@ -81,6 +81,28 @@ export function onImage(a: PieceImage, b: PieceImage, on: Grid, from: Grid): Aff
   const row = (k: number) => [0, y[k]! - o[k]!, x[k]! - o[k]!, o[k]!] as const;
   return [[1, 0, 0, 0], [...row(1)], [...row(0)]] as unknown as Affine;
 }
+/**
+ * What the page needs so that a person can draw on another image of the piece: shapes are in its own voxels, in a label document of its own
+ * (issue #461). Null: a pixel size is not known, so the matrices of the files do not say where it lies.
+ */
+function drawOnImage(own: PieceImage, other: PieceImage, on: VolumeInfo, info: VolumeInfo): Beside['drawOn'] | null {
+  const [to, from] = [on.voxel, info.voxel];
+  if (!to[1] || !to[2] || !from[1] || !from[2]) return null;
+  const [, y, x] = onImage(own, other, on, info);
+  // as Neuroglancer takes it: the columns multiply lengths, and the last one counts voxels of the first image
+  const row = (r: Affine[number], um: number) => [(r[2] * um) / from[2]!, (r[1] * um) / from[1]!, 0, r[3]];
+  const dim = (v: number | null): [number, string] => (v === null ? [1, ''] : [v * 1e-6, 'm']);
+  return {
+    src: { ids: [info.id], virtual: true, seams: false },
+    from: 'the matrices in the files',
+    own: own.name,
+    file: info,
+    transform: {
+      outputDimensions: { x: dim(to[2]), y: dim(to[1]), z: dim(to[0]) },
+      matrix: [row(x!, to[2]), row(y!, to[1]), [0, 0, 1, 0]],
+    },
+  };
+}
 /** Another image of the piece, for a view of its own. `open` reads its description, when a view first shows it. */
 export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, meaning: string, open: () => Promise<VolumeInfo>): Beside {
   const beside: Beside = {
@@ -94,6 +116,8 @@ export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, 
       const info = await open();
       if (info.zarr?.length !== 1) throw new Error('its file is not an OME-Zarr');
       beside.file = info;
+      const drawOn = drawOnImage(own, other, on, info);
+      if (drawOn) beside.drawOn = drawOn;
       const { layers } = fileNgState(info, '', { width: 800, height: 800 }, null) as unknown as { layers: LayerSpec[] };
       return {
         ...layers[0]!,

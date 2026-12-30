@@ -1416,7 +1416,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   const named = who !== 'anonymous', file = await project.labelFile(hook(), named), { omitted } = file;
   let text = file.named;
-  const { more } = file, zip = more.length > 0, begun = JSON.parse(text), of = (d) => `on the ${d.role}`, told = (d) => describeLabelExport(d, since, new Date().toISOString());
+  const { more } = file, zip = more.length > 0, begun = JSON.parse(text), of = (d) => `on the ${d.role.replace(/^image-/, '')}`, told = (d) => describeLabelExport(d, since, new Date().toISOString());
   // one file for each image: a program that reads one gets the shapes of one image (#461)
   const lines = zip ? [`${more.length + 1} label files in a ZIP, one for each image`, ...told(begun).map((l) => `on this image: ${l}`), ...more.flatMap((d) => told(JSON.parse(d.text)).map((l) => `${of(d)}: ${l}`))] : told(begun);
   const kept = describeKeptNames(JSON.parse(omitted), who); for (const d of more) {

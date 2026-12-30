@@ -798,7 +798,15 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
 }
 
 /** what an image beside the first one can be (#461): a part of layer names and of the names of label documents, so a link cannot bring others */
-export const BESIDE_ROLES: readonly string[] = ['photo', 'mri'];
+export const isBesideRole = (role: string): boolean => /^(?:photo|mri|image-[A-Za-z0-9_-]{1,40})$/.test(role);
+/** the role of the view of a picture (`image:BF`: another image of the piece) as layers and label documents have it (`image-BF`) */
+export const besideRole = (view: string): string =>
+  view.startsWith('image:')
+    ? `image-${view
+        .slice(6)
+        .replace(/[^A-Za-z0-9_-]/g, '_')
+        .slice(0, 40)}`
+    : view;
 
 /**
  * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and

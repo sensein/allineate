@@ -5,6 +5,12 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Draw on every view of a section
+
+Beside the open image of a section you can now draw on its other images, such as bright field or Nissl, on the section next to it, and on the
+template, as on the photo and the MRI beside a slab. A shape belongs to the image you drew it on, in that image's own pixels, and shows dashed on
+the others. Saving, links and project files keep it there. The place in the template is approximate.
+
 ### Align two images automatically (issue #654)
 
 **Align two images** lays one open image on another, for example two neighboring sections, whether they are on each other, one after the other, or

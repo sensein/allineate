@@ -9,7 +9,7 @@ import { UNPACK } from './unpack.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
 import { installTrace } from './trace-ui.js';
 import { installTouch } from './touch-ui.js';
-import { fractionalTransform, runsOf } from './trace.js';
+import { fractionalTransform, runsOf, besideRole } from './trace.js';
 import { outlinesOf, largest } from './proposals.js';
 import { PYTHON_MAX, pythonValues, withValues } from './python-run.js';
 import {
@@ -370,7 +370,7 @@ function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
   try { if (onnxOpt.weightsBase) weightsBase = new URL(onnxOpt.weightsBase, location.href).href; } catch { /* keep the site's */ }
-  runCtx = { origin: 'link', zarrIds, stains, fileIds: fileVolumes, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } },
+  runCtx = { origin: 'link', zarrIds, stains, fileIds: { has: (id) => fileVolumes.has(id) || besideGrids.has(id) }, openZarrs: { has: (id) => { const z = ownZarr(); return !!z && zarrsIn(z).includes(id); } },
     registry: registryMap(REG.models), siteBase: HERE('./'), weightsBase }; }
 const sources = {};
 
@@ -379,9 +379,9 @@ const probeFov = () => core.getFov();
 // DANDI zarr ids (or the virtual slab) of the view's image layer. Without a usable table of places the strips on screen are where the archive states them, so a run reads them there
 const imageSource = (j) => { const { joined, ...s } = imageSourceOf(j.layers, zarrOpened); return joined && !joinFailed.has(slabKey(s.ids)) ? { ...s, joined } : s; };
 const openedOnce = new Set();
-const cutGrids = new Map();   // pictures beside the stains that are only drawn on, not read here (#461): id -> the grid of the shapes on them
+const besideGrids = new Map();   // pictures beside the first one that can be drawn on (#461): id -> the grid of the shapes on them
 async function openSource({ ids, virtual, seams, joined }) {
-  if (cutGrids.has(ids.join('+'))) return cutGrids.get(ids.join('+'));
+  if (besideGrids.has(ids.join('+'))) return besideGrids.get(ids.join('+'));
   if (FILE_VOLUME_ID.test(ids[0])) return fileSource(ids[0]);
   const okey = ids.join('+') + (virtual ? 'v' : ''); if (!openedOnce.has(okey)) { openedOnce.add(okey); say(`opening ${ids.length > 1 || virtual ? `stitched slab (${ids.length} strips)` : 'strip'}...`); }   // not on every chunk request
   const z = virtual ? await getSlab(ids, joined ? 'places' : seams) : (ids.length > 1 ? await getSlab(ids, false) : (sources[ids[0]] ||= await (async () => { const q = new Zarr(ids[0]); await q.init(); return q; })()));
@@ -541,9 +541,10 @@ const views = installViews({ core, drawing: () => !!traceApi && traceApi.hold('i
 window.__hwNg.views = views;
 /** a picture beside the stains is open: shapes can be on it, and those that the open project has come in (#461) */
 async function standsBeside(b) {
-  await hookStarted; const { cut, src } = b.drawOn;
-  if (cut) { const id = src.ids.join('+'), { shape, voxel_size_um: sp } = cut.volume; cutGrids.set(id, { z: { levels: [{ shape, sp, tr: [0, 0, 0] }], top: 0 }, off: [0, 0, 0] }); runCtx.zarrIds.add(id); }   // its fill is served as that of any image
-  try { await traceApi.standBeside({ role: b.role, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on the ${b.role}: ${e.message || e}`); return; }
+  await hookStarted; const { cut, src, file } = b.drawOn, id = src.ids.join('+');   // the fill of its shapes is served as that of any image
+  if (cut) { const { shape, voxel_size_um: sp } = cut.volume; besideGrids.set(id, { z: { levels: [{ shape, sp, tr: [0, 0, 0] }], top: 0 }, off: [0, 0, 0] }); runCtx.zarrIds.add(id); }
+  if (file) { const levels = withVoxel(imageLevels(file), file.voxel); besideGrids.set(id, { z: { levels, top: levels.length - 1, file }, off: [0, 0, 0] }); }
+  try { await traceApi.standBeside({ role: besideRole(b.role), called: b.called, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on ${b.name || `the ${b.called || b.role}`}: ${e.message || e}`); return; }
   try { const p = window.parent !== window && window.parent.__project; if (p) await p.openBeside(window.__hwNg); } catch (e) { /* another origin above */ }
 }
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,
