@@ -523,7 +523,7 @@ describe('the value that stands for no data', () => {
     ] as const) {
       const { opened } = await openOmeZarrs([file('a'), file('b')], from({ a: vol(undefined), b: vol(attributes) }));
       const [, over] = fileNgState(opened.info, '', { width: 900, height: 700 }).layers;
-      expect(/discard/.test(over!.shader)).toBe(clear);
+      expect(/emitTransparent/.test(over!.shader)).toBe(clear);
     }
   });
 });

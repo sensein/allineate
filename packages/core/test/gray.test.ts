@@ -18,6 +18,7 @@ import {
   withGrayOpened,
   type VolumeInfo,
 } from '../src/index.js';
+import { SEE_THROUGH } from '../src/lightness.js';
 
 const ONE = { channel: 0, channels: 1 };
 const all = [grayShader(1), grayShader(1, true), ...Array.from({ length: 7 }, (_, i) => grayShader(i + 2))];
@@ -31,7 +32,7 @@ describe('the shader of a gray image', () => {
       expect(presetShader('image', s)).toBe(s);
       expect(presetShader('image', s.replace(/\n/g, '\n\n  '))).toBe(s);
       for (const [was, is] of [
-        ['discard', 'discard; discard'],
+        ['return; }', 'return; return; }'],
         ['* u;', '* u * u;'],
         ['void main() {', 'void main() { float a;'],
         ['v1', 'v2'],
@@ -41,6 +42,12 @@ describe('the shader of a gray image', () => {
       expect(ownFileShader(`${s.split('\n')[0]}\nvoid main() { emitGrayscale(1.0); }`)).toBeNull();
     }
     expect(presetShader('segmentation', grayShader(1))).toBeNull();
+  });
+  it('is the one of today when a link brings that of before, which left empty places to a coarser level', () => {
+    const now = grayShader(1, true);
+    const before = now.replace(SEE_THROUGH, 'discard;');
+    expect(before).toContain('== 0.0) discard;');
+    expect(ownFileShader(before)).toBe(now);
   });
   it('has every control once, with its default, and the channel number behind it when there are several', () => {
     expect(controlsIn(grayShader(1))).toEqual(['value', 'color', 'fire', 'brightness', 'contrast', 'gamma']);
