@@ -72,6 +72,7 @@
       "store_name": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
       "sections": { "dandiset": "001762", "version": "draft", "path": "derivatives/labels/sections.tsv" },
     "field": "coordinateTransformations/template",
+      "flat": true,
       "jump_um": 340,
       "labels": true
     },
@@ -132,6 +133,32 @@
           "c19s30",
           "c19s50"
         ]
+      },
+      "bright": {
+        "name": "sub-MR243_stain-FS_space-LINC_desc-stacked_BF",
+        "pieces": "$STACK_WORK/pieces-bright",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. The three colors of the bright field image; glass is left empty (0). Placed by software, not checked by a person.",
+        "channel": {
+          "channels": [
+            { "label": "red", "color": "FF0000" },
+            { "label": "green", "color": "00FF00" },
+            { "label": "blue", "color": "0000FF" }
+          ],
+          "window": [
+            0,
+            255
+          ]
+        },
+        "sections": {
+          "series": "tracer",
+          "stain": "FS",
+          "ending": "_BF.ome.zarr"
+        },
+        "image": {
+          "value": "color",
+          "times": 1,
+          "glass_below": 10
+        }
       }
     }
   },
