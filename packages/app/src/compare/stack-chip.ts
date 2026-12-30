@@ -3,7 +3,7 @@
 // packages/app/site/shell.js says what is on screen and opens things.
 import { besideName, type ViewerCore } from '@allineate/core';
 import { h } from '../modes/dom.js';
-import { inMri, inSlab, known, mriPoint, mriPosition, onBent, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type Scan, type StackSlabs } from './in-stack.js';
 import { goTo, pageOf, until, xyz } from './go-to.js';
 import type { SlabGrid, SlabPlaces } from './slab-mri.js';
 
@@ -217,7 +217,7 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
       const its = await until(() => o.now()?.slab?.sample === scan.sample && o.now()?.slab?.session === scan.session && o.core());
       const here = o.now()?.slab;
       const found = its && here && inSlab(p, here, um);
-      // a section has one plane, and is bent: the point stays in it
+      // a section has one plane: the point stays in it
       const to: Point | null = found && here?.flat ? [found[0], found[1], 0.5] : found || null;
       if (its && to) await goTo(its, o.core, to);
     })();
@@ -252,9 +252,8 @@ export function installStackChip(o: StackChipOptions): { refresh(): void } {
   async function toStack(stack: Stack, l: StackSlabs) {
     const [here, c, p] = [o.now()?.slab, o.core(), await stack.places()];
     const at = c && xyz(c, c.position());
-    const flat = here && p && at && inMri(p, here, at);
-    if (!p || !flat) return;
-    const um = onBent(l, `${here.sample} ${here.session}`.trim(), flat);
+    const um = here && p && at && inMri(p, here, at);
+    if (!p || !um) return;
     await stack.show((voxel) => mriPosition(um, voxel, l.origin_um ?? p.mri.origin_um));
   }
   return { refresh };

@@ -391,6 +391,9 @@ describe('facts beside the archive', () => {
     const named = readKnown({ spaces: [{ name: 's', title: 'Slabs on MRI', dandiset: '000108', files: ['a', 'b'] }] });
     expect(inKnownSpace(named, v('a', ['b', 'own'])).title).toBe('Slabs on MRI');
     expect(inKnownSpace(named, v('a', ['b', 'own'], ['c', 'own'])).title).toBeUndefined();
+    // what a person should know of the places is said with the image
+    const noted = readKnown({ spaces: [{ name: 's', note: 'By software.', dandiset: '000108', files: ['a', 'b'] }] });
+    expect(inKnownSpace(noted, v('a', ['b', 'own'])).notes).toContain('By software.');
   });
 });
 

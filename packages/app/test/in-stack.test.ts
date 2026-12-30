@@ -1,7 +1,7 @@
 // From the stack of slabs to one slab and back (issue #267), with the real lists of the site.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { inMri, inSlab, known, mriPoint, mriPosition, onBent, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
+import { inMri, inSlab, known, mriPoint, mriPosition, slabAt, type Point, type StackSlabs } from '../src/compare/in-stack.js';
 import type { SlabPlaces } from '../src/compare/slab-mri.js';
 
 const file = <T>(f: string): T => JSON.parse(readFileSync(new URL(`../../../packages/app/site/${f}`, import.meta.url), 'utf8')) as T;
@@ -124,8 +124,7 @@ describe('the section at a point of the template', () => {
     const b = list.slabs[key]!.box_um;
     const [x, y] = [(b[0]![0] + b[0]![1]) / 2 + dx, (b[1]![0] + b[1]![1]) / 2 + dy];
     const { stain, sp, off } = { stain: list.slabs[key]!.stains[0]!, sp: [1, 1, 1], off: [0, 0, 0] };
-    const flat = inMri(all, { sample: key, session: '', stain, sp, off, flat: true }, [x + 0.5, y + 0.5, 0.5])!;
-    return onBent(list, key, flat);
+    return inMri(all, { sample: key, session: '', stain, sp, off, flat: true }, [x + 0.5, y + 0.5, 0.5])!;
   };
   it('is that section, in the series on screen, and in no other', () => {
     for (const [key, stain, other] of [
@@ -138,27 +137,26 @@ describe('the section at a point of the template', () => {
       expect(slabAt(list, at(key), [])).toBeNull();
     }
   });
-  it('is found by its bend: far from the middle the flat plane is another one', () => {
-    const { bend, box_um: b, ...flat } = list.slabs['c19s30']!;
-    expect(bend).toHaveLength(15);
-    const q = at('c19s30', (b[0]![1] - b[0]![0]) / 2.2);
-    const bent = { ...list, slabs: { c19s30: list.slabs['c19s30']! } };
-    const plane = { ...list, slabs: { c19s30: { ...flat, box_um: [b[0]!, b[1]!, [-1, 1]] as [number, number][] } } };
-    expect(slabAt(bent, q, ['FS_DF'])?.sample).toBe('c19s30');
-    expect(slabAt(plane, q, ['FS_DF'])).toBeNull();
-  });
-  // voxels of the stacked volumes more than 0.6 mm off the flat plane of their section, and the section that the volume gives them
+  // voxels of the stacked volumes, and the section that the volume gives them
   const VOXELS: [string, string, Point][] = [
-    ['c19s37', 'FS_DF', [-21025.0, 7325.0, 20175.0]],
-    ['c19s27', 'FS_DF', [725.0, 18325.0, 15375.0]],
-    ['c19s59', 'FS_DF', [825.0, -2175.0, 17875.0]],
-    ['c19s25', 'FS_DF', [-11475.0, 15825.0, 30975.0]],
-    ['c09s27', 'nissl_BF', [-12925.0, 24825.0, 3975.0]],
-    ['c09s21', 'nissl_BF', [14225.0, 27575.0, 11575.0]],
-    ['c09s40', 'nissl_BF', [3175.0, 7975.0, 4275.0]],
-    ['c09s35', 'nissl_BF', [-20325.0, 9725.0, 21875.0]],
+    ['c19s22', 'FS_DF', [11075.0, 19075.0, 27175.0]],
+    ['c19s46', 'FS_DF', [-19775.0, 1225.0, 14525.0]],
+    ['c19s49', 'FS_DF', [-3875.0, -7975.0, 29175.0]],
+    ['c19s33', 'FS_DF', [-15625.0, 14025.0, 12025.0]],
+    ['c09s31', 'nissl_BF', [-3925.0, 9725.0, 30025.0]],
+    ['c09s07', 'nissl_BF', [8375.0, 33125.0, 27775.0]],
+    ['c09s38', 'nissl_BF', [-3925.0, 8175.0, 12525.0]],
+    ['c09s47', 'nissl_BF', [-15025.0, 325.0, 15575.0]],
   ];
   it.each(VOXELS)('names %s (%s) at a voxel of it', (key, stain, p) => expect(slabAt(list, p, [stain])?.sample).toBe(key));
+  it('bright field shows the sections of dark field', () => {
+    expect(list.images.map((f, i) => [/stacked_(.F)|template/.exec(f)?.[1], list.image_stains![i]])).toEqual([
+      [undefined, ''],
+      ['DF', 'FS_DF'],
+      ['BF', 'FS_DF'],
+      ['BF', 'nissl_BF'],
+    ]);
+  });
   it('is one that the page can open: each has a place in the list of the sections', () => {
     for (const [key, { stains }] of Object.entries(list.slabs)) {
       expect(all.slabs[key]?.stains[stains[0]!]?.slab_from_mri_um, key).toBeTruthy();
