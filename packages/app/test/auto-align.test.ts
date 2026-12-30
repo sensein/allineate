@@ -145,7 +145,10 @@ describe('resultOf', () => {
       const hand = { kind: 'affine' as const, points: [], ...(by ? { by } : {}) };
       return resultOf(p, fit({ after: { score: 0.505, part: 0.9 } }), { ...slide, hand }, under);
     };
-    expect([from('software').hand, from('software').no]).toEqual([undefined, 'The images are aligned already, and no better fit was found.']);
+    expect([from('software').hand, from('software').no]).toEqual([
+      undefined,
+      'The images are aligned already, and no better fit was found.',
+    ]);
     expect(from().no).toMatch(/agree hardly better/); // laid by hand, it may lie badly
   });
   it('gives no place for a fit that is not plausible', () => {
