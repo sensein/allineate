@@ -126,7 +126,7 @@ export function placedNow(v: VolumeInfo, stays: number, moves: number): { matrix
   }
   const aligns = (v.planes ?? []).map((p) => p.align);
   const [a, b] = [aligns[stays], aligns[moves]];
-  if (!a || !b || a.set !== b.set || (a.how === 'file' && b.how === 'file')) return null;
+  if (!a || !b || a.set !== b.set || [a, b].every((x) => x.how === 'file' || x.how === 'center')) return null;
   const images = stackImages(v);
   const pose = after(invert(poseOf(images[stays]!, a)), poseOf(images[moves]!, b));
   return { matrix: affineOf(pose), ...([a, b].some((x) => x.how === 'software') ? { by: 'software' } : {}) };
@@ -268,10 +268,17 @@ export function laidApart(v: VolumeInfo, s: VolumeInfo): VolumeInfo {
     const planes = (s.planes ?? pixels.map(() => ({}))).map((p, i) => ({ ...p, ...(pixels[i] ? { pixel: pixels[i]! } : {}) }));
     out = { ...s, voxel: [s.voxel[0], null, null], planes };
   }
+  // nothing says where any of them lies
+  if (v.beside!.every((b) => b.how === 'center')) return out;
+  const images = stackImages(out);
+  const planes: readonly PlaneInfo[] = out.planes ?? images.map(() => ({}));
+  let aligns = planes.map((p) => p.align);
+  const set = 1 + Math.max(0, ...aligns.map((a) => a?.set ?? 0));
+  aligns[0] ??= { set, m: [1, 0, 0, 1], x: 0, y: 0, how: 'center' };
+  // one that is only in the middle gets its place too: another one may have been laid on it
   v.beside!.forEach((b, i) => {
-    if (b.how === 'center') return; // nothing says where it lies
-    const back = broughtBack(out, 0, i + 1, b);
-    if (typeof back !== 'string') out = back.info;
+    const how = b.how === 'center' ? 'center' : b.how !== 'hand' ? 'file' : (b.hand?.by ?? 'hand');
+    aligns = lay(images, aligns, i + 1, 0, after(poseOf(images[0]!, aligns[0]), flatOf(b.matrix)), how);
   });
-  return out;
+  return { ...out, planes: withAligns(planes, aligns) };
 }

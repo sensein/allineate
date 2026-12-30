@@ -3,7 +3,7 @@
 // dark field, the same one in bright field on white glass, and its neighbor in dark field, which is turned, moved, and stretched in one direction.
 // One check for each thing that went wrong once: dark field was drawn nearly black; the wrong one of three images moved; aligning again asked
 // about unsaved work and began anew; the gamma of a person was lost on the way there and back; the stretch was lost; on a phone "Back" was
-// beside the screen; Display covered the images. Env: SITE, SHOT_DIR, PORT, ONLY (beside, split, three, save, phone, or run)
+// beside the screen; Display covered the images. Env: SITE, SHOT_DIR, PORT, ONLY (beside, split, three, middle, save, phone, or run)
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
@@ -123,6 +123,15 @@ if (does('three')) {
   check('   and the one that moved lies on the neighbor as it was kept', most(between(now, bf, next), PLACES.map((q) => at(pair[1], q))) < 0.05 && most(between(now, bf, next), between(was, bf, next)) > 10, `${most(between(now, bf, next), PLACES.map((q) => at(pair[1], q))).toFixed(3)} ${most(between(now, bf, next), between(was, bf, next)).toFixed(1)}`);
   check('of all three, "Side by side" is there', (await other(p)) === 'Side by side', await other(p)); await p.click('#two-back'); check('   and shows three', (await ready(p, true)) && (await views(p)) === 3, await views(p)); await p.waitForTimeout(2000); await shot(p, 'three_beside'); const s = await lies(p); check('   each where it lay', most(between(s, bf, next), between(now, bf, next)) < 0.05 && most(between(s, df, next), between(now, df, next)) < 0.05);
   await p.context().close();
+}
+// three on each other, none aligned: the third is laid on the second, which itself lies only in the middle of the first
+if (does('middle')) {
+  const p = await open('#od-on', ['first_BF', 'first_DF', 'next_DF']), k = await p.evaluate(() => { const v = window.__shell.current.image, n = [v.files[0].name, ...v.beside.map((b) => b.name)]; return ['first_DF', 'next_DF'].map((x) => n.findIndex((y) => y.includes(x))); }), [df, next] = k;
+  check('three on each other: the third is laid on the second', df > 0 && next > 0 && (await align(p, df, next)) === true, (await says(p)).join(' | ')); await p.click('#ala-keep'); await p.waitForTimeout(2000); const pair = (await lies(p))[1]; await p.click('#two-back'); await ready(p, false); await p.waitForTimeout(2000); await p.click('#two-back'); await ready(p, true); await p.waitForTimeout(2500); await shot(p, 'middle');
+  const miss = (l) => Math.max(...PLACES.map((q) => far(undo(l[df], at(l[next], q)), at(pair, q)))), how = () => p.evaluate(() => window.__shell.current.image.planes.map((q) => (q.align ? `${q.align.set} ${q.align.how}` : 'none'))), s = await how();
+  check('   side by side it lies there still, and belongs to it', miss(await lies(p)) < 0.05 && s[df].split(' ')[0] === s[next].split(' ')[0] && /software/.test(s[next]) && /center/.test(s[df]), `${miss(await lies(p)).toFixed(3)} ${s}`);
+  const heads = await p.evaluate(() => [...document.getElementById('ng').contentDocument.querySelectorAll('.hwv-head')].map((e) => e.textContent)); check('   the second one says "not aligned", the third one who fitted it', /not aligned/.test(heads[df]) && /fitted by software/.test(heads[next]), heads.join(' | '));
+  await p.waitForTimeout(1000); await p.reload(); await until(p, () => window.__shell && window.__shell.hook); await ready(p, true); await p.waitForTimeout(1500); check('   also when the view is read again', miss(await lies(p)) < 0.05 && (await how()).join() === s.join(), await how()); await p.context().close();
 }
 /** the brightest color a little inside the upper left corner of the first image, in the view after */
 async function corner(p) {

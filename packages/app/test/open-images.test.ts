@@ -1,6 +1,6 @@
 import { colorDisplay, colorShader, grayShader, type BesideImage, type LayerSpec, type VolumeInfo } from '@allineate/core';
 import { describe, expect, it } from 'vitest';
-import { apply, poseOf, stackImages } from '../src/compare/align.js';
+import { apply, invert, laidTogether, poseOf, readAlign, stackImages } from '../src/compare/align.js';
 import { handOf } from '../src/compare/auto-align.js';
 import {
   ALONE,
@@ -162,10 +162,44 @@ describe('images on each other, shown side by side', () => {
   };
   const [b, c] = on.beside!;
   const v = { ...on, beside: [laid(b!, 10, 'software'), c!] } as VolumeInfo;
+  it.each([
+    [0, 1],
+    [0, 2],
+    [1, 0],
+    [1, 2],
+    [2, 0],
+    [2, 1],
+  ])('three, none aligned: %i stays, %i moves, and all lie as they were kept', (stays, moves) => {
+    const m = [[1, 0, 0, 0], [0, 1.1, 0.05, 5], [0, -0.05, 0.97, 9]] as unknown as BesideImage['matrix']; // prettier-ignore
+    const kept = broughtBack(on, stays, moves, { matrix: m, how: 'hand', hand: handOf(m, [1, 100, 200], 'software') });
+    if (typeof kept === 'string') throw new Error(kept);
+    const s = laidApart(kept.info, { ...stack, planes: stack.planes!.map((p) => ({ name: p.name! })) });
+    const [im, al] = [stackImages(s), s.planes!.map((p) => readAlign(JSON.parse(JSON.stringify(p.align))))]; // as from a project
+    const at = (k: number, [x, y]: readonly [number, number]) => {
+      const q = k ? kept.info.beside![k - 1]!.matrix : [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]; // prettier-ignore
+      return [q[2]![2]! * x + q[2]![1]! * y + q[2]![3]!, q[1]![2]! * x + q[1]![1]! * y + q[1]![3]!] as const;
+    };
+    for (const k of [0, 1, 2])
+      for (const p of [
+        [0, 0],
+        [200, 0],
+        [33, 71],
+      ] as const)
+        // prettier-ignore
+        apply(invert(poseOf(im[0]!, al[0])), apply(poseOf(im[k]!, al[k]), p)).forEach((q, i) => expect(q).toBeCloseTo(at(k, p)[i]!, 3));
+    expect(laidTogether(al, stays, moves)).toBe(true);
+    const again = placedNow(s, stays, moves)!;
+    again.matrix.forEach((r, i) => r.forEach((q, k) => expect(q).toBeCloseTo(m[i]![k]!, 4)));
+    expect(again.by).toBe('software');
+    // the one that nothing placed says so; where the first one moved, both others were laid on it anew
+    const third = 3 - stays - moves;
+    if (moves) expect([al[third]!.how, laidTogether(al, stays, third), placedNow(s, stays, third)]).toEqual(['center', false, null]);
+  });
   it('each lies where it lay, and one that nothing places is not aligned', () => {
     const s = laidApart(v, { ...stack, planes: stack.planes!.map((p) => ({ name: p.name! })) });
     const [im, al] = [stackImages(s), s.planes!.map((p) => p.align)];
-    expect([al[1]!.how, al[1]!.set === al[0]!.set, al[2]]).toEqual(['software', true, undefined]);
+    expect([al[1]!.how, al[1]!.set === al[0]!.set, al[2]!.how]).toEqual(['software', true, 'center']);
+    expect(laidApart(on, stack)).toBe(stack);
     const want = apply(poseOf(im[0]!, al[0]), [0.9 * 30 + 10, 1.1 * 70 + 4]);
     apply(poseOf(im[1]!, al[1]), [30, 70]).forEach((q, i) => expect(q).toBeCloseTo(want[i]!, 3));
     expect(s.voxel).toEqual(stack.voxel);

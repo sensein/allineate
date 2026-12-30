@@ -55,9 +55,9 @@ export interface PlaneAlign {
   y: number;
   /**
    * `file`: the files state it; `hand`: a person laid it; `outline`: only the outline of the tissue was fitted, a start for a person;
-   * `software`: fitted, not checked
+   * `software`: fitted, not checked; `center`: nothing says where it lies, and it keeps its place in the middle because others are laid on it
    */
-  how: 'file' | 'hand' | 'outline' | 'software';
+  how: 'file' | 'hand' | 'outline' | 'software' | 'center';
 }
 /**
  * What is known about one plane of a stack. In a stack of sections some neighbors are the same section in another contrast and some

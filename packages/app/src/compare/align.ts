@@ -162,7 +162,9 @@ export function fitEitherWay(im: ImageSize, from: readonly XY[], to: readonly XY
 
 // ---------------------------------------------------------------- which images are laid on each other
 type Aligns = readonly (PlaneAlign | undefined)[];
-export const laidTogether = (al: Aligns, a: number, b: number): boolean => a === b || (!!al[a] && al[a]!.set === al[b]?.set);
+/** two that are only in the middle of each other (`center`) are not aligned, also when a third one is laid on one of them */
+export const laidTogether = (al: Aligns, a: number, b: number): boolean =>
+  a === b || (!!al[a] && al[a]!.set === al[b]?.set && (al[a]!.how !== 'center' || al[b]!.how !== 'center'));
 
 /**
  * Image `z` laid on image `ref` with the pose `pose`. Images that were laid on `z` before come along, unless `z` and `ref` are already
@@ -236,5 +238,6 @@ export function readAlign(x: unknown): PlaneAlign | undefined {
   if (set === null || !Number.isInteger(set) || px === null || py === null || m.length !== 4) return undefined;
   const [a, b, c, d] = m as [number, number, number, number];
   if (Math.abs(a * d - b * c) < 1e-4) return undefined; // flat, or next to nothing
-  return { set, m: [a, b, c, d], x: px, y: py, how: o.how === 'outline' || o.how === 'file' || o.how === 'software' ? o.how : 'hand' };
+  const how = (['outline', 'file', 'software', 'center'] as const).find((h) => h === o.how) ?? 'hand';
+  return { set, m: [a, b, c, d], x: px, y: py, how };
 }
