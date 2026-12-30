@@ -53,7 +53,7 @@ const PLACES = [[-1000, -300], [700, 500], [200, -650], [-200, 100], [-1500, 60]
 /** the largest distance (um) between where the page lays image z on image ref, and the truth */
 const alignError = async (p, z, ref) => {
   const al = await p.evaluate(() => window.__shell.current.image.planes.map((q) => q.align)); if (!al[z] || !al[ref] || al[z].set !== al[ref].set) return Infinity;
-  const laid = (k) => ({ ...im(k), turn: al[k].turn, mirror: !!al[k].mirror, x: al[k].x, y: al[k].y, um: im(k).um * (al[k].scale || 1) });
+  const laid = (k) => { const q = (([a, b, c, d]) => { const mirror = a * d - b * c < 0, [cos, sin] = mirror ? [d - a, -b - c] : [a + d, b - c]; return { turn: (Math.atan2(sin, cos) * 180) / Math.PI, mirror, size: Math.hypot(cos, sin) / 2 }; })(al[k].m); return { ...im(k), turn: q.turn, mirror: q.mirror, x: al[k].x, y: al[k].y, um: im(k).um * q.size }; };
   let e = 0; for (const x of [-1500, 0, 1500]) for (const y of [-900, 0, 900]) { const a = toTissue(laid(z), ...toPixel(im(z), x, y)), b = toTissue(laid(ref), ...toPixel(im(ref), x, y)); e = Math.max(e, Math.hypot(a[0] - b[0], a[1] - b[1])); } return e;
 };
 const click = async (p, xy) => { await p.mouse.move(...xy); await p.mouse.down(); await p.mouse.up(); await sleep(60); };

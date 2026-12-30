@@ -2,7 +2,7 @@
 // Neuroglancer puts them where this says, are tested in the browser (tests/browser/open_zarr_test.mjs).
 import { describe, expect, it } from 'vitest';
 import { contentChange, fileNgState, imageLevels, zarrLayerSource, type FileRef } from '@allineate/core';
-import { archiveJson, openOmeZarrs, readOmeZarr, type GetJson, type ScenePlace } from '../src/omezarr.js';
+import { archiveJson, flatPlaces, openOmeZarrs, readOmeZarr, type GetJson, type ScenePlace } from '../src/omezarr.js';
 import { costOfView, viewCost } from '../src/view-cost.js';
 
 const ID = (c: string) => `${c.repeat(8)}-0000-4000-8000-${c.repeat(12)}`;
@@ -390,6 +390,33 @@ describe('slides', () => {
     const { opened } = await openOmeZarrs([file('a'), file('b')], get, undefined, 'apart');
     expect(opened.info).toMatchObject({ shape: 'sections', size: [2, 600, 400], options: { apart: true } });
     expect(opened.info.beside).toBeUndefined();
+    // middle on middle they would be 50 and 25 um off: their corners are one place
+    const al = opened.info.planes!.map((p) => p.align);
+    expect(al).toEqual([
+      { set: 1, m: [1, 0, 0, 1], x: 0, y: 0, how: 'file' },
+      { set: 1, m: [1, 0, 0, 1], x: 25, y: 50, how: 'file' },
+    ]);
+  });
+  it('a flat place in the files is kept whole side by side: turn, stretch, and another pixel size', () => {
+    const q = (matrix: number[][], size: [number, number, number], um: number) => ({
+      size,
+      voxel: [null, um, um] as [null, number, number],
+      flat: true,
+      places: [{ space: 's', matrix }],
+    });
+    const one = q([[1, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0]], [1, 300, 400], 2); // prettier-ignore
+    const two = q([[1, 0, 0, 0], [0, 1.1, 0.2, 7], [0, -0.1, 0.95, -9]], [1, 500, 600], 1); // prettier-ignore
+    const [a, b] = flatPlaces([one, two])!;
+    expect(a).toEqual({ set: 1, m: [1, 0, 0, 1], x: 0, y: 0, how: 'file' });
+    b!.m.forEach((v, i) => expect(v).toBeCloseTo([0.95, 0.2, -0.1, 1.1][i]!, 12));
+    // its middle (300, 250) goes to 251 and 342 um in the space; that of the first one is at 400 and 300
+    expect([b!.x, b!.y].map((v) => +v.toFixed(9))).toEqual([-149, 42]);
+    // tilted, without a pixel size, or alone in its space: no place
+    const tilted = q([[1, 0, 0.1, 0], [0, 1, 0, 0], [0, 0, 1, 0]], [1, 500, 600], 1); // prettier-ignore
+    expect(flatPlaces([one, tilted])).toBeNull();
+    expect(flatPlaces([one, { ...two, voxel: [null, null, null] }])).toBeNull();
+    expect(flatPlaces([one, { ...two, places: [] }])).toBeNull();
+    expect(flatPlaces([{ ...two, places: [] }, one, two])!.map((x) => x?.how)).toEqual([undefined, 'file', 'file']);
   });
   it('the name of its own system is not a space that images share', async () => {
     const get = from({ a: other('dark 1', null, [40, 40], ['y', 'x']), b: other('dark 2', null, [40, 40], ['y', 'x']) });

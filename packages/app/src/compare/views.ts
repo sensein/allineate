@@ -25,8 +25,10 @@ import {
   laidTogether,
   lay,
   letGo,
+  matrixOf,
   mirrored,
   moved,
+  partsOf,
   poseOf,
   stackImages,
   turned,
@@ -36,7 +38,17 @@ import {
   type StackImage,
   type XY,
 } from './align.js';
-import { cameraFor, MAX_VIEWS, placeOf, readArrangement, scaleBar, type Arrangement, type Place, type ViewSpec } from './arrangement.js';
+import {
+  cameraFor,
+  MAX_VIEWS,
+  placeOf,
+  readArrangement,
+  scaleBar,
+  toView,
+  type Arrangement,
+  type Place,
+  type ViewSpec,
+} from './arrangement.js';
 import { placedOf } from '../image-spec.js';
 import { planeName } from './open-images.js';
 import { movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match, type Side } from './match.js';
@@ -163,6 +175,7 @@ const FLIP_SAY = 250;
 /** views that load ahead start once the view has stood still for this long */
 const AHEAD_AFTER = 120;
 const AHEAD_MAX = 3;
+const APART = 'not aligned: linked by center and size';
 /** where nothing is placed, a drag starts here */
 const DRAG = 4;
 /** a press this near to a point takes it */
@@ -382,7 +395,7 @@ export function installViews(o: ViewsOptions) {
   const bytes = (i: number) => {
     if (info?.zarr) return 0; // the viewer reads these in parts and keeps its own account
     const im = images[i]!;
-    const zoom = placeNow(views[active]!).um / ((planes()[i]?.align?.scale ?? 1) * Math.min(...im.um));
+    const zoom = placeNow(views[active]!).um / (partsOf(planes()[i]?.align?.m).scale * Math.min(...im.um));
     const pixels = (im.w * im.h) / 4 ** Math.max(0, Math.floor(Math.log2(zoom)));
     return (pixels * (info?.channels.length ?? 1) * (BYTES[info?.dtype ?? ''] ?? 4) * 4) / 3;
   };
@@ -487,17 +500,20 @@ export function installViews(o: ViewsOptions) {
       paint();
     });
   };
-  /** from pixels of an image to pixels of the panel that shows view `i` */
+  /** from the common plane to pixels of the panel that shows view `i` */
   function screen(i: number): { to: Pose; r: DOMRect } | null {
     const p = panels[i];
     const v = views[i];
     if (!p || !v) return null;
     const e = p.panel.element;
     const r = e.getBoundingClientRect();
-    const place = placeNow(v);
-    const k = 1 / place.um;
-    const [cx, cy] = [e.clientLeft + e.clientWidth / 2, e.clientTop + e.clientHeight / 2];
-    return { to: { a: k, b: 0, c: 0, d: k, x: cx - place.x * k, y: cy - place.y * k }, r };
+    const mid = [e.clientLeft + e.clientWidth / 2, e.clientTop + e.clientHeight / 2] as const;
+    return { to: toView(planes()[v.plane]?.align, placeNow(v), mid), r };
+  }
+  /** a way over the screen in view `i`, in the common plane */
+  function way(i: number, dx: number, dy: number): XY {
+    const back = invert({ ...toView(planes()[views[i]!.plane]?.align, placeNow(views[i]!), [0, 0]), x: 0, y: 0 });
+    return apply(back, [dx, dy]);
   }
   const name = (i: number): string => planeName(planes(), placed_(), i);
   /** where a view is on the page, for a person */
@@ -515,21 +531,19 @@ export function installViews(o: ViewsOptions) {
   }
   const others = (i: number) => sameSection(placed_(), i).filter((k) => k !== i);
   const matching = (i: number) => align?.way === 'points' && (i === align.view || i === align.on);
+  /** how images that lie on each other came there: the least sure way counts, and the files only where nobody changed it */
+  const laidHow = (of: readonly number[]): PlaneAlign['how'] => {
+    const all = of.map((k) => aligns()[k]?.how);
+    return all.includes('outline') ? 'outline' : all.every((x) => x === 'file') ? 'file' : 'hand';
+  };
   /** what is known about the image of view `i`, beside the first view's */
   function status(i: number): { text: string; warn: boolean }[] {
     const v = views[i]!;
     const out: { text: string; warn: boolean }[] = [];
     const laid = (a: number, b: number) => {
       const on = laidTogether(aligns(), a, b);
-      const by = (how: PlaneAlign['how']) => on && [a, b].some((k) => aligns()[k]?.how === how);
-      const text = by('outline')
-        ? 'roughly aligned by outline'
-        : by('software')
-          ? 'fitted by software, not checked'
-          : on
-            ? 'aligned by hand'
-            : 'not aligned: linked by center and size';
-      return { text, warn: text !== 'aligned by hand' };
+      const how = laidHow([a, b]);
+      return { text: on ? LAID_TEXT[how] : APART, warn: how === 'outline' || how === 'software' || !on };
     };
     if (matching(i)) {
       const rough = laid(views[align!.view]!.plane, views[align!.on]!.plane);
@@ -541,7 +555,8 @@ export function installViews(o: ViewsOptions) {
       out.push({ text: RELATION_TEXT[rel], warn: rel !== 'same' }, laid(first, v.plane));
     } else if (views.length === 1 && others(v.plane).length) {
       const n = others(v.plane).filter((k) => !laidTogether(aligns(), v.plane, k)).length;
-      out.push({ text: n ? 'stains not aligned: linked by center and size' : 'stains aligned by hand', warn: !!n });
+      const file = laidHow([v.plane, ...others(v.plane)]) === 'file';
+      out.push({ text: n ? `stains ${APART}` : file ? 'stains placed by their files' : 'stains aligned by hand', warn: !!n });
     }
     if (!images[v.plane]!.sized && images.length > 1) out.push({ text: 'pixel size not known', warn: true });
     if (v.own) out.push({ text: 'let go', warn: true });
@@ -676,7 +691,7 @@ export function installViews(o: ViewsOptions) {
       const own = ownSizes() && images[v.plane]!.sized;
       h.scale.style.display = own ? '' : 'none';
       if (own) {
-        const b = scaleBar(placeNow(v).um / (planes()[v.plane]?.align?.scale ?? 1), 120);
+        const b = scaleBar(placeNow(v).um / partsOf(planes()[v.plane]?.align?.m).scale, 120);
         const bar = document.createElement('i');
         bar.style.width = `${b.px.toFixed(1)}px`;
         h.scale.replaceChildren(b.text, bar);
@@ -798,9 +813,11 @@ export function installViews(o: ViewsOptions) {
     true,
   );
   addEventListener('contextmenu', (e) => align && viewAt(e.target) >= 0 && stop(e), true);
-  function shift(v: ViewSpec, dx: number, dy: number): void {
+  function shift(i: number, dx: number, dy: number): void {
+    const v = views[i]!;
     const p = placeNow(v);
-    const next = { ...p, x: p.x - dx * p.um, y: p.y - dy * p.um };
+    const [x, y] = way(i, dx, dy);
+    const next = { ...p, x: p.x - x, y: p.y - y };
     if (v.own) v.own = next;
     else at = next;
     put();
@@ -828,9 +845,8 @@ export function installViews(o: ViewsOptions) {
     [g.x, g.y] = [e.clientX, e.clientY];
     if (g.what === 'image') {
       if (first) undo.push(g.aligns);
-      const { um } = placeNow(v);
-      setPose(moved(pose(v.plane), dx * um, dy * um), false);
-    } else shift(v, dx, dy);
+      setPose(moved(pose(v.plane), ...way(g.view, dx, dy)), false);
+    } else shift(g.view, dx, dy);
   }
   addEventListener(
     'mouseup',
@@ -885,7 +901,7 @@ export function installViews(o: ViewsOptions) {
       if (grab || still) return;
       const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
       const v = views[i]!;
-      if (!e.ctrlKey && !e.metaKey) return shift(v, -e.deltaX * line, -e.deltaY * line);
+      if (!e.ctrlKey && !e.metaKey) return shift(i, -e.deltaX * line, -e.deltaY * line);
       zoomAt(v, Math.exp(Math.max(-35, Math.min(35, e.deltaY * line)) * 0.01), apply(pose(v.plane), pixel(i, e)));
     },
     { capture: true, passive: false },
@@ -962,7 +978,7 @@ export function installViews(o: ViewsOptions) {
       images[z]!,
       align.match.own.slice(0, n),
       align.match.other.slice(0, n).map((p) => apply(to, p)),
-      { mirror: !!planes()[z]?.align?.mirror, scale: align.stretch },
+      { mirror: partsOf(planes()[z]?.align?.m).mirror, scale: align.stretch },
     );
   };
   function setWay(w: Way): void {
@@ -1056,7 +1072,7 @@ export function installViews(o: ViewsOptions) {
       if (align && Number.isFinite(deg)) setPose(turned(pose(views[align.view]!.plane), deg, [at.x, at.y]));
     },
     turnTo(deg: number): void {
-      if (align) aligner.turn(deg - (planes()[views[align.view]!.plane]?.align?.turn ?? 0));
+      if (align) aligner.turn(deg - partsOf(planes()[views[align.view]!.plane]?.align?.m).turn);
     },
     mirror(): void {
       if (align) setPose(mirrored(pose(views[align.view]!.plane), [at.x, at.y]));
@@ -1079,7 +1095,7 @@ export function installViews(o: ViewsOptions) {
       if (align.way === 'check') setWay('move');
       const { own } = views[align.on]!;
       if (own) views[align.view]!.own = { ...own }; // the same place in both, once
-      setPose(compose(on, poseOf(images[z]!, f)), true, 'outline');
+      setPose(compose(on, poseOf(images[z]!, { m: matrixOf(f), x: f.x, y: f.y })), true, 'outline');
       return true;
     },
     removePoint(): void {
@@ -1281,8 +1297,8 @@ export function installViews(o: ViewsOptions) {
           stretch: align.stretch,
           fit: f && { rms: f.rms, worst: f.worst, mirror: f.mirror, scale: f.scale },
           together: laidTogether(aligns(), z, views[align.on]!.plane),
-          turn: al?.turn ?? 0,
-          mirror: !!al?.mirror,
+          turn: partsOf(al?.m).turn,
+          mirror: partsOf(al?.m).mirror,
           canUndo: undo.length > align.before.undo || (align.way === 'points' && align.steps.length > 0),
         },
       };

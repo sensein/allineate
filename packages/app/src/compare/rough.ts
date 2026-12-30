@@ -1,6 +1,5 @@
 // A first guess of how two images lie on each other, from the outline of the tissue alone (issue #280): same center, and the turn (and
 // mirror) at which the outlines cover each other best. It makes the images look alike before a person matches points. Pure.
-import type { PlaneAlign } from '@allineate/core';
 
 /** The tissue of an image, small: 1 where there is some. `um` is the size of one of its pixels. */
 export interface Outline {
@@ -9,8 +8,13 @@ export interface Outline {
   um: number;
   on: Uint8Array;
 }
-export interface RoughFit extends Pick<PlaneAlign, 'turn' | 'x' | 'y'> {
+export interface RoughFit {
+  /** degrees, clockwise on screen, after the mirror */
+  turn: number;
   mirror: boolean;
+  /** where the middle of the image lies */
+  x: number;
+  y: number;
   /** how much of both outlines is shared, 0 to 1 */
   overlap: number;
 }
@@ -62,7 +66,7 @@ const middle = (o: Outline) => {
   return { n, x: x / n, y: y / n };
 };
 /**
- * How image `a` lies on image `b`, in um from the middle of `b`: the parts of its pose (align.ts) when `b` lies unturned. Null when the
+ * How image `a` lies on image `b`, in um from the middle of `b`: the turn, mirror, and place of its pose (align.ts) when `b` lies unturned. Null when the
  * outlines do not fit.
  */
 export function roughFit(a: Outline, b: Outline): RoughFit | null {

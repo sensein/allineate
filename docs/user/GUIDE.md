@@ -423,7 +423,9 @@ image is an outline in the others.](img/compare-images.jpg)
 - A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
   section when you flip. **Outlines of other images** turns this off.
 
-**Align two images.** Without an alignment, images lie center on center, and the line above the view says "not aligned". Press
+**Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
+says "placed by its file". The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
+says "not aligned". Press
 **Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
 
 - **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
@@ -439,8 +441,9 @@ image is an outline in the others.](img/compare-images.jpg)
 - **Done** keeps the alignment. **Cancel** brings back the one from before. Points that you did not use are asked about first.
 
 An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
-then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only
-follow a shift, a turn, a mirror and one size: torn or stretched sections fit in one place at a time.
+then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. A view
+shows an image turned, mirrored, and sized, but not stretched in one direction. Outlines and the cursor of another view follow the stretch, too.
+Torn sections fit in one place at a time.
 
 ## 4. Draw and label regions (Annotate)
 
