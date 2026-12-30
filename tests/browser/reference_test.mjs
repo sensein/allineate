@@ -227,6 +227,7 @@ try {
     const t = await shape(Q, 'mri'), inT = t.plane && t.vertices.map(([u, v]) => [2, 1, 0].map((i) => t.plane.point_um[i] + u * t.plane.a[i] + v * t.plane.b[i])), tWant = seen('Template').map((q) => P.s1.to(um2(q)));
     check('the corners on the template are places in it, on the plane of the section', !!inT && worst(inT, tWant) < 15 * px, JSON.stringify([inT, tWant]));
     check('... and it says how the template was shown, not as exact', !!t.params?.beside?.x_y_z_from_um && t.params.beside.from === 'section-places.json, DF', JSON.stringify(t.params?.beside));
+    check('... and what says where each picture lies', bf.params?.beside?.from === 'the matrices in the files' && two.params?.beside?.from === 'section-places.json, both sections fitted to the template', JSON.stringify([bf.params?.beside?.from, two.params?.beside?.from]));
     // the documents: each image with its own voxels
     const docs = async (p) => (await p.evaluate(() => window.__shell.hook().trace.exportAll({}))).map((d) => { const v = JSON.parse(d.text).volume; return `${d.role || 'first'} ${v.shape} ${v.voxel_size_um} ${v.pixel_axes || '-'} ${JSON.parse(d.text).annotations.length}`; }).sort().join('; ');
     check('a label document for each, with the grid and the voxel sizes of its image', await docs(Q) === 'first 1,480,640 1,10,10 z 1; image-BF 1,480,640 1,10,10 z 1; image-two 1,480,640 1,10,10 z 1; mri 20,30,24 500,500,500 - 1', await docs(Q));

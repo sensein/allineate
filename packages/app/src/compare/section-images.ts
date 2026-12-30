@@ -57,7 +57,7 @@ export function neighborBeside(
   open: () => Promise<VolumeInfo>,
 ): Beside {
   // the same object: what its file says comes into it later
-  return Object.assign(imageBeside(own, near.image, on, '', open), {
+  return Object.assign(imageBeside(own, near.image, on, '', open, `${piece}-places.json, both ${piece}s fitted to the template`), {
     apart: true as const,
     text:
       `The ${piece} beside this one, ${near.sample}. Approximate: both were fitted to the template by software, not checked.` +
@@ -85,7 +85,7 @@ export function onImage(a: PieceImage, b: PieceImage, on: Grid, from: Grid): Aff
  * What the page needs so that a person can draw on another image of the piece: shapes are in its own voxels, in a label document of its own
  * (issue #461). Null: a pixel size is not known, so the matrices of the files do not say where it lies.
  */
-function drawOnImage(own: PieceImage, other: PieceImage, on: VolumeInfo, info: VolumeInfo): Beside['drawOn'] | null {
+function drawOnImage(own: PieceImage, other: PieceImage, on: VolumeInfo, info: VolumeInfo, by: string): Beside['drawOn'] | null {
   const [to, from] = [on.voxel, info.voxel];
   if (!to[1] || !to[2] || !from[1] || !from[2]) return null;
   const [, y, x] = onImage(own, other, on, info);
@@ -94,7 +94,7 @@ function drawOnImage(own: PieceImage, other: PieceImage, on: VolumeInfo, info: V
   const dim = (v: number | null): [number, string] => (v === null ? [1, ''] : [v * 1e-6, 'm']);
   return {
     src: { ids: [info.id], virtual: true, seams: false },
-    from: 'the matrices in the files',
+    from: by,
     own: own.name,
     file: info,
     transform: {
@@ -104,7 +104,14 @@ function drawOnImage(own: PieceImage, other: PieceImage, on: VolumeInfo, info: V
   };
 }
 /** Another image of the piece, for a view of its own. `open` reads its description, when a view first shows it. */
-export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, meaning: string, open: () => Promise<VolumeInfo>): Beside {
+export function imageBeside(
+  own: PieceImage,
+  other: PieceImage,
+  on: VolumeInfo,
+  meaning: string,
+  open: () => Promise<VolumeInfo>,
+  by = 'the matrices in the files', // what says where it lies, in the record of a shape
+): Beside {
   const beside: Beside = {
     role: `image:${other.name}`,
     name: other.name,
@@ -116,7 +123,7 @@ export function imageBeside(own: PieceImage, other: PieceImage, on: VolumeInfo, 
       const info = await open();
       if (info.zarr?.length !== 1) throw new Error('its file is not an OME-Zarr');
       beside.file = info;
-      const drawOn = drawOnImage(own, other, on, info);
+      const drawOn = drawOnImage(own, other, on, info, by);
       if (drawOn) beside.drawOn = drawOn;
       const { layers } = fileNgState(info, '', { width: 800, height: 800 }, null) as unknown as { layers: LayerSpec[] };
       return {
