@@ -258,13 +258,15 @@ export function installAlign3d(o: { core: ViewerCore; drawing(): boolean }) {
     if (!s.info.beside?.[s.beside]) return 'This image is not open.';
     if (w) stop();
     const b = s.info.beside[s.beside]!;
-    const pts = b.hand?.points ?? [];
+    // what software fitted has no places that a person marked: they begin with none
+    const hand = b.hand?.by === 'software' ? undefined : b.hand;
+    const pts = hand?.points ?? [];
     const main = cameraOf(viewer.navigationState);
     w = {
       ...s,
       match: { own: pts.map((p) => p[0]), other: pts.map((p) => p[1]) },
-      kind: b.hand?.kind ?? (b.voxel[2] === null || s.info.voxel[2] === null ? 'similar' : 'rigid'),
-      mirror: !!b.hand?.mirror,
+      kind: hand?.kind ?? (b.voxel[2] === null || s.info.voxel[2] === null ? 'similar' : 'rigid'),
+      mirror: !!hand?.mirror,
       joined: false,
       picked: null,
       cuts: { own: 'xy', other: 'xy' },

@@ -169,6 +169,8 @@ export interface DraftsDeps {
   failed(): void;
   /** it was written */
   kept?(): void;
+  /** whether work on the image `kept` can be shown on the image `now`, when they have other names: an image can be stored anew (issue #242) */
+  same?(kept: string, now: string): boolean;
   /** there is work that may be of another open tab, and the browser does not say so: said once */
   unsure?(): void;
   store?: DraftStore;
@@ -389,14 +391,15 @@ export class Drafts {
     }
   }
   private done = (d: Draft): Done => ({ id: d.id, n: d.n ?? 0, at: Date.now() });
+  private holds = (kept: string, now: string): boolean => kept === now || !!this.d.same?.(kept, now);
   private async all(asset: string): Promise<Draft[]> {
     const all = await this.store.all().catch(() => []);
-    return all.filter((d) => d.v === DRAFT_FORM && d.asset === asset).sort((a, b) => b.at - a.at);
+    return all.filter((d) => d.v === DRAFT_FORM && this.holds(d.asset, asset)).sort((a, b) => b.at - a.at);
   }
   /** the unsaved work of this tab on this image, from before a reload; null: there was none */
   async own(asset: string): Promise<Own | null> {
     const k = this.before;
-    if (!k || (k.asset !== null && k.asset !== asset)) return null;
+    if (!k || (k.asset !== null && !this.holds(k.asset, asset))) return null;
     const [all, done, ours] = await Promise.all([this.all(asset), this.doneNow(), this.ours]);
     this.unsure = !ours && !(await this.locks.others());
     const elsewhere = !ours && !this.unsure;

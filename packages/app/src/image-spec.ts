@@ -164,6 +164,7 @@ export function readSpec(given: unknown): ImageSpec {
     ...(p.reverse === true ? { reverse: true } : {}),
     ...(count(p.series) ? { series: count(p.series) } : {}),
     ...(count(p.time) ? { time: count(p.time) } : {}),
+    ...(p.apart === true ? { apart: true as const } : {}),
   };
   const v = Array.isArray(x.voxel) ? x.voxel : [];
   const planes = Array.isArray(x.planes)

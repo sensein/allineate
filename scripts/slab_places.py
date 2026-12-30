@@ -18,6 +18,7 @@ import datetime
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +28,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+from allineate import strip_meta  # noqa: E402
 from allineate.places import StripPlaces  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
@@ -171,11 +173,21 @@ def place(entry, strip_number):
 def stated(zarr):
     """Translation, voxel size and shape that the archive states for level 0 of a strip (z, y, x; um)."""
     def get(path):
-        with urllib.request.urlopen(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/{path}") as f:
-            return json.load(f)
+        try:
+            with urllib.request.urlopen(f"https://dandiarchive.s3.amazonaws.com/zarr/{zarr}/{path}") as f:
+                return json.load(f)
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                return None
+            raise
 
-    t = {k: v for c in get(".zattrs")["multiscales"][0]["datasets"][0]["coordinateTransformations"] for k, v in c.items()}
-    return t["translation"][-3:], t["scale"][-3:], get("0/.zarray")["shape"][-3:]
+    got = strip_meta.read(get)
+    if not got or not got[0].stated:
+        raise SystemExit(f"{zarr}: the archive gives no place or shape for this strip")
+    m, shape = got
+    if m.filled:
+        raise SystemExit(f"{zarr}: this file has room for missing camera images, and the matrices were made from the file before. Make the fit again first.")
+    return list(m.stated.translation), list(m.stated.scale), shape
 
 
 def moved(table, name, stain, down, entry, assets):
@@ -221,6 +233,8 @@ def main():
         if sample in fit["held_out"]:
             continue
         for stain, e in s["stains"].items():
+            if gone := [z for z in e["strips"] if z not in assets]:
+                raise SystemExit(f"slab {sample} {stain}: the fit was made with files that the app does not list any more ({', '.join(gone)}). Make the fit again first.")
             first = assets[e["strips"][0]]
             row = slabs.setdefault(f"{sample} {first['session']}", {"stains": {}})
             m, out = place(e, {z: assets[z]["chunk"] for z in e["strips"]})

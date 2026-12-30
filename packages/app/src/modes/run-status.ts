@@ -3,7 +3,7 @@
 import { shownText } from '../../../annotate/src/project.js';
 import { h } from './dom.js';
 
-export type StepName = 'start' | 'python' | 'model' | 'read' | 'tile' | 'compute' | 'code' | 'outline';
+export type StepName = 'start' | 'python' | 'model' | 'read' | 'tile' | 'compute' | 'code' | 'outline' | 'align';
 export interface RunStep {
   step?: StepName;
   done?: number;
@@ -20,6 +20,7 @@ const WORDS: Record<StepName, string> = {
   compute: 'Computing …',
   code: 'Computing …',
   outline: 'Making outlines …',
+  align: 'Aligning …',
 };
 /** 0 to 1, or null when it is not known */
 export const partDone = (p: RunStep): number | null =>

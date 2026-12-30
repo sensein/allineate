@@ -38,24 +38,26 @@ export interface ReadOptions {
   /** which image series (OME-TIFF) and time point */
   series?: number;
   time?: number;
+  /** OME-Zarr images that name one space, as a stack all the same: a person wants to see them side by side */
+  apart?: true;
 }
 /** EXIF and TIFF orientation: 1 as stored, 2 to 8 turned or mirrored. */
 export type Orientation = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 /**
- * How an image of a stack is laid on the others (issue #280): images of one `set` share a common plane, in um. Mirrored left to right about
- * its middle, then turned, then put with its middle at `x`, `y`. The pixels stay as they are: only the view is turned.
+ * How an image of a stack is laid on the others (issue #280): images of one `set` share a common plane, in um. A place that lies (u, v) um from
+ * the middle of the image comes to x + a u + c v, y + b u + d v. The pixels stay as they are: only the view is turned.
  */
 export interface PlaneAlign {
   set: number;
-  /** degrees, clockwise on screen */
-  turn: number;
-  mirror?: boolean;
-  /** left out: 1 */
-  scale?: number;
+  /** a, b, c, d: turn, mirror, size, and stretch in one */
+  m: readonly [number, number, number, number];
   x: number;
   y: number;
-  /** `hand`: a person laid it; `outline`: only the outline of the tissue was fitted, a start for a person */
-  how: 'hand' | 'outline';
+  /**
+   * `file`: the files state it; `hand`: a person laid it; `outline`: only the outline of the tissue was fitted, a start for a person;
+   * `software`: fitted, not checked
+   */
+  how: 'file' | 'hand' | 'outline' | 'software';
 }
 /**
  * What is known about one plane of a stack. In a stack of sections some neighbors are the same section in another contrast and some

@@ -125,6 +125,9 @@ describe('no common space', () => {
     });
     expect(laidText(undefined, 'a')).toBe('');
     expect(laidText([b('space', 'atlas')], 'a')).toMatch(/placed by the space "atlas".*does not check/);
+    expect(laidText([{ ...b('space', 'atlas'), toldBeside: true }], 'a')).toMatch(
+      /"atlas", which other files of their dataset name\. Look/,
+    );
     expect(laidText([b('center')], 'a')).toMatch(/no common space\. One image is not aligned/);
     expect(laidText([b('own'), b('space', 'q')], 'a')).toMatch(/each in its own space\. This is not an alignment/);
   });

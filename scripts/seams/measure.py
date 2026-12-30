@@ -11,6 +11,8 @@ Donor SChmi53 and samples 155 to 157 of MITU01 are held out and never opened.
 """
 import collections, concurrent.futures as cf, json, os, re, sys, threading, time, zlib
 import numpy as np, requests
+sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","src"))
+from allineate import strip_meta
 from numcodecs import Blosc
 from scipy import fft, ndimage as ndi
 HELD = re.compile(r'SChmi53|MITU01/15[567](R\d+)?$')
@@ -31,6 +33,10 @@ def box(st,l,lo,hi):
     """[lo,hi) in voxels of level l, zero outside"""
     sh=[(n+2**l-1)//2**l for n in st['sh']]; lo=np.array(lo,int); hi=np.array(hi,int); out=np.zeros(hi-lo,'u2'); c=128
     a=np.maximum(lo,0)//c; b=(np.minimum(hi,sh)-1)//c
+    if st.get('v3'):                                                            # many chunks in one file: zarr reads the parts under the box
+        s=np.maximum(lo,0); e=np.minimum(hi,sh)
+        if (e>s).all(): out[tuple(slice(*q) for q in zip(s-lo,e-lo))]=array3(st['zarr'],l)[(0,0,*(slice(*q) for q in zip(s,e)))]
+        return out
     def one(i):
         r=get(f"{S3}{st['zarr']}/{l}/0/0/{i[0]}/{i[1]}/{i[2]}"); return i,None if r is None else np.frombuffer(B.decode(r),'<u2').reshape(c,c,c)
     I=[(z,y,x) for z in range(a[0],b[0]+1) for y in range(a[1],b[1]+1) for x in range(a[2],b[2]+1)]
@@ -39,13 +45,19 @@ def box(st,l,lo,hi):
         o=np.array(i)*c; s=np.maximum(lo,o); e=np.minimum(np.minimum(hi,o+c),sh)
         if (e>s).all(): out[tuple(slice(*q) for q in zip(s-lo,e-lo))]=v[tuple(slice(*q) for q in zip(s-o,e-o))]
     return out
+def array3(ident,l):
+    """a level of a strip in Zarr v3"""
+    import zarr
+    return zarr.open_array(zarr.storage.FsspecStore.from_url(f'{S3}{ident}/{l}',read_only=True),mode='r')
 def strip(r):
     """stated geometry of a strip, or None when the archive gives none"""
-    a,z=[get(f"{S3}{r['zarr']}/{f}") for f in ('.zattrs','0/.zarray')]
-    if a is None or z is None: return None
-    t={c['type']:c for c in json.loads(a)['multiscales'][0]['datasets'][0].get('coordinateTransformations',[])}
-    if 'scale' not in t or 'translation' not in t: return None
-    return dict(sub=r['sub'],ses=r['session'],sample=r['sample'],stain=r['stain'],chunk=r['chunk'],zarr=r['zarr'],sh=json.loads(z)['shape'][-3:],sc=t['scale']['scale'][-3:],tr=t['translation']['translation'][-3:])
+    f={}
+    def js(p):
+        b=get(f"{S3}{r['zarr']}/{p}"); f[p]=b is not None; return json.loads(b) if b else None
+    q=strip_meta.read(js)
+    if q is None or q[0].stated is None: return None
+    m,sh=q
+    return dict(sub=r['sub'],ses=r['session'],sample=r['sample'],stain=r['stain'],chunk=r['chunk'],zarr=r['zarr'],sh=sh,sc=list(m.stated.scale),tr=list(m.stated.translation),v3=not f['.zattrs'])
 def pairs(strips):
     """neighbors by stated y: (upper strip a, lower strip b, stated offset of b in voxels of level 0)"""
     v=sorted(strips,key=lambda s:s['tr'][1]); out=[]

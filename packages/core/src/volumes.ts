@@ -286,18 +286,26 @@ export interface PrecomputedInfo {
 export interface LevelGeometry {
   sp: readonly number[];
   shape: readonly number[];
+  /** a slab: the first voxel of the grid, counted from the slab's zero point (0 or less; zarr.js, widen), and from where to where it is shown */
+  start?: readonly number[];
+  frame?: { from: readonly number[]; to: readonly number[] };
 }
 
-/** `info` of the virtual stitched slab: one scale per pyramid level, uint16 counts, x y z order, origin 0. */
+/** `info` of the virtual stitched slab: one scale per pyramid level, uint16 counts, x y z order, counted from the slab's zero point. */
 export function slabInfo(levels: readonly LevelGeometry[]): PrecomputedInfo {
-  const scales = levels.map((L, l): ScaleInfo => ({
-    key: String(l),
-    size: [L.shape[2] ?? 0, L.shape[1] ?? 0, L.shape[0] ?? 0],
-    resolution: [(L.sp[2] ?? 0) * 1000, (L.sp[1] ?? 0) * 1000, (L.sp[0] ?? 0) * 1000],
-    chunk_sizes: [[128, 128, 32]],
-    encoding: 'raw',
-    voxel_offset: [0, 0, 0],
-  }));
+  const scales = levels.map((L, l): ScaleInfo => {
+    const from = L.frame?.from ?? [0, 0, 0];
+    const to = L.frame?.to ?? L.shape;
+    const size = (a: number) => (to[a] ?? 0) - (from[a] ?? 0);
+    return {
+      key: String(l),
+      size: [size(2), size(1), size(0)],
+      resolution: [(L.sp[2] ?? 0) * 1000, (L.sp[1] ?? 0) * 1000, (L.sp[0] ?? 0) * 1000],
+      chunk_sizes: [[128, 128, 32]],
+      encoding: 'raw',
+      voxel_offset: [from[2] ?? 0, from[1] ?? 0, from[0] ?? 0],
+    };
+  });
   return { '@type': 'neuroglancer_multiscale_volume', type: 'image', data_type: 'uint16', num_channels: 1, scales };
 }
 

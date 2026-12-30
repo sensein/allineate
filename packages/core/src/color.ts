@@ -55,8 +55,11 @@ const TAG = '// allineate color image v2';
 const name = (k: keyof ColorDisplay, set: number) => (set ? `${k}_${set}` : k);
 const LUMINANCE = [0.2126, 0.7152, 0.0722] as const;
 
-/** The shader of a color image; `stack`: with a set of controls per contrast. */
-export function colorShader(stack: boolean): string {
+/**
+ * The shader of a color image; `stack`: with a set of controls per contrast. `inOne`: the lightness that it would have, drawn in one color
+ * (control `color`), so that two images on each other can be told apart; `negative` 1: what is dark gets the color, for tissue on white glass.
+ */
+export function colorShader(stack: boolean, inOne = false): string {
   const sets = Array.from({ length: stack ? COLOR_SETS : 1 }, (_, i) => i);
   const float = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
   // the set is chosen first, and the colors are computed once: where the page is drawn without a graphics card, every step counts
@@ -76,6 +79,7 @@ export function colorShader(stack: boolean): string {
           : `#uicontrol float ${name(k, s)} slider(min=${lo}, max=${hi}, step=${step}, default=${COLOR_DEFAULT[k]})`;
       }),
     ),
+    ...(inOne ? ['#uicontrol vec3 color color(default="#ffffff")', '#uicontrol int negative slider(min=0, max=1, default=0)'] : []),
     `const vec3 LUMINANCE = vec3(${LUMINANCE.map(float).join(', ')});`,
     ...TONED_GLSL,
     'vec3 tone(vec3 v, float black, float white, float brightness, float contrast, float gamma, float saturation, int gray, int invert, int ground) {',
@@ -85,7 +89,12 @@ export function colorShader(stack: boolean): string {
     '}',
     'void main() {',
     '  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));',
-    `  emitRGB(tone(v, ${KEYS.map(value).join(', ')}));`,
+    ...(inOne
+      ? [
+          `  float seen = clamp(toLightness(tone(v, ${KEYS.map(value).join(', ')})).x, 0.0, 1.0);`,
+          '  emitRGB(color * (negative > 0 ? 1.0 - seen : seen));',
+        ]
+      : [`  emitRGB(tone(v, ${KEYS.map(value).join(', ')}));`]),
     '}',
   ].join('\n');
 }
@@ -105,6 +114,7 @@ const KIND_WORD = /^(brightfield|darkfield|phase contrast|interference contrast|
 function contrastOf(p: PlaneInfo | undefined): string {
   const said = p?.contrast?.trim() ?? '';
   const kind = KIND_WORD.test(said) ? undefined : KIND.exec(p?.name ?? '')?.[1];
+  if (kind === said) return said;
   return [said, kind].filter(Boolean).join(' ');
 }
 /** The contrasts of a stack, in the order of its planes; '' stands for images whose contrast is not known. */
@@ -173,9 +183,10 @@ function blankIn(data: ArrayLike<number>, n: number, most: number): number {
 const grayOf = (p: Rgb, gray: number): number =>
   gray < 4 ? p[gray - 1]! : LUMINANCE[0] * p[0] + LUMINANCE[1] * p[1] + LUMINANCE[2] * p[2];
 /** whether more of these values are light than dark, by the most common one */
-function isBright(values: readonly number[]): boolean {
+/** most of it is light: tissue on glass, not on a dark ground */
+export function isBright(values: ArrayLike<number>): boolean {
   const n = new Float64Array(100);
-  for (const v of values) n[Math.min(99, Math.floor(v * 100))]!++;
+  for (let i = 0; i < values.length; i++) n[Math.min(99, Math.floor(values[i]! * 100))]!++;
   return n.indexOf(Math.max(...n)) >= 50;
 }
 const middle = (v: readonly number[]): number => Float64Array.from(v).sort()[Math.floor(v.length / 2)]!;
@@ -187,7 +198,7 @@ const FAR = 0.41;
 const MOST = 6;
 const NEAR = 0.2;
 /** on a dark ground: where the ground is drawn, and how much lighter the tissue is than the ground */
-const DIM = 0.172;
+export const DIM = 0.172;
 const STEP = 0.24;
 /** the darkest tissue on glass, a twentieth of it, is drawn no darker than this */
 const DEEP = 0.4;

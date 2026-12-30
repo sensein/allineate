@@ -30,7 +30,8 @@ window.
 Open <https://sensein.github.io/allineate/> in a recent desktop browser.
 
 The front page says what allineate is for and lists featured datasets. **Open in Explore** opens one on a first view,
-with its other images in the list beside it. **Details** has size, license and how to cite it. Under "Open something else" you can
+with its other images in the list beside it. **Details** has size, license and how to cite it. **Open an image** shows all datasets with
+a picture of each slab or section, where you can also choose [several images](#images-together). Under "Open something else" you can
 open images of a dandiset, a folder on your computer, or a project file. The name **allineate** in the top bar leads back to this page. A link to a view
 skips it.
 
@@ -65,11 +66,12 @@ API does not answer, the app uses a stored copy of the list and says so.
 ![Explore: the samples of subject MITU01 that have YO, one row each with a small picture and its stains, and sample 38 on screen.](img/explore.jpg)
 
 1. Type a number or a subject in **Find a sample**. **Filter** opens the rest: **Dataset** (when there are several), **Subject**,
-   **Stain** and **Region**. The line below counts what is left and names what is chosen. **Clear** shows everything again, without groups.
-2. In the same panel, **Order** puts the samples along the brain, by number or by date. **Group by** and **Then by** sort them into groups by subject,
-   stain, region or month of imaging. Grouped by stain, a sample stands under each of its stains. A dashed line says where
-   sections are missing. For MITU01 the order along the brain was measured; for the others it follows the sample numbers.
-   The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
+   **Stain** and **Region**. The line below the list's order counts what is left and names what is chosen. **Clear** shows everything again.
+2. **Arranged by** says how the list is arranged. The first property counts most. **+** adds one, and only those that tell the images apart are
+   offered. Click a name to change, move, or remove it, and the arrow beside it to turn its direction around. Dataset, subject, stain, and region give
+   headings, and a date gives one for each month. **Along the brain** and **Number** only sort. A property that stands after one that only sorts gives no
+   heading. When stain gives the headings, a sample stands under each of its stains. A dashed line says where sections are missing.
+   For MITU01 the order along the brain was measured; for the others it follows the sample numbers. The macaque sections of 001762 follow their numbers too. **note** marks those whose order is in question: point at it, or open the details, to read why.
 3. Each row shows a thumbnail, the name and the stains of a sample. **incomplete** marks one with strips that DANDI does not
    have. The arrow at the end of the row opens the details: the number of strips, the voxel size, the size on DANDI, the region,
    the acquisition date and a few fields from the sample's metadata file (pathology, fixation, embedding, microscope).
@@ -78,7 +80,7 @@ API does not answer, the app uses a stored copy of the list and says so.
 The opened sample replaces the list with its own panel: the channels (the other stains imaged in the same acquisition),
 the sample's metadata, what is known about the image on screen, and a button that goes on to Annotate. **‹ All samples** goes back to the
 list. **Next ›** and **‹ Previous** (keys **J** and **K**) go along the list, and quick presses move several samples at once. The stain you chose stays; a sample without it shows another one
-and the page says so. The browser remembers the groups and the order.
+and the page says so. The browser remembers the arrangement.
 A link carries them too, with the filters: it opens with the list beside the view. An image that allineate cannot open yet has a link
 **Opens in Neuroglancer**.
 
@@ -103,14 +105,16 @@ image. Only the images are used, not the colors or the position, and the page sa
 **Open** in the top bar has three ways to an image, in every mode:
 
 - **Datasets** shows the datasets of this site as pictures. Choose one, and each slab or section is a card. Type a number, a name, or a stain to
-  find it. One press opens it: a slab with all its stains. A photo, or another contrast of the same section, has a link of its own under the card.
+  find it. One press opens it: a slab with all its stains. Under each picture is a box for each image: tick a photo, or another contrast of the
+  same section, and press **Open**, or tick several to see them [together](#images-together).
 - **From a link or number** opens images of any public dandiset: OME-Zarr, TIFF, OME-TIFF, PNG, and JPEG.
 - **From this computer** [reads files or a folder](#open-images-on-your-computer).
 
 For a link or a number:
 
 1. Paste a dandiset number, a link to the DANDI archive, an asset id or the address of a Zarr in the archive, or take one of the
-   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or put it in another order.
+   examples, and press **Look up**. The list shows the images with small pictures (none for large files, and for OME-Zarr only where the site has one). Filter it, or change how it is
+   arranged: the line **Arranged by** works as in [Explore](#2-find-and-open-a-sample-explore), without headings.
 2. Pick one image, or [several to open them together](#images-together), and press **Open**.
 3. When the files do not say the pixel size, the page asks for it. You can leave it empty: the image then opens in pixels,
    without lengths in micrometers. For a stack it also asks for the distance from one plane to the next.
@@ -138,16 +142,20 @@ the pixel size to give or correct it. Shapes stay where they are in the image.
 
 #### Images together
 
-Pick several images, and the page asks how you want to see them. For the sections of a dataset the list is under its cards:
-**Choose several to open together**.
+Tick several images, and a bar says how many are chosen and asks how you want to see them. In a dataset the boxes are under the pictures, one
+for each stain. What you ticked stays ticked while you search; **Clear** starts again. A press on a picture opens that image alone. A slab
+says "opens alone": it cannot be open together with other images yet. **Files by name** has all files of the dandiset, also those without
+a picture here; there you can correct their sections and contrasts.
 
 - **On each other, to align them**: each image is a layer, also when they are different sections. OME-Zarr only.
 - **One after the other, as a stack**: for different sections. When the page does not know that they are different ones, the button says
   **Together, as their files say**.
-- **Side by side**: a stack with up to four images next to each other.
+- **Side by side**: a stack with up to four images next to each other, also when their files name a common space. Volumes cannot stand side by
+  side: they open on each other, and the page says so.
 
 Volumes, slides, or both can be open on each other. The list **Images** at the upper left of the view has a line for
-each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors.
+each. Switch an image off, or move its slider to see more or less of it. **Adjust** opens its brightness and colors. Each image gets its own
+black and white point when it opens ([Auto](CHANNELS.md)).
 
 - **When the files name a common space**, such as an atlas, each image stands at the place that its file states, with its turn and its
   size. A small scan then lies at its place in a large one, and a bright-field image on the dark-field image of the same section. The
@@ -158,7 +166,8 @@ each. Switch an image off, or move its slider to see more or less of it. **Adjus
   image that you delete in the viewer says "removed from the view".
 - **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
   another image covers it.
-- **Different sections** without a common space become a stack instead: one section after the other.
+- **Different sections** without a common space become a stack instead: one section after the other. **On each other, to align them** opens them as layers,
+  to compare or align them.
 - **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
@@ -180,9 +189,44 @@ Some datasets hold scene files: views in which their makers put several images t
 - A link and a project file bring the scene back, with the places from the scene file. They say so when the scene file has changed since.
   Points that you add, move or rename in the layer "scene places" come back in the layer "added places".
 
+##### Align them automatically
+
+**Align two images** lets software lay one open image on another. The button is under the image, however the images are
+shown: on each other, one after the other, or side by side. Choose which image stays, which one moves, and **Align automatically** or
+**By hand…**. The tool **Align two images** under **Run** has the same list of images. **Align automatically** in the list of images on each
+other does the same for that image. A slab has no such button: the dataset says where its stains, MRI, and photo lie.
+
+1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
+   most that it moves one, and 25 degrees the most that it turns one.
+2. It works on the plane that you see, and takes a few seconds. When the images still load, it waits for them first. **Stop** ends it.
+3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Of a color image
+   you see how light it is; on white glass, how dark, so that the tissue has the color and the glass is black. Zoom and move to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
+   Drawing, shapes, and Save wait until then.
+4. **Adjust** with the name of an image opens **Display** for it: black point, white point, gamma, and Auto. **Own colors** shows both images in
+   their own colors, one over the other. What you set before counts here, and what you set here stays when you go back.
+5. After **Keep it** or **Drop it**, **Side by side** is beside **Align two images**. It shows the images apart, up to four at a time, each still
+   where you aligned it. The button is there whenever flat images lie on each other, however they were opened. Volumes have no such view.
+   Of two images side by side, the same button is **On each other**. Two that you chose from three or more on each other have **Back to all 3 images**
+   there instead. When you align the two again, the software starts from there.
+   While only the two are open, a project file holds only these two: go back first to save all images. **Save** says so when others were aligned.
+   A view side by side shows its image turned and sized as a whole; a stretch in one direction shows in the outlines and in the place that the views share.
+   Images that you aligned with each other stay together: when you align one of them to an image outside this group, the whole group moves along,
+   and when you align two of the same group, only the one that you chose to move does.
+   Of three images or more on each other, the others stay in place. When that is the first one, it stands still on the screen and the
+   others are laid on it anew, because places are counted in the first image.
+6. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
+   can really differ that much, or the fit can be wrong. The 5 % is a choice, not a measured limit.
+
+The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
+stretches the image. It does not bend it, so torn or squeezed tissue will not fit everywhere. Nobody has checked the result: the list says
+"fitted by software, not checked". When the images do not get better, or would move too far, the page says so and changes nothing.
+
+It runs in your browser, on the graphics card (WebGPU). When the browser has none, or the graphics card fails, it runs on the processor, and the page says
+so. No image is sent anywhere. The result is kept like an alignment by hand, and **Align by hand…** can correct it: mark pairs of places then.
+
 ##### Align them by hand
 
-**Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
+**Align by hand…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
 volume, and for two slides or slabs.
 
 1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
@@ -224,7 +268,7 @@ OME-Zarr and NIfTI on your computer do not open yet.
    from the names: `*_{section}_{contrast}` fits `brain_12_Nissl.tif`. `{section}` is a number, and `*` is any text. The page
    shows what it reads from the first, the middle and the last name: check these before you press **Read the names**. When the
    sections are evenly spaced, give the distance from one section number to the next and press **Fill in positions**.
-3. Choose the order (section, position or contrast), pick the images, and press **One after the other, as a stack**.
+3. Under **Arranged by**, choose section, position, or contrast. Then pick the images, and press **One after the other, as a stack**.
 
 The page reads a section number from a name only when the name is clear, such as `slice012` or `M23_s012_DF`. Check the list all
 the same. Files of other formats, such as CZI, are counted but not shown.
@@ -410,8 +454,11 @@ image is an outline in the others.](img/compare-images.jpg)
 - A shape belongs to the image you draw it on. The other views show it as a dashed outline, and so do the other stains of the
   section when you flip. **Outlines of other images** turns this off.
 
-**Align two images.** Without an alignment, images lie center on center, and the line above the view says "not aligned". Press
-**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
+**Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
+says "placed by its file", or "placed by its dataset" when only other files there name it. The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
+says "not aligned". Press
+**Align two images**, then **By hand…**. It offers to lay the image of the active view on that of the first view (the second view's image when the
+first is active).
 
 - **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
   and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.
@@ -426,8 +473,9 @@ image is an outline in the others.](img/compare-images.jpg)
 - **Done** keeps the alignment. **Cancel** brings back the one from before. Points that you did not use are asked about first.
 
 An alignment turns the view, never the image: shapes keep their pixels, also when you align later. If you align image A to B, and
-then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. The views only
-follow a shift, a turn, a mirror and one size: torn or stretched sections fit in one place at a time.
+then B to C, A comes along. The alignment and the views are in the project file, and in the link for images from DANDI. A view
+shows an image turned, mirrored, and sized, but not stretched in one direction. Outlines and the cursor of another view follow the stretch, too.
+Torn sections fit in one place at a time.
 
 ## 4. Draw and label regions (Annotate)
 

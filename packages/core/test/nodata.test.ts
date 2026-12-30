@@ -255,6 +255,7 @@ describe('strips the archive does not hold completely', () => {
     const [, id, file] = url.match(/zarr\/0{8}-0{4}-0{4}-0{4}-0{11}([a-f])\/(.*)$/) as unknown as [string, string, string];
     const b = broken[`${id}/${file}`];
     if (typeof b === 'number') return new Response('<Error/>', { status: b });
+    if (file === 'zarr.json') return new Response('<Error/>', { status: 404 }); // these strips have the old form
     if (file !== '.zattrs') return Response.json({ shape: [1, 1, 4, 120, 40], chunks: [1, 1, 4, 64, 40] });
     const coordinateTransformations = [
       { type: 'scale', scale: [1, 1, 1, 1, 1] },

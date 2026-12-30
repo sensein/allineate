@@ -5,6 +5,28 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Align two images automatically (issue #654)
+
+**Align two images** lays one open image on another, for example two neighboring sections, whether they are on each other, one after the other, or
+side by side. You choose which one moves. **Side by side**, next to it, shows images that lie on each other apart again, still aligned. The tool of that name under **Run** has the same list of images. **Display** works on the result, for
+each image by itself, and what you set there stays when you go back. It runs in your browser, on the graphics card where there is one. You
+see the images before and after, and keep the result or drop it. Nobody has checked it, and the page says so. **On each other, to align them** in **Open** opens sections as layers for this.
+See [the guide](user/GUIDE.md#align-them-automatically).
+
+### Open an image from the front page, and each image with its own brightness (issue #654)
+
+The front page has a button **Open an image**. It leads to the datasets with their pictures, where you can choose one or several images.
+
+Images that are open on each other now each get **Auto** when they open. Before, they stayed as stored, and dark field covered bright field.
+**Side by side** now shows bright field and dark field of one section side by side, each where its file places it. Before, they opened on each
+other, because their files name the same space. Images of one section that were scanned in parts have names of their own under the picture, such as "chunk 2".
+
+### Choose several images under their pictures (issue #654)
+
+In **Open**, each picture of a dataset has a box for each of its images. Tick two or more, and a bar asks how you want to see them: on each other,
+one after the other, or side by side. Before, this was only in a second list, behind a link below all pictures. That list is still there as
+**Files by name**, for files without a picture. A slab still opens alone.
+
 ### One name for everything (issue #646)
 
 The Python package, the npm packages, and the names inside the files are now **allineate**; before, they were `hwseg`. Label files have the format name

@@ -39,7 +39,7 @@ model and no automatic label has been checked against labels made by experts. Wo
 | Compare a slab with its photo, its MRI or other stains | choose what is shown with **Views** |
 | Outline a structure and name it | **Annotate**: draw, then choose a name from a list, an ontology or your own words |
 | Run a model or Python on what you see | the **Run** tab in Annotate |
-| Put two images of the same tissue on each other | **Align…** in the list of images, by hand ([guide](docs/user/GUIDE.md#align-them-by-hand)) |
+| Put two images of the same tissue on each other | **Align two images**, under the image, by software or by hand ([guide](docs/user/GUIDE.md#align-them-by-hand)) |
 | Ask an expert to check labels | make a set of structures and send the link; it opens in **Review** ([format](docs/review/REVIEW-SET.md)) |
 | Keep your work, or hand it on | **Save** gives a project file, **Export labels** a label file, **Share** a link |
 

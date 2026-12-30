@@ -346,7 +346,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   };
   /** an image opens without shapes: the project file that is open can have some of it (#565). null: it has none */
   function openFor(h, asset) {
-    const p = state.project, d = p && p.hook !== h && inFile(p).find((x) => assetOf(x) === asset); return d ? openDoc(h, p, d) : null;
+    const p = state.project, d = p && p.hook !== h && inFile(p).find((x) => assetOf(x) === asset || h.trace.madeOn(assetOf(x), asset)); return d ? openDoc(h, p, d) : null;
   }
   async function openDoc(h, p, d) {
     tell('Opening the shapes of this image.', 60000);                              // the labels need Python, which takes seconds to start
