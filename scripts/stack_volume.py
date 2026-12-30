@@ -134,7 +134,7 @@ def not_glass(im, below):
 
 def in_plane(first, um, F):
     """The field without what leads out of the plane of the section: the plane fitted to it by least squares, as scripts/section_places.py does, and each
-    point moved square to the plane until it lies in it. Also how far each point was moved, um."""
+    point moved square to the plane until it lies in it. Also how far each point was moved, um, and the direction square to the plane."""
     ok = np.isfinite(F).all(0)
     y, x = np.nonzero(ok)
     P = F[:, ok]
@@ -201,7 +201,7 @@ def rows_of(s):
         own = zarr.open_group(q["store"], mode="r")[r["path"]]
         a = own.attrs["allineate"]
         # an image in another space than the section needs the ending of its name, too: FS_BF has parts and repeats, FS_run-1_BF
-        stain, end = q["stain"], q.get("ending")
+        stain, end = q.get("take", {}).get(r["sample"], q["stain"]), q.get("ending")
         its = [i for i in r["images"] if f"_stain-{stain}" in i["path"] and (i["path"].endswith(end) if end else i["space"] == "section")]
         its = [(i["path"], to_image(own.attrs, i["space"])) for i in its]
         its = [(p, m.tolist()) for p, m in its if m is not None][: None if end else 1]
@@ -225,34 +225,78 @@ def rows_of(s):
     return have, out
 
 
-def piece(s, row, folder):
+def images_of(row):
+    return row.get("images", [dict(zarr=row["zarr"], from_section=np.eye(2, 3))])
+
+
+def bent(s, row, p0, pum, F):
+    """The voxels of a section that is bent in 3-D: fine points of it are put into the grid, and a voxel gets the mean of its points."""
     step, first, shape = grid_of(s)
-    p0, pum, F = field(s, row)
     P, Q = finer(F, int(np.ceil(np.max(pum) / (0.4 * step))), s["sections"]["jump_um"])
-    um, color = p0[:, None] + Q * pum[:, None], s["image"]["value"] == "color"
-    v, seen = None, np.zeros(P.shape[1], bool)
-    for one in row.get("images", [dict(zarr=row["zarr"], from_section=np.eye(2, 3))]):
+    im, i0, ipx = image(s, row, row["zarr"])
+    at = (p0[:, None] + Q * pum[:, None] - i0[:, None]) / ipx[:, None]
+    v = ndi.map_coordinates(im, at, order=1, mode="nearest")
+    k = np.floor((P - first[:, None]) / step + 0.5).astype(int)
+    i, inv, n = np.unique(np.ravel_multi_index(inside(row, k, shape), shape), return_inverse=True, return_counts=True)
+    return i, (np.bincount(inv.ravel(), v) / n)[None]
+
+
+def inside(row, k, shape):
+    if (k < 0).any() or (k >= np.array(shape)[:, None]).any():
+        raise SystemExit(f"{row['sample']} does not fit into the grid")
+    return tuple(k)
+
+
+def flat(s, row, p0, pum, F):
+    """The voxels of a section that keeps its plane: every voxel that the plane goes through, and from its middle back to the point of the section.
+    So no voxel between others is missed. The image is smoothed to the size of a voxel first."""
+    from scipy.spatial import cKDTree
+    step, first, shape = grid_of(s)
+    P, Q = finer(F, int(np.ceil(np.max(pum) / (0.4 * step))), s["sections"]["jump_um"])
+    _, _, n = in_plane(p0, pum, F)
+    here = np.unique(np.ravel_multi_index(inside(row, np.floor((P - first[:, None]) / step + 0.5).astype(int), shape), shape))
+    for size, jump in zip(shape, (shape[1] * shape[2], shape[2], 1)):         # and the voxels around them
+        at = here // jump % size
+        here = np.unique(np.concatenate([here, here[at > 0] - jump, here[at < size - 1] + jump]))
+    k = np.stack(np.unravel_index(here, shape))
+    X = first[:, None] + k * step
+    high = n @ (X - P[:, :1])
+    k, X = (q[:, np.abs(high) <= step / 2 * np.abs(n).sum()] for q in (k, X))
+    X = X - n[:, None] * (n @ (X - P[:, :1]))
+    far, j = cKDTree(P.T).query(X.T)
+    k, X, j = k[:, far <= 0.4 * step], X[:, far <= 0.4 * step], j[far <= 0.4 * step]
+    # from the nearest fine point a step within its cell of the field
+    y, x = np.clip(np.floor(Q[:, j]).astype(int), 0, np.array(F.shape[1:])[:, None] - 2)
+    a, b, d = F[:, y + 1, x] - F[:, y, x], F[:, y, x + 1] - F[:, y, x], X - P[:, j]
+    aa, ab, bb, da, db = (a * a).sum(0), (a * b).sum(0), (b * b).sum(0), (d * a).sum(0), (d * b).sum(0)
+    det = np.maximum(aa * bb - ab * ab, 1e-9)
+    um = p0[:, None] + (Q[:, j] + np.clip(np.stack([da * bb - db * ab, db * aa - da * ab]) / det, -0.5, 0.5)) * pum[:, None]
+    wide = 0.3 * step * pum / np.sqrt([np.median(aa), np.median(bb)])          # um in the section
+    color, v, seen = s["image"]["value"] == "color", 0, np.zeros(len(j), bool)
+    for one in images_of(row):
         im, i0, ipx = image(s, row, one["zarr"])
         m = np.array(one["from_section"])
         at = (m[:, :2] @ um + m[:, 2:] - i0[:, None]) / ipx[:, None]
-        if not color:
-            v, seen[:] = ndi.map_coordinates(im, at, order=1, mode="nearest"), True
-            continue
-        # where a section has several images, a later one only fills what those before it do not show
-        new = ~seen & (ndi.map_coordinates(not_glass(im, s["image"]["glass_below"]), at, order=1, mode="constant") > 0.5)
-        v = np.zeros((3, len(seen))) if v is None else v
-        for c in range(3):
-            v[c, new] = ndi.map_coordinates(im[c], at[:, new], order=1, mode="nearest")
+        im = im if color else im[None]
+        put = lambda q, how: ndi.map_coordinates(ndi.gaussian_filter(q.astype(np.float32), wide / ipx), at, order=1, mode=how)
+        # glass is no data: a voxel needs tissue in half of what it covers. A later image only fills what those before it do not show
+        w = not_glass(im, s["image"]["glass_below"]) if color else np.ones(im.shape[1:], np.float32)
+        part = put(w, "constant" if color else "nearest")
+        new = ~seen & (part > 0.5)
+        v = v + np.where(new, np.stack([put(c * w, "nearest") for c in im]) / np.maximum(part, 0.5), 0)
         seen |= new
-    k = np.floor((P - first[:, None]) / step + 0.5).astype(int)
-    if (k < 0).any() or (k >= np.array(shape)[:, None]).any():
-        raise SystemExit(f"{row['sample']} does not fit into the grid")
-    i, inv, n = np.unique(np.ravel_multi_index(tuple(k), shape), return_inverse=True, return_counts=True)
-    inv, m = inv.ravel(), np.bincount(inv.ravel(), seen)
-    v = np.stack([np.bincount(inv, np.where(seen, c, 0)) for c in np.atleast_2d(v)]) / np.maximum(m, 1)
-    has = m >= n / 2                                                          # glass is no data: a voxel needs tissue in half of its points
-    i, v = i[has], np.clip(np.rint(v[:, has] * s["image"]["times"]), 1, 255 if color else 65535).astype(np.uint8 if color else np.uint16)
+    return np.ravel_multi_index(tuple(k[:, seen]), shape), v[:, seen]
+
+
+def piece(s, row, folder):
+    p0, pum, F = field(s, row)
+    color = s["image"]["value"] == "color"
+    if color and not s["sections"].get("flat"):
+        raise SystemExit("a color volume needs sections that keep their plane (`flat`)")
+    i, v = (flat if s["sections"].get("flat") else bent)(s, row, p0, pum, F)
+    v = np.clip(np.rint(v * s["image"]["times"]), 1, 255 if color else 65535).astype(np.uint8 if color else np.uint16)
     np.savez_compressed(folder / f"{row['value']:04d}_{row['sample']}.npz", i=i, v=v if color else v[0], rim=np.zeros(len(i), bool))
+    P = np.stack(np.unravel_index(i, grid_of(s)[2])) * grid_of(s)[0] + grid_of(s)[1][:, None]
     return dict(row, voxels=len(i), edge_um=[round(float(q), 1) for q in P.min(1)] + [round(float(q), 1) for q in P.max(1)])
 
 
@@ -332,18 +376,20 @@ def most(v):
     return out
 
 
-def write(g, v, levels, half, step, first, name, kind, about, lead=True):
+def write(g, v, levels, half, step, first, name, kind, about, lead=True, empty=False):
     """The levels of one volume in the group g, one file each, and their places; v: z y x, or c z y x"""
     import zarr.codecs
     v = np.asarray(v)
     v = v if v.ndim == 4 else v[None]
-    extra, each, ds = (1, len(v)) if lead else (), (1, 1) if lead else (), []
+    extra, ds = (1, len(v)) if lead else (), []                               # the colors of a voxel are in one chunk
     names = (["t", "c"] if lead else []) + ["z", "y", "x"]
     for lv in range(levels):
         up = tuple(-(-n // CHUNK) * CHUNK for n in v.shape[1:])
-        a = g.create_array(str(lv), shape=(*extra, *v.shape[1:]), chunks=(*each, *[CHUNK] * 3), shards=(*extra, *up), dtype=v.dtype, fill_value=0,
+        a = g.create_array(str(lv), shape=(*extra, *v.shape[1:]), chunks=(*extra, *[CHUNK] * 3), shards=(*extra, *up), dtype=v.dtype, fill_value=0,
                            compressors=zarr.codecs.BloscCodec(cname="zstd", clevel=5, shuffle="shuffle", typesize=v.dtype.itemsize), dimension_names=names)
         a[...] = v[None] if lead else v[0]
+        if empty:
+            a.attrs["_FillValue"] = 0                                          # the usual word for the value of a voxel without data
         f, one, none = 2 ** lv, [1.0] * len(extra), [0.0] * len(extra)
         ds.append(dict(path=str(lv), coordinateTransformations=[dict(type="sequence", input=dict(path=str(lv)), output=dict(name="physical"), transformations=[
             dict(type="scale", scale=one + [float(q * f) for q in np.broadcast_to(step, 3)]),
@@ -383,10 +429,10 @@ def volume(s):
     part = fresh(out)
     g = zarr.open_group(part, mode="w", zarr_format=3)
     g.attrs["ome"] = dict(version="0.6", multiscales=[write(g, V, s["levels"], lambda v: mean_of_data(v, s["mean_needs"]), step, first, name, "mean of voxels with data",
-                                                            f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data")], omero=channel(s["channel"], np.iinfo(V.dtype).max))
+                                                            f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data", empty=True)], omero=channel(s["channel"], np.iinfo(V.dtype).max))
     if about:
         text = {k: s[k] for k in ("space", "description") if k in s}
-        g.attrs["allineate"] = dict(text, sections=len(files), left_out=about["left_out"])
+        g.attrs["allineate"] = dict(text, no_data=0, sections=len(files), left_out=about["left_out"])
         L = g.create_group("labels")
         L.attrs["ome"] = dict(version="0.6", labels=["sections"])
         q = L.create_group("sections")

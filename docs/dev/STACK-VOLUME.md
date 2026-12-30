@@ -26,9 +26,25 @@ For 000108: `STACK_PIECES` and `STACK_OUT`, and only `volume`.
 
 - `files.json` in the temporary folder is the list of files that the DANDI API gives: `path` and `zarr` of each.
 - Python packages: numpy, scipy, zarr 3, nibabel, pillow. The images of 001762 also need `zarr_jpegxl` from the dandi-001762 repository.
-- Time for one series of 001762 on 8 cores: pieces 21 s, volume 55 s, check 65 s. Memory: up to 9 GB. One stain of 000108: 36 to 59 s, 4 GB.
+- Time for one series of 001762 on 8 cores: pieces up to 60 s, volume 35 s (in color 75 s), check 50 s. Memory: up to 9 GB. One stain of 000108: 36 to 59 s, 4 GB.
+
+## Sections keep their plane
+
+With `flat` in the part `sections`, a section is bent only within its plane, as the slabs of 000108 are. The plane is the one that fits its field best
+(least squares, as `scripts/section_places.py` does), and each point of the field is moved square to the plane until it lies in it. Then every voxel
+that the plane goes through is traced back to its point in the section, so no voxel is missed. Without `flat`, the field is used in full.
+
+- What it costs, 001762, all sections: the atlas agrees with the section's own labels at 0.88 (tracer) and 0.87 (Nissl) of the points, before at 0.93 and
+  0.92. Neighbors share few voxels: 1,741 of 23 million (tracer) and 25,662 of 25 million (Nissl).
+- Volume `bright` holds the bright field in three colors (uint8). It has the place of the dark field and the matrix from there that the store states.
 
 ## Settings to think about
+
+- `ending`, `take`: for images that have a space of their own: how their names end, and which one to take where a section has several.
+  001762, section c19s24: both of its images show the same section and fit its dark field equally well (likeness of the borders 0.712 and 0.709). The
+  second one is used, because its space in the store has the number of the section.
+- `glass_below`: a pixel is tissue when it is darker than the glass by this much in one color. Glass is no data.
+- The value 0 means that nothing is there. The arrays say so with `_FillValue`, and a page can draw it clear.
 
 - `voxel_um`: a section is one voxel thick in the volume. Its true thickness is not used.
 - `mean_needs`: how many of 8 voxels must have data for a voxel of the next level. Thick slabs: 2. Thin sections need 1, or they vanish in the coarse levels; there they look thicker than they are.
@@ -46,6 +62,7 @@ For 000108: `STACK_PIECES` and `STACK_OUT`, and only `volume`.
 
 ## What failed
 
+- Fine points of a flat section put into the grid left pinholes, where the plane only touches the corner of a voxel. Tracing each voxel back leaves none.
 - Sections without a place have a field without values. They stopped the first run; now they are listed as left out.
 - With `mean_needs` 1, the smaller levels of 000108 were not equal to the earlier ones.
 - Without `right_adds`, the regions agreed at only 54 % of the points.

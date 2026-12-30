@@ -152,7 +152,10 @@
         "sections": {
           "series": "tracer",
           "stain": "FS",
-          "ending": "_BF.ome.zarr"
+          "ending": "_BF.ome.zarr",
+          "take": {
+            "c19s24": "FS_run-2_BF"
+          }
         },
         "image": {
           "value": "color",
