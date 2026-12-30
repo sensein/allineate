@@ -166,7 +166,8 @@ black and white point when it opens ([Auto](CHANNELS.md)).
   image that you delete in the viewer says "removed from the view".
 - **Labels and outlines belong to the first image**, the largest volume or slide. The list names it. Tracing reads its values, also when
   another image covers it.
-- **Different sections** without a common space become a stack instead: one section after the other.
+- **Different sections** without a common space become a stack instead: one section after the other. **On each other, to align them** opens them as layers,
+  to compare or align them.
 - **Colors of slides**: the color controls act on the first image, or on the one where you pressed **Adjust**. They name it.
 - Up to 24 images can be open together. A link and a project file bring them all back. TIFF, PNG and JPEG files open as a stack only.
 
@@ -188,9 +189,44 @@ Some datasets hold scene files: views in which their makers put several images t
 - A link and a project file bring the scene back, with the places from the scene file. They say so when the scene file has changed since.
   Points that you add, move or rename in the layer "scene places" come back in the layer "added places".
 
+##### Align them automatically
+
+**Align two images** lets software lay one open image on another. The button is under the image, however the images are
+shown: on each other, one after the other, or side by side. Choose which image stays, which one moves, and **Align automatically** or
+**By hand…**. The tool **Align two images** under **Run** has the same list of images. **Align automatically** in the list of images on each
+other does the same for that image. A slab has no such button: the dataset says where its stains, MRI, and photo lie.
+
+1. Lay the image roughly in its place first, when it is far off: the software starts from where the images lie now. A quarter of the image is the
+   most that it moves one, and 25 degrees the most that it turns one.
+2. It works on the plane that you see, and takes a few seconds. When the images still load, it waits for them first. **Stop** ends it.
+3. The page shows both images before and after, side by side: the first one is green, the other one magenta, and both together are gray. Of a color image
+   you see how light it is; on white glass, how dark, so that the tissue has the color and the glass is black. Zoom and move to compare. **Keep it** lays the image there. **Drop it** leaves everything as it was.
+   Drawing, shapes, and Save wait until then.
+4. **Adjust** with the name of an image opens **Display** for it: black point, white point, gamma, and Auto. **Own colors** shows both images in
+   their own colors, one over the other. What you set before counts here, and what you set here stays when you go back.
+5. After **Keep it** or **Drop it**, **Side by side** is beside **Align two images**. It shows the images apart, up to four at a time, each still
+   where you aligned it. The button is there whenever flat images lie on each other, however they were opened. Volumes have no such view.
+   Of two images side by side, the same button is **On each other**. Two that you chose from three or more on each other have **Back to all 3 images**
+   there instead. When you align the two again, the software starts from there.
+   While only the two are open, a project file holds only these two: go back first to save all images. **Save** says so when others were aligned.
+   A view side by side shows its image turned and sized as a whole; a stretch in one direction shows in the outlines and in the place that the views share.
+   Images that you aligned with each other stay together: when you align one of them to an image outside this group, the whole group moves along,
+   and when you align two of the same group, only the one that you chose to move does.
+   Of three images or more on each other, the others stay in place. When that is the first one, it stands still on the screen and the
+   others are laid on it anew, because places are counted in the first image.
+6. When a size changed by more than 5 % in one direction, the bar says so, for example "Stretched by 8 % in one direction: look closely". Tissue
+   can really differ that much, or the fit can be wrong. The 5 % is a choice, not a measured limit.
+
+The page cannot tell whether two sections belong together: sections that lie far apart can be fitted too. The software turns, moves, and
+stretches the image. It does not bend it, so torn or squeezed tissue will not fit everywhere. Nobody has checked the result: the list says
+"fitted by software, not checked". When the images do not get better, or would move too far, the page says so and changes nothing.
+
+It runs in your browser, on the graphics card (WebGPU). When the browser has none, or the graphics card fails, it runs on the processor, and the page says
+so. No image is sent anywhere. The result is kept like an alignment by hand, and **Align by hand…** can correct it: mark pairs of places then.
+
 ##### Align them by hand
 
-**Align…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
+**Align by hand…** in the list lays an image on the first one, turned in any direction. It works for a small scan in a large one, for a slide in a
 volume, and for two slides or slabs.
 
 1. Two views open, each with one image. They move by themselves: scroll goes through the planes, Ctrl and scroll zooms, Space (or Shift)
@@ -417,7 +453,8 @@ image is an outline in the others.](img/compare-images.jpg)
 **Align two images.** Where the files name a common space, images that you open side by side lie as the files say, and the line above the view
 says "placed by its file", or "placed by its dataset" when only other files there name it. The page does not check whether that fits. Without a place or an alignment, images lie center on center, and the line
 says "not aligned". Press
-**Align…**. The image of the active view is laid on that of the first view (the second view's image when the first is active).
+**Align two images**, then **By hand…**. It offers to lay the image of the active view on that of the first view (the second view's image when the
+first is active).
 
 - **Match points** comes first. The two images are not linked now, so that you can find the same place in each. Scroll, or hold Space
   and drag, to move the image under the mouse. Pinch, or Ctrl and scroll, to zoom. `Z` zooms in at the mouse and back.

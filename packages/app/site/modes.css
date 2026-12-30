@@ -134,8 +134,11 @@ body:not([data-hw-mode="annotate"]) #hw-fl { bottom:calc(44px + var(--hw-foot, 0
 /* Explore has Fit alone, above the bar of an opened image */
 body[data-hw-mode="explore"] #hw-fr { display:flex; } body[data-hw-mode="explore"] #hw-fr > :not(#hw-fit) { display:none; } body[data-hw-mode="explore"] #hw-fit { width:auto; margin:0; padding:4px 12px; color:#eef0f2; background:#2d3136; border-color:#59616a; }
 body[data-hw-mode="explore"]:not(.hw-stack):has(#planebar:not([hidden])) #hw-fr { bottom:56px; } body[data-hw-mode="explore"].hw-cut:has(#planebar:not([hidden])) #hw-fr { bottom:82px; }
+@media (max-width:820px) { body:has(#two-back:not([hidden])) #hw-fr { bottom:calc(8px + var(--hw-foot, 0px)) !important; } }
 /* the hand alignment of volumes has names, places and scale bars of its own */
-body.hw-align3d :is(#hw-chip, #hw-fl, #hw-fr, #hw-track) { display:none !important; }
+body.hw-align3d :is(#hw-chip, #hw-fr, #hw-track), body.hw-align3d:not(.hw-autobar) #hw-fl { display:none !important; }
+/* before and after an alignment by software: Display stays, above the scale bar of the viewer */
+body.hw-align3d.hw-autobar #hw-fl { bottom:calc(44px + var(--hw-foot, 0px)); }
 #hw-chip { left:10px; top:calc(10px + var(--hw-head, 0px)); gap:8px; max-width:calc(100% - 90px); box-sizing:border-box; padding:6px 10px; border-radius:6px; background:#000c; pointer-events:none; } #hw-chip b { flex:none; max-width:calc(100% - 70px); overflow:hidden; font-weight:600; text-overflow:ellipsis; white-space:nowrap; } #hw-chip span { color:#d5dade; }
 #hw-fl { left:10px; } #hw-fr { right:10px; } :is(#hw-fl, #hw-fr) { bottom:calc(10px + var(--hw-foot, 0px)); gap:6px; } #hw-stainbtns { display:contents; }
 #hw-pos { font:12px ui-monospace, monospace !important; background:#000b !important; } #hw-scale { flex:none; box-sizing:border-box; padding:0 4px; border-bottom:3px solid #fff; text-align:center; white-space:nowrap; text-shadow:0 0 3px #000; }

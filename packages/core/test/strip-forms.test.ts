@@ -242,8 +242,8 @@ describe('a slab of old, new, and mixed strips', () => {
 
 describe('a new file that differs from the one before', () => {
   const k = '00000002-0000-4000-8000-000000000001';
-  const with_ = async (change: Parameters<typeof strip>[3]) => {
-    stores.set(k, strip('new', 1, id('old', 1), change));
+  const with_ = async (change: Parameters<typeof strip>[3], store = strip('new', 1, id('old', 1), change)) => {
+    stores.set(k, store);
     const s = new Slab([id('old', 0), k, id('old', 2)]);
     await s.init();
     return { s, j: joinOf(s, table, [...rows, { ...rows[1]!, zarr: k }])! };
@@ -274,7 +274,7 @@ describe('a new file that differs from the one before', () => {
   });
   it('a file that says that it is corrected, but not how, is refused', () => {
     const file = (name: string, corrected: boolean) => {
-      const d = JSON.parse(Buffer.from(strip('new', 1).get('zarr.json')!).toString()) as Parameters<typeof says>[0] & {
+      const d = JSON.parse(Buffer.from(stores.get(id('new', 1))!.get('zarr.json')!).toString()) as Parameters<typeof says>[0] & {
         attributes: { ome: { multiscales: { coordinateTransformations: { name: string }[] }[] }; allineate: { corrected: boolean } };
       };
       d.attributes.ome.multiscales[0]!.coordinateTransformations[0]!.name = name;
@@ -314,7 +314,12 @@ describe('a new file that differs from the one before', () => {
       [id('old', 1), [oldest]],
       [oldest, [id('old', 1)]],
     ] as const) {
-      const { s } = await with_({ was, earlier: [...earlier] });
+      // the voxels of the one there is: making them takes seconds on a slow computer
+      const store = new Map(stores.get(id('new', 1))!);
+      const d = JSON.parse(Buffer.from(store.get('zarr.json')!).toString());
+      Object.assign(d.attributes.allineate.numbers_before, { zarr_id: was, earlier_zarr_ids: earlier });
+      store.set('zarr.json', Buffer.from(JSON.stringify(d)));
+      const { s } = await with_({}, store);
       const f = field();
       f.follow(geometry(s));
       expect(f.mismatch(geometry(s))).toBeNull();

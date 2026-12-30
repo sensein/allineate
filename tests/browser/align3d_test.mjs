@@ -2,13 +2,14 @@
 // place in the brain, and the block was "cut out" turned and moved, which its file does not say. The test clicks the same places in both, as a
 // person would, and then the layer has to hold the right value everywhere. No image may move while a point is placed. Then: the fit in one
 // space, undo, a link, back to the file's place, the saved file, a slide laid into the volume, and cancel.
-// Env: SITE, SHOT_DIR, PORT
+// At the end: the same by software (align_auto.mjs). Env: SITE, SHOT_DIR, PORT, ONLY=auto (that part alone)
 import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { openData } from './controls.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
+import { alignAuto, SLIDES } from './align_auto.mjs';
 const PORT = +(process.env.PORT || 8471), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -32,6 +33,7 @@ const S = [
   ['whole_XPCT.ome.zarr', volume([50, 60, 80], [20, 10, 10], (p) => p)],
   ['block_XPCT.ome.zarr', volume([40, 48, 56], [5, 5, 5], (p) => put(CUT, p))],
   ['slide_BF.ome.zarr', makeZarr({ version: '0.5', axes: [C, um('y'), um('x')], shape: [1, 200, 240], chunk: [1, 100, 100], dtype: 'uint16', scale: [1, 1, 1], levels: 2, value: ([, y, x]) => Math.round(brain(put(SLIDE, [0, y, x]))) })],
+  ...SLIDES,
 ].map(([name, store], i) => ({ asset_id: `a${i}000000-0000-4000-8000-00000000000${i}`, zarr: `b${i}000000-0000-4000-8000-00000000000${i}`, blob: null, path: `sub-A/micr/${name}`, size: 1000 + i, modified: '2026-01-02T00:00:00Z', store }));
 const row = ({ store, ...f }) => f, cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };   // eslint-disable-line no-unused-vars
 async function archive(ctx) {
@@ -49,9 +51,10 @@ async function archive(ctx) {
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 async function fresh(at, more = {}) { const ctx = await browser.newContext({ viewport: { width: 1300, height: 850 }, ...more }); await archive(ctx); const p = await ctx.newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); await p.goto(at); return p; }
 const shot = (p, name) => p.screenshot({ path: path.join(SHOTS, `align3d_${name}.png`) }), said = (p) => p.textContent('#od-say');
-async function pick(p, ...names) {
+/** `on` as the last name: open on each other; `beside`: side by side */
+async function pick(p, ...names) { const b = names.at(-1) === 'on' && names.pop() ? '#od-on' : names.at(-1) === 'beside' && names.pop() ? '#od-beside' : '#od-open';
   await openData(p); await p.fill('#od-input', '000001'); await p.click('#od-form button[type=submit]'); await p.waitForSelector('#od-rows li', { timeout: 30000 });
-  for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent('#od-open'); await p.click('#od-open'); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
+  for (const n of names) await p.click(`#od-rows li:has-text("${n}") input`); const t = await p.textContent(b); await p.click(b); await p.waitForFunction(() => !document.getElementById('opendata').open || document.getElementById('od-ok') || document.getElementById('od-say').className === 'od-bad', null, { timeout: 30000 }); return t;
 }
 /** the first image is there and on screen; what the page says about the images */
 async function up(p, name) {
@@ -86,6 +89,7 @@ const onWhole = (q, voxel = [5, 5, 5], place = CUT) => put(place, q.map((v, i) =
 /** in the views the block has the voxels of the whole */
 const inView = (q, voxel = [5, 5, 5]) => q.map((v, i) => (v * voxel[i]) / W[i]);
 
+if (process.env.ONLY === 'auto') { await alignAuto({ check, fresh, pick, up, shot, frame, archive, url: URL0 }); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0); }
 const A = await fresh(`${URL0}?app=annotate&sub=MITU01`); await A.waitForFunction(() => window.__shell && window.__modes, null, { timeout: 60000 });
 await pick(A, 'block_XPCT', 'whole_XPCT'); let U = await up(A, 'whole'); check('the block is not aligned, and can be', !U.fail && U.how.join() === 'center' && /not aligned/.test(U.rows[1]) && /Align/.test(U.rows[1]) && !/Align/.test(U.rows[0]), JSON.stringify(U));
 await start(A); await shot(A, 'start'); let I = await info(A); check('two views, each with its image, and what to do first', I && I.on && I.pairs === 0 && /^Click a place that you find in both images/.test(await text(A, '#al3-say')) && (await A.isDisabled('#al3-done')), JSON.stringify(I));
@@ -171,4 +175,5 @@ for (const q of ON) { still = (await mark(A, 1, [0.5, q[1] / 10, q[2] / 10])) &&
   await touch('touchStart', [at]); await sleep(40); await touch('touchEnd', []); await sleep(400); check('a tap marks', (await info(T)).next.side === 'other' && JSON.stringify(await looks(T)) === JSON.stringify(zoomed), JSON.stringify((await info(T)).next));
   const slider = (v) => frame(T).evaluate((q) => { const e = document.querySelector('.al3-head[data-side=own] input'); if (q) { e.value = q; e.dispatchEvent(new Event('input')); } return [+e.value, +e.max]; }, v), z = async () => (await looks(T))[1].at[0] * 4; await slider(9); await sleep(300); const z9 = await z();
   await frame(T).evaluate(() => [...document.querySelectorAll('.al3-head[data-side=own] .al3-step')].pop().click()); await sleep(300); check('a slider and buttons go through the planes', Math.abs(z9 - 9.5) < 1e-3 && Math.abs((await z()) - 10.5) < 1e-3 && (await slider())[0] === 10, JSON.stringify([z9, await z(), await slider()])); await shot(T, 'touch'); await T.context().close(); }
+await alignAuto({ check, fresh, pick, up, shot, frame, archive, url: URL0 });
 await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : 'all passed'); process.exit(fails ? 1 : 0);
