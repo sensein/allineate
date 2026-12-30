@@ -33,7 +33,7 @@
     "picture": {
       "src": "featured/macaque-template.webp",
       "alt": "A section through the MRI template of a macaque brain, in gray, crossed by many thin lines, purple and green, that are the tracer and Nissl sections",
-      "made": "Plane x = 156 of the template (0.25 mm): template in gray, tracer sections in green, Nissl sections in purple, each drawn three pixels wide of a picture twice this size",
+      "made": "Plane x = 156 of the template (0.25 mm): template in gray, tracer sections in purple, Nissl sections in green, each drawn three pixels wide of a picture twice this size",
       "um": 66000,
       "marks": [
         {
@@ -165,7 +165,7 @@
                 "range": [94, 5078],
                 "window": [0, 7586]
               },
-              "color": "#5ac86e",
+              "color": "#c08cff",
               "gamma": 0.44
             },
             "name": "image 2"
@@ -197,7 +197,7 @@
                 "range": [4357, 11890],
                 "window": [0, 17359]
               },
-              "color": "#c08cff",
+              "color": "#5ac86e",
               "gamma": 0.73
             },
             "name": "image 4"
