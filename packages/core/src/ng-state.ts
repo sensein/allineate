@@ -129,6 +129,7 @@ export const ownFileShader = (s: string): string | null =>
   [
     colorShader(false),
     colorShader(true),
+    colorShader(false, false, true),
     grayShader(1, true),
     ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
   ].find((p) => squashed(p) === squashed(s)) ?? null;
@@ -169,7 +170,7 @@ function imageLayers(
     ...(at.place ? { ...at.place(i), opacity } : {}),
     tab: 'rendering',
     ...(i ? { blend: 'additive' } : {}),
-    shader: v.apart ? grayShader(1) : n === 1 && !v.rgb ? grayShader(1, hollow) : fileShader(n, v.rgb, stack),
+    shader: v.apart ? grayShader(1) : v.rgb ? colorShader(stack, false, hollow) : grayShader(n, hollow),
     ...(Object.keys(controls).length ? { shaderControls: controls } : {}),
   }));
 }

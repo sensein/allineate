@@ -550,6 +550,7 @@ describe('sanitizeState: shaders', () => {
       CHANNEL_SHADER,
       colorShader(false),
       colorShader(true),
+      colorShader(false, false, true),
       fileShader(2, false),
       grayShader(1),
       grayShader(1, true),
