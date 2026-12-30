@@ -395,7 +395,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     openFrame(f, 'ng/index.html?embedded=1', JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: extent, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
-    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
+    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note); sayOver(files.note);   // a list that may be old is said over the image
     updateInfo(); return current;
   } catch (e) {
     if (!latest()) return replaced(bt);
