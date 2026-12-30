@@ -67,11 +67,14 @@
       ]
     },
     "mean_needs": 1,
+    "spatial_reference": "bids::template/template_res-250um_desc-MSME_T2w.ome.zarr",
     "sections": {
       "store": "$STACK_DATA/store/labels/derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
       "store_name": "derivatives/labels/sub-MR243/micr/sub-MR243_desc-labels_dseg.ome.zarr",
       "sections": { "dandiset": "001762", "version": "draft", "path": "derivatives/labels/sections.tsv" },
     "field": "coordinateTransformations/template",
+      "flat": true,
+      "warnings": { "c09s45": "It does not match the template at its place." },
       "jump_um": 340,
       "labels": true
     },
@@ -86,7 +89,7 @@
       "nissl": {
         "name": "sub-MR243_stain-nissl_space-LINC_desc-stacked_BF",
         "pieces": "$STACK_WORK/pieces-nissl",
-        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Darkness of the stain times 100: 255 minus the mean of the three colors. Placed by software, not checked by a person.",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Each section is flat: the points of its stored field were moved onto the plane fitted to them (median 0.23 mm, 99 % within 1.0 mm, at most 1.5 mm). Where two sections share a voxel, the stronger stain wins, here the darker one. Darkness of the stain times 100: 255 minus the mean of the three colors. Placed by software, not checked by a person.",
         "channel": {
           "label": "Nissl",
           "color": "FFFFFF",
@@ -111,7 +114,7 @@
       "tracer": {
         "name": "sub-MR243_stain-FS_space-LINC_desc-stacked_DF",
         "pieces": "$STACK_WORK/pieces-tracer",
-        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Brightness times 100: the mean of the three colors. Placed by software, not checked by a person.",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Each section is flat: the points of its stored field were moved onto the plane fitted to them (median 0.23 mm, 99 % within 1.0 mm, at most 1.5 mm). Where two sections share a voxel, the stronger stain wins, here the brighter one. Brightness times 100: the mean of the three colors. Placed by software, not checked by a person.",
         "channel": {
           "label": "tracer, dark field",
           "color": "55DD55",
@@ -132,6 +135,35 @@
           "c19s30",
           "c19s50"
         ]
+      },
+      "bright": {
+        "name": "sub-MR243_stain-FS_space-LINC_desc-stacked_BF",
+        "pieces": "$STACK_WORK/pieces-bright",
+        "description": "Sections at their places in the template, one voxel thick, because their thickness is not known. Nothing is filled between them. Each section is flat: the points of its stored field were moved onto the plane fitted to them (median 0.23 mm, 99 % within 1.0 mm, at most 1.5 mm). Where two sections share a voxel, the stronger stain wins, here the darker one. The three colors of the bright field image; glass is left empty (0). Placed by software, not checked by a person.",
+        "channel": {
+          "channels": [
+            { "label": "red", "color": "FF0000" },
+            { "label": "green", "color": "00FF00" },
+            { "label": "blue", "color": "0000FF" }
+          ],
+          "window": [
+            0,
+            255
+          ]
+        },
+        "sections": {
+          "series": "tracer",
+          "stain": "FS",
+          "ending": "_BF.ome.zarr",
+          "take": {
+            "c19s24": "FS_run-2_BF"
+          }
+        },
+        "image": {
+          "value": "color",
+          "times": 1,
+          "glass_below": 10
+        }
       }
     }
   },
