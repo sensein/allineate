@@ -1,7 +1,6 @@
 // Which images are side by side, and where each view looks (issue #280): the part a link or a project file keeps. A view
 // of a stack names its image by its number (`plane`); a view of a sample with stains names it by its role (view-set.ts, issue #306). Pure.
-import { invert, apply, type ImageSize, type Pose } from './align.js';
-import type { PlaneAlign } from '@allineate/core';
+import { invert, apply, matrixOf, partsOf, type ImageSize, type Laid, type Pose } from './align.js';
 
 /** A place in the common plane (um) and the zoom (um per screen pixel). */
 export interface Place {
@@ -58,19 +57,31 @@ export interface PlaneCamera {
   turn: [number, number, number, number];
   zoom: number;
 }
-type Laid = Pick<PlaneAlign, 'turn' | 'mirror' | 'scale'> | undefined;
-export function cameraFor(im: ImageSize, pose: Pose, laid: Laid, at: Place): PlaneCamera {
+export function cameraFor(im: ImageSize, pose: Pose, laid: Laid | undefined, at: Place): PlaneCamera {
   const [x, y] = apply(invert(pose), [at.x, at.y]);
   // the view turns against the image; a mirrored image is seen from behind (half a turn about the axis down the screen)
-  const half = (-(laid?.turn ?? 0) * Math.PI) / 360;
+  const { turn, mirror } = partsOf(laid?.m);
+  const half = (-turn * Math.PI) / 360;
   const [s, c] = [Math.sin(half), Math.cos(half)];
-  return { x, y, turn: laid?.mirror ? [s, c, 0, 0] : [0, 0, s, c], zoom: at.um / unit(im, laid) };
+  return { x, y, turn: mirror ? [s, c, 0, 0] : [0, 0, s, c], zoom: at.um / unit(im, laid) };
 }
 /** um of the common plane that one of Neuroglancer's steps in the plane stands for: its smaller pixel side */
-const unit = (im: ImageSize, laid: Laid) => (laid?.scale ?? 1) * Math.min(...im.um);
-export function placeOf(im: ImageSize, pose: Pose, laid: Laid, c: Pick<PlaneCamera, 'x' | 'y' | 'zoom'>): Place {
+const unit = (im: ImageSize, laid: Laid | undefined) => partsOf(laid?.m).scale * Math.min(...im.um);
+export function placeOf(im: ImageSize, pose: Pose, laid: Laid | undefined, c: Pick<PlaneCamera, 'x' | 'y' | 'zoom'>): Place {
   const [x, y] = apply(pose, [c.x, c.y]);
   return { x, y, um: c.zoom * unit(im, laid) };
+}
+
+/**
+ * From the common plane to the pixels of a view, whose middle is at `mid` and shows `at`. A view turns, mirrors, and sizes its image but does not
+ * stretch it: where the alignment does, places away from the middle are drawn where the image of this view has them.
+ */
+export function toView(laid: Laid | undefined, at: Place, [cx, cy]: readonly [number, number]): Pose {
+  const [a, b, c, d] = laid?.m ?? [1, 0, 0, 1];
+  const v = matrixOf(partsOf(laid?.m));
+  const k = 1 / ((a * d - b * c) * at.um);
+  const p = { a: k * (v[0] * d - v[2] * b), b: k * (v[1] * d - v[3] * b), c: k * (v[2] * a - v[0] * c), d: k * (v[3] * a - v[1] * c) };
+  return { ...p, x: cx - p.a * at.x - p.c * at.y, y: cy - p.b * at.x - p.d * at.y };
 }
 
 /** a round length for a scale bar of at most `px` screen pixels, and its text */

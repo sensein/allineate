@@ -628,7 +628,7 @@ async function showPlanes() {
   const names = h && h.ready ? h.core.dimensionNames() : [], z = names.length ? Math.max(0, Math.min(n - 1, Math.floor(h.core.position()[names.indexOf(ax || 'z')] ?? 0))) : 0, px = (im.planes && im.planes[z] && im.planes[z].pixel) ?? im.voxel[2];
   // of images that are open together the finest one in the middle of the view is named, and beside it the first, whose size the button corrects
   const on = new Set(im.beside && names.length ? h.core.layers().filter((l) => l.visible !== false && l.opacity !== 0).map((l) => l.name) : []), px3 = im.beside && names.length ? pixelsAt(im, ['z', 'y', 'x'].map((k) => h.core.position()[names.indexOf(k)] ?? 0), (l) => on.has(l)) : null, fine = px3 && px3.finest && px3.finest.beside >= 0 ? px3.finest : null, size = (u) => `${+u.toPrecision(4)} µm per pixel`, cut = (n) => (n.length > 30 ? `${n.slice(0, 29)}…` : n);
-  const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key;
+  const key = [im.id, ax, z, px, px3 && px3.first.name, fine && fine.name, fine && fine.um].join('|'); if (key === planeKey && !$('planebar').hidden) return; planeKey = key; if (compareBar && !comparing()) void compareBar.then((b) => b.refresh());   // an image after a stack: the views of the stack are gone
   $('plane-text').textContent = ax === 'z' && n > 1 ? planeText(im, z).replace(/^Plane \d+ \(0–\d+\)(: )?/, '') : n > 1 || !ax ? '' : im.name; $('plane-text').hidden = !$('plane-text').textContent; $('plane-text').title = planePath(im, z) || (im.planes && im.planes[z] && im.planes[z].name) || im.name;
   $('plane-fine').hidden = !fine; $('plane-fine').textContent = fine ? `${cut(fine.name)}: ${size(fine.um)}${fine.file ? `, ${+fine.file.toPrecision(4)} by its file` : ''}` : ''; $('plane-fine').title = fine ? `The finest image in the middle of the view: ${fine.name}` : '';
   $('plane-size').textContent = `${px3 ? `${cut(px3.first.name)}: ` : ''}${px === null ? 'Pixel size not known: set it' : size(px)}`; $('plane-size').classList.toggle('missing', px === null);
@@ -1702,7 +1702,7 @@ else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.view
   const empty = clearView('', 'Open data'); unsaid = () => (empty === opens ? startNote : ''); const p = await dataPanel(); p.dialog.addEventListener('close', () => { const n = opens; setTimeout(() => { if (n === opens && !current && $('openwait').hidden) noImage((/(?:^|dandiset\/)(\d{6})(?!\d)/.exec(text) || [])[1] || null), sayOver(startNote); }, 1000); }, { once: true }); p.open(text);
   sayOver(startNote);
 }
-else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); }   // the address names nothing to open: no image data is read
+else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); if (q.get('open') === 'image') (await dataPanel()).open(); }   // the address names nothing to open: no image data is read. ?open=image, from the front page: the dialog with the pictures
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }
 } finally { firstView ??= opens; startOver = true; started(); }   // a review set, a list, ?data=: what is open at the end

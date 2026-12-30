@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseEntries } from '../src/entries.js';
 import { samplesOf, slabsOfEntries, parseCatalog } from '../src/modes/catalog.js';
-import { alongTheCut, canJoin, findSamples, meaningsIn, wordsOf } from '../src/open-cards.js';
+import { alongTheCut, canJoin, findSamples, meaningsIn, partsInWords, wordsOf } from '../src/open-cards.js';
 
 const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../datasets/${f}`, import.meta.url), 'utf8'));
 const row = (sub: string, sample: string, stain: string) => ({ sub, sample, stain, sessions: ['s1'], strips: 2, bytes: 1 });
@@ -34,6 +34,17 @@ describe('the cards of "Open an image"', () => {
     expect(m.get('DF')).toBe('dark field');
     expect(findSamples(l, 'dark field', m).every((s) => s.stains.some((x) => x.stain === 'DF'))).toBe(true);
     expect(meaningsIn({ datasets: [null, { id: 'x', contrasts: [null, { id: 1 }] }] }, 'x').size).toBe(0);
+  });
+  it('images of one section and contrast are told apart, and no two boxes of a card have the same words', () => {
+    const { entries } = parseEntries(read('collections/001762.json'), '001762');
+    const m = meaningsIn(read('collections/index.json'), '001762');
+    const all = new Map(
+      samplesOf(slabsOfEntries(entries)).map((s) => [wordsOf(s).name, s.stains.map((x) => partsInWords(x, s.stains, m))]),
+    );
+    expect(all.get('Section c19s73')).toContain('dark field, chunk 2');
+    expect(all.get('Section c19s24')).toContain('bright field, run 1');
+    expect(all.get('Section c19s10')).toEqual(['bright field', 'dark field']);
+    for (const words of all.values()) expect(new Set(words).size).toBe(words.length);
   });
   it('samples without a stated place keep their order', () => {
     expect(alongTheCut(slabs).map((s) => s.sample)).toEqual(['3', '33', '133']);

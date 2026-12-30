@@ -5,6 +5,14 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### Open an image from the front page, and each image with its own brightness (issue #654)
+
+The front page has a button **Open an image**. It leads to the datasets with their pictures, where you can choose one or several images.
+
+Images that are open on each other now each get **Auto** when they open. Before, they stayed as stored, and dark field covered bright field.
+**Side by side** now shows bright field and dark field of one section side by side, each where its file places it. Before, they opened on each
+other, because their files name the same space. Images of one section that were scanned in parts have names of their own under the picture, such as "chunk 2".
+
 ### Choose several images under their pictures (issue #654)
 
 In **Open**, each picture of a dataset has a box for each of its images. Tick two or more, and a bar asks how you want to see them: on each other,

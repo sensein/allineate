@@ -10,7 +10,9 @@ import {
   laidTogether,
   lay,
   letGo,
+  matrixOf,
   mirrored,
+  laidAs,
   partsOf,
   poseOf,
   readAlign,
@@ -23,7 +25,7 @@ import {
 } from '../src/compare/align.js';
 import { MAX_PAIRS, movedPoint, nextPoint, NO_POINTS, pairsOf, placed, withoutPair, type Match } from '../src/compare/match.js';
 import { outlineOf, roughFit } from '../src/compare/rough.js';
-import { cameraFor, placeOf, readArrangement, scaleBar } from '../src/compare/arrangement.js';
+import { cameraFor, placeOf, readArrangement, scaleBar, toView } from '../src/compare/arrangement.js';
 import { nextStain, pickViews, relation, sectionsOf, stainsAhead, tellApart } from '../src/compare/together.js';
 
 const near = (a: readonly number[], b: readonly number[], tol = 1e-6) => a.forEach((v, i) => expect(Math.abs(v - b[i]!)).toBeLessThan(tol));
@@ -95,7 +97,10 @@ group('images that belong together', () => {
 
 const A: ImageSize = { w: 400, h: 300, um: [2, 2] };
 const B: ImageSize = { w: 1000, h: 500, um: [0.5, 0.5] };
+const laid = (q: { turn?: number; mirror?: boolean; scale?: number; x: number; y: number }) => ({ m: matrixOf(q), x: q.x, y: q.y });
 const T = { turn: 37, mirror: true, x: -20, y: 55 };
+/** turned, and stretched in one direction: what a turn and one size cannot hold */
+const STRETCHED = { m: [0.95, 0.2, -0.1, 1.1] as const, x: 30, y: -40 };
 const PTS: XY[] = [
   [10, 20],
   [390, 40],
@@ -107,12 +112,20 @@ group('alignment', () => {
     near(apply(poseOf(A), [300, 150]), apply(poseOf(B), [900, 250]));
   });
   it('a pose and its parts are the same thing', () => {
-    const p = poseOf(B, { ...T, scale: 1.1 });
-    const q = partsOf(p, B);
-    near([q.turn, q.x, q.y, q.scale!], [37, -20, 55, 1.1], 1e-5);
+    const p = poseOf(B, laid({ ...T, scale: 1.1 }));
+    const [l, q] = [laidAs(p, B), partsOf(laidAs(p, B).m)];
+    near([q.turn, l.x, l.y, q.scale], [37, -20, 55, 1.1], 1e-5);
     expect(q.mirror).toBe(true);
     near(Object.values(compose(p, invert(p))), [1, 0, 0, 1, 0, 0]);
-    expect(partsOf(poseOf(A), A)).toEqual({ turn: 0, x: 0, y: 0 });
+    expect(laidAs(poseOf(A), A)).toEqual({ m: [1, 0, 0, 1], x: 0, y: 0 });
+    expect(partsOf()).toEqual({ turn: 0, mirror: false, scale: 1 });
+  });
+  it('a stretch in one direction is kept, also when the image is laid on, turned, and moved with another one', () => {
+    expect(laidAs(poseOf(B, STRETCHED), B)).toEqual(STRETCHED);
+    const al = lay([A, B, A], [], 1, 0, poseOf(B, STRETCHED));
+    expect(al[1]).toMatchObject(STRETCHED);
+    const on = lay([A, B, A], al, 0, 2, poseOf(A, laid({ turn: 90, x: 5, y: 6 })));
+    near([...on[1]!.m, on[1]!.x, on[1]!.y], [-0.2, 0.95, -1.1, -0.1, 45, 36]);
   });
   it('turns clockwise on screen, and mirrors, about the point given', () => {
     const c: XY = [30, -10];
@@ -121,7 +134,7 @@ group('alignment', () => {
     near(apply(mirrored(poseOf(A), c), apply(invert(poseOf(A)), [40, 7])), [20, 7]);
   });
   it('finds turn and move from points, and keeps the size unless asked', () => {
-    const p = poseOf(B, { turn: 100, x: 5, y: -9 });
+    const p = poseOf(B, laid({ turn: 100, x: 5, y: -9 }));
     const f = fitPoints(
       B,
       PTS,
@@ -130,32 +143,32 @@ group('alignment', () => {
     )!;
     near(Object.values(f.pose), Object.values(p));
     expect(f.worst).toBeLessThan(1e-9);
-    const big = poseOf(B, { turn: 100, x: 5, y: -9, scale: 1.2 });
+    const big = poseOf(B, laid({ turn: 100, x: 5, y: -9, scale: 1.2 }));
     const to = PTS.map((q) => apply(big, q));
-    expect(partsOf(fitPoints(B, PTS, to, { mirror: false })!.pose, B).scale).toBeUndefined();
+    expect(partsOf(laidAs(fitPoints(B, PTS, to, { mirror: false })!.pose, B).m).scale).toBeCloseTo(1, 8);
     expect(fitPoints(B, PTS, to, { mirror: false, scale: true })!.scale).toBeCloseTo(1.2, 9);
     expect(fitPoints(B, PTS.slice(0, 1), to, { mirror: false })).toBeNull();
     expect(fitPoints(B, [PTS[0]!, PTS[0]!], to, { mirror: false })).toBeNull();
   });
   it('three points tell a mirrored image, two do not', () => {
-    const p = poseOf(A, T);
+    const p = poseOf(A, laid(T));
     const to = PTS.map((q) => apply(p, q));
     expect(fitEitherWay(A, PTS, to, { mirror: false })!.mirror).toBe(true);
     expect(fitEitherWay(A, PTS.slice(0, 2), to, { mirror: false })!.mirror).toBe(false);
   });
   it('images laid on an image come along when that one is laid on another', () => {
     const images = [A, B, A, B];
-    let al = lay(images, [undefined, undefined, undefined, undefined], 1, 0, poseOf(B, { turn: 10, x: 3, y: 4 }));
+    let al = lay(images, [undefined, undefined, undefined, undefined], 1, 0, poseOf(B, laid({ turn: 10, x: 3, y: 4 })));
     expect(laidTogether(al, 0, 1)).toBe(true);
     expect(laidTogether(al, 0, 2)).toBe(false);
     const between = () => Object.values(compose(invert(poseOf(images[0]!, al[0])), poseOf(images[1]!, al[1])));
     const was = between();
-    al = lay(images, al, 0, 2, poseOf(A, { turn: -50, x: 100, y: 0 }));
+    al = lay(images, al, 0, 2, poseOf(A, laid({ turn: -50, x: 100, y: 0 })));
     expect([0, 1, 2].every((i) => laidTogether(al, i, 2))).toBe(true);
     near(between(), was, 1e-5);
     // together already: a correction moves that image alone
     const keep = al[1];
-    al = lay(images, al, 0, 2, poseOf(A, { turn: -51, x: 100, y: 0 }));
+    al = lay(images, al, 0, 2, poseOf(A, laid({ turn: -51, x: 100, y: 0 })));
     expect(al[1]).toEqual(keep);
     al = letGo(al, 1);
     expect(al.map((x) => !!x)).toEqual([true, false, true, false]);
@@ -173,8 +186,8 @@ group('sizes', () => {
     expect(stackImages(vol({ voxel: [null, 3, 3] }))[1]!.um).toEqual([3, 3]);
   });
   it('a corrected pixel size keeps each image at the same pixels of the other', () => {
-    const al: PlaneAlign = { set: 1, turn: 20, x: 40, y: -10, how: 'hand' };
-    const was = vol({ planes: [{ align: { ...al, turn: 0, x: 0, y: 0 } }, { align: al }] });
+    const al: PlaneAlign = { set: 1, ...laid({ turn: 20, x: 40, y: -10 }), how: 'hand' };
+    const was = vol({ planes: [{ align: { ...al, m: [1, 0, 0, 1], x: 0, y: 0 } }, { align: al }] });
     const now = rescaled(was, { ...was, voxel: [null, 0.5, 0.5] });
     const across = (v: VolumeInfo) => {
       const s = stackImages(v);
@@ -183,7 +196,7 @@ group('sizes', () => {
     near(across(now), across(was));
   });
   it('one size for images that had their own removes the alignment', () => {
-    const al: PlaneAlign = { set: 1, turn: 20, x: 40, y: -10, how: 'hand' };
+    const al: PlaneAlign = { set: 1, ...laid({ turn: 20, x: 40, y: -10 }), how: 'hand' };
     const was = vol({
       planes: [
         { pixel: 2, align: al },
@@ -204,7 +217,7 @@ group('sizes', () => {
   });
   it('planes that do not change stay the same objects', () => {
     const p = [{ section: '1' }, { section: '2' }];
-    const q = withAligns(p, [undefined, { set: 1, turn: 0, x: 0, y: 0, how: 'hand' }]);
+    const q = withAligns(p, [undefined, { set: 1, m: [1, 0, 0, 1], x: 0, y: 0, how: 'hand' }]);
     expect(q[0]).toBe(p[0]);
     expect(withAligns(q, [])).toEqual(p);
   });
@@ -212,7 +225,7 @@ group('sizes', () => {
 
 group('views', () => {
   it('where a view looks and back, turned, mirrored and stretched', () => {
-    for (const al of [undefined, { turn: 30, x: 5, y: 6 }, { ...T, scale: 1.3 }]) {
+    for (const al of [undefined, laid({ turn: 30, x: 5, y: 6 }), laid({ ...T, scale: 1.3 }), STRETCHED]) {
       const at = { x: 12, y: -7, um: 3 };
       const c = cameraFor(B, poseOf(B, al), al, at);
       const q = placeOf(B, poseOf(B, al), al, c);
@@ -222,14 +235,26 @@ group('views', () => {
   });
   it("Neuroglancer's turn puts a pixel where the common plane says", () => {
     const at = { x: 12, y: -7, um: 3 };
-    const p = poseOf(A, T);
-    const c = cameraFor(A, p, T, at);
+    const p = poseOf(A, laid(T));
+    const c = cameraFor(A, p, laid(T), at);
     const [x, y, z, w] = c.turn;
     // the columns of the rotation: one step right and one down on screen, in pixels of the image
     const right = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w)].map((v) => v * c.zoom);
     const down = [2 * (x * y - z * w), 1 - 2 * (x * x + z * z)].map((v) => v * c.zoom);
     const pixel: XY = [c.x + 10 * right[0]! + 4 * down[0]!, c.y + 10 * right[1]! + 4 * down[1]!];
     near(apply(p, pixel), [at.x + 30, at.y + 12]);
+  });
+  it('what is drawn over a view lies on its image, also where the alignment stretches it and the view does not', () => {
+    const at = { x: 12, y: -7, um: 3 };
+    for (const al of [laid(T), STRETCHED]) {
+      const c = cameraFor(B, poseOf(B, al), al, at);
+      const [x, y, z, w] = c.turn;
+      const right = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w)].map((v) => (v * c.zoom * Math.min(...B.um)) / B.um[0]);
+      const down = [2 * (x * y - z * w), 1 - 2 * (x * x + z * z)].map((v) => (v * c.zoom * Math.min(...B.um)) / B.um[1]);
+      const pixel: XY = [c.x + 10 * right[0]! + 4 * down[0]!, c.y + 10 * right[1]! + 4 * down[1]!];
+      near(apply(compose(toView(al, at, [200, 100]), poseOf(B, al)), pixel), [210, 104]);
+    }
+    near(Object.values(toView(laid(T), at, [0, 0])), [1 / 3, 0, 0, 1 / 3, -4, 7 / 3]);
   });
   it('reads an arrangement, and nothing that is not one', () => {
     const a = { views: [{ plane: 1 }, { plane: 0, own: { x: 1, y: 2, um: 3 } }], active: 1, at: { x: 0, y: 0, um: 2 } };
@@ -240,15 +265,24 @@ group('views', () => {
       views: [{ plane: 0 }],
       active: 0,
     });
-    expect(readAlign({ set: 1, turn: 5, x: 1, y: 2, mirror: true, extra: 1 })).toEqual({
-      set: 1,
-      turn: 5,
-      mirror: true,
-      x: 1,
-      y: 2,
-      how: 'hand',
-    });
-    for (const x of [null, { set: 1 }, { set: 1.5, turn: 0, x: 0, y: 0 }, { set: 1, turn: 0, x: 0, y: 0, scale: 0 }])
+    const al = { set: 1, m: [0.9, 0.2, -0.1, 1.1], x: 1, y: 2 };
+    expect(readAlign({ ...al, extra: 1 })).toEqual({ ...al, how: 'hand' });
+    expect(readAlign({ ...al, how: 'file' })).toEqual({ ...al, how: 'file' });
+    // the form of links and projects before: 90 degrees clockwise after a mirror, at half the size
+    const before = readAlign({ set: 1, turn: 90, mirror: true, scale: 0.5, x: 1, y: 2, how: 'outline' })!;
+    expect(before).toMatchObject({ set: 1, x: 1, y: 2, how: 'outline' });
+    near(before.m, [0, -0.5, -0.5, 0]);
+    near(readAlign({ set: 1, turn: 0, x: 1, y: 2, how: 'hand' })!.m, [1, 0, 0, 1]);
+    for (const x of [
+      null,
+      { set: 1 },
+      { set: 1, turn: 'x', x: 1, y: 2 },
+      { set: 1, turn: 5, scale: 0, x: 1, y: 2 },
+      { ...al, set: 1.5 },
+      { ...al, m: [1, 0, 0] },
+      { ...al, m: [1, 0, 0, '1'] },
+      { ...al, m: [1, 2, 1, 2] },
+    ])
       expect(readAlign(x)).toBeUndefined();
   });
   it('a scale bar has a round length', () => {
@@ -283,9 +317,9 @@ group('matching points', () => {
 group('rough fit', () => {
   // an egg with a bite, dark on light or light on dark, seen from an image with its own size, turn and mirror
   const inside = (x: number, y: number) => (x / (y > 0 ? 90 : 110)) ** 2 + (y / 60) ** 2 < 1 && Math.hypot(x - 60, y + 45) > 28;
-  const image = (um: number, al: Parameters<typeof poseOf>[1], glass: number, tissue: number) => {
+  const image = (um: number, al: Parameters<typeof laid>[0] | undefined, glass: number, tissue: number) => {
     const im: ImageSize = { w: Math.round(320 / um), h: Math.round(300 / um), um: [um, um] };
-    const p = poseOf(im, al);
+    const p = poseOf(im, al && laid(al));
     const data = new Uint8Array(im.w * im.h);
     for (let y = 0, i = 0; y < im.h; y++)
       for (let x = 0; x < im.w; x++, i++) {
@@ -303,7 +337,7 @@ group('rough fit', () => {
       const other = image(1.6, al, 230, 150);
       const f = roughFit(other.outline, ref.outline)!;
       expect(f.mirror).toBe(!!al.mirror);
-      const [a, b] = [poseOf(other.im, f), poseOf(other.im, al)];
+      const [a, b] = [poseOf(other.im, laid(f)), poseOf(other.im, laid(al))];
       for (const q of [
         [20, 20],
         [180, 20],

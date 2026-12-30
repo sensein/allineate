@@ -1,5 +1,5 @@
 // Where the images of a stack lie on each other (issue #280): from the pixels of each image to a common plane in um, and back. An image is
-// mirrored about its middle, turned, and moved; it is stretched only when a person asks for it. Pure.
+// moved and changed by a 2 x 2 matrix, which holds any flat placement. What a person does turns, mirrors, and moves it, and sizes it on request. Pure.
 import type { PlaneAlign, PlaneInfo, VolumeInfo } from '@allineate/core';
 
 export type XY = readonly [number, number];
@@ -43,14 +43,33 @@ export const degrees = (deg: number): number => {
   const d = ((((deg + 180) % 360) + 360) % 360) - 180;
   return d === -180 ? 180 : d;
 };
+/** where an image lies: the part of an alignment that is a place */
+export type Laid = Pick<PlaneAlign, 'm' | 'x' | 'y'>;
 /** The pose of an image; without an alignment its middle is at 0, 0 and nothing is turned: images then lie center on center. */
-export function poseOf(im: ImageSize, al?: Pick<PlaneAlign, 'turn' | 'mirror' | 'scale' | 'x' | 'y'>): Pose {
-  const s = al?.scale ?? 1;
-  const m = al?.mirror ? -1 : 1;
-  const [cos, sin] = [Math.cos(rad(al?.turn ?? 0)), Math.sin(rad(al?.turn ?? 0))];
+export function poseOf(im: ImageSize, al?: Laid): Pose {
+  const [a, b, c, d] = al?.m ?? [1, 0, 0, 1];
   const [ux, uy] = im.um;
-  const p = { a: s * cos * m * ux, b: s * sin * m * ux, c: -s * sin * uy, d: s * cos * uy };
+  const p = { a: a * ux, b: b * ux, c: c * uy, d: d * uy };
   return { ...p, x: (al?.x ?? 0) - (p.a * im.w + p.c * im.h) / 2, y: (al?.y ?? 0) - (p.b * im.w + p.d * im.h) / 2 };
+}
+/** What a view can show of a matrix: a turn (degrees, clockwise on screen), a mirror, and one size. */
+export interface Parts {
+  turn: number;
+  mirror: boolean;
+  scale: number;
+}
+/** the turn, mirror, and size that are nearest to a matrix; a stretch in one direction is what they leave out */
+export function partsOf(m: PlaneAlign['m'] = [1, 0, 0, 1]): Parts {
+  const [a, b, c, d] = m;
+  const mirror = a * d - b * c < 0;
+  const [cos, sin] = mirror ? [d - a, -b - c] : [a + d, b - c];
+  return { turn: degrees((Math.atan2(sin, cos) * 180) / Math.PI), mirror, scale: Math.hypot(cos, sin) / 2 };
+}
+/** the matrix of a turn after a mirror about the middle, at one size */
+export function matrixOf({ turn, mirror, scale }: Partial<Parts>): PlaneAlign['m'] {
+  const [cos, sin] = [(scale ?? 1) * Math.cos(rad(turn ?? 0)), (scale ?? 1) * Math.sin(rad(turn ?? 0))];
+  const k = mirror ? -1 : 1;
+  return [k * cos, k * sin, -sin, cos];
 }
 export const apply = (p: Pose, [x, y]: XY): [number, number] => [p.a * x + p.c * y + p.x, p.b * x + p.d * y + p.y];
 export function invert(p: Pose): Pose {
@@ -68,19 +87,11 @@ export const compose = (p: Pose, q: Pose): Pose => ({
   y: p.b * q.x + p.d * q.y + p.y,
 });
 const tidy = (v: number, digits: number) => +v.toFixed(digits) + 0;
-/** The parts of a pose of `im`: mirror, turn, stretch, and where its middle lies. */
-export function partsOf(p: Pose, im: ImageSize): Omit<PlaneAlign, 'set' | 'how'> {
+/** A pose of `im` as an alignment holds it: its matrix, and where its middle lies. */
+export function laidAs(p: Pose, im: ImageSize): Laid {
   const [ux, uy] = im.um;
-  const mirror = p.a * p.d - p.b * p.c < 0;
-  const s = Math.sqrt(Math.abs(p.a * p.d - p.b * p.c) / (ux * uy));
   const [x, y] = apply(p, [im.w / 2, im.h / 2]);
-  return {
-    turn: tidy(degrees((Math.atan2(-p.c, p.d) * 180) / Math.PI), 6),
-    ...(mirror ? { mirror } : {}),
-    ...(Math.abs(s - 1) > 1e-6 ? { scale: tidy(s, 8) } : {}),
-    x: tidy(x, 6),
-    y: tidy(y, 6),
-  };
+  return { m: [tidy(p.a / ux, 9), tidy(p.b / ux, 9), tidy(p.c / uy, 9), tidy(p.d / uy, 9)], x: tidy(x, 6), y: tidy(y, 6) };
 }
 
 // ---------------------------------------------------------------- what a person does to an image
@@ -168,10 +179,10 @@ export function lay(
   const out = [...al];
   if (z === ref) return out;
   const free = 1 + Math.max(0, ...al.map((x) => x?.set ?? 0));
-  const target = al[ref] ?? { ...partsOf(poseOf(images[ref]!), images[ref]!), set: free, how: 'hand' as const };
+  const target = al[ref] ?? { ...laidAs(poseOf(images[ref]!), images[ref]!), set: free, how: 'hand' as const };
   out[ref] = target;
   const set = target.set;
-  const put = (i: number, p: Pose, from: PlaneAlign['how']) => (out[i] = { ...partsOf(p, images[i]!), set, how: from });
+  const put = (i: number, p: Pose, from: PlaneAlign['how']) => (out[i] = { ...laidAs(p, images[i]!), set, how: from });
   const was = al[z];
   if (was && was.set !== set) {
     const change = compose(pose, invert(poseOf(images[z]!, was)));
@@ -217,17 +228,13 @@ const fin = (v: unknown, max: number): number | null => (typeof v === 'number' &
 /** an alignment as a link or a project file holds it; undefined when it is not one */
 export function readAlign(x: unknown): PlaneAlign | undefined {
   const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
-  const [set, turn, px, py] = [fin(o.set, 1e6), fin(o.turn, 360), fin(o.x, 1e9), fin(o.y, 1e9)];
-  const scale = o.scale === undefined ? 1 : fin(o.scale, 100);
-  if (set === null || !Number.isInteger(set) || turn === null || px === null || py === null || scale === null || scale < 0.01)
-    return undefined;
-  return {
-    set,
-    turn,
-    ...(o.mirror === true ? { mirror: true } : {}),
-    ...(scale !== 1 ? { scale } : {}),
-    x: px,
-    y: py,
-    how: o.how === 'outline' ? 'outline' : 'hand',
-  };
+  const [set, px, py] = [fin(o.set, 1e6), fin(o.x, 1e9), fin(o.y, 1e9)];
+  // links and projects of December 2026 hold a turn, a mirror, and one size
+  const [turn, scale] = [fin(o.turn, 360), fin(o.scale ?? 1, 100)];
+  const given = o.m === undefined && turn !== null && scale !== null ? matrixOf({ turn, mirror: o.mirror === true, scale }) : o.m;
+  const m = Array.isArray(given) && given.length === 4 ? given.flatMap((v) => fin(v, 100) ?? []) : [];
+  if (set === null || !Number.isInteger(set) || px === null || py === null || m.length !== 4) return undefined;
+  const [a, b, c, d] = m as [number, number, number, number];
+  if (Math.abs(a * d - b * c) < 1e-4) return undefined; // flat, or next to nothing
+  return { set, m: [a, b, c, d], x: px, y: py, how: o.how === 'outline' || o.how === 'file' ? o.how : 'hand' };
 }
