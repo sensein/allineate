@@ -5,7 +5,7 @@
 // same sections (Nissl, bright field, dark field), and what suits one is wrong for the other: its shader has COLOR_SETS sets of controls, one
 // per contrast. Pure, but for contrastPerPart, which touches Neuroglancer's layers.
 import { autoLook, type Auto } from './autolook.js';
-import { GROUND, lightnessOf, toLightness, toned, TONED_GLSL } from './lightness.js';
+import { GROUND, lightnessOf, SEE_THROUGH, toLightness, toned, TONED_GLSL } from './lightness.js';
 import type { PlaneInfo, VolumeInfo } from './source.js';
 import type { ManagedLayerLike } from './viewer.js';
 
@@ -90,7 +90,7 @@ export function colorShader(stack: boolean, inOne = false, hollow = false): stri
     '}',
     'void main() {',
     '  vec3 v = vec3(toNormalized(getDataValue(0)), toNormalized(getDataValue(1)), toNormalized(getDataValue(2)));',
-    ...(hollow ? ['  if (v == vec3(0.0)) discard;'] : []),
+    ...(hollow ? [`  if (v == vec3(0.0)) ${SEE_THROUGH}`] : []),
     ...(inOne
       ? [
           `  float seen = clamp(toLightness(tone(v, ${KEYS.map(value).join(', ')})).x, 0.0, 1.0);`,

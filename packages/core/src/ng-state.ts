@@ -4,6 +4,7 @@
 import type { VolumeInfo } from './source.js';
 import { colorShader, isColorStack } from './color.js';
 import { FILE_CHANNELS_MAX, grayShader, windowControl, type ValueWindow } from './gray.js';
+import { SEE_THROUGH } from './lightness.js';
 import { besideSource, zarrLayerSource, zarrPlace } from './zarrimage.js';
 import type { BesideImage } from './together.js';
 import type { ImageLayerSpec, SourceSpec } from './layers.js';
@@ -132,7 +133,8 @@ export const ownFileShader = (s: string): string | null =>
     colorShader(false, false, true),
     grayShader(1, true),
     ...Array.from({ length: FILE_CHANNELS_MAX }, (_, i) => fileShader(i + 1, false)),
-  ].find((p) => squashed(p) === squashed(s)) ?? null;
+    // a link from before December 30, 2026 has `discard`
+  ].find((p) => squashed(p) === squashed(s).replace('== 0.0) discard;', `== 0.0) ${SEE_THROUGH}`)) ?? null;
 
 const fromPage = (url: string, dims: Record<string, [number, string]>, channels: number): SourceSpec =>
   channels > 1 ? { url, transform: { outputDimensions: { ...dims, 'c^': [1, ''] } } } : url;

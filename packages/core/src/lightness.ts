@@ -3,6 +3,8 @@
 // measures and tests compare. Colors are sRGB, 0 to 1; lightness is 0 (black) to 1 (white). Pure.
 
 export type Triple = readonly [number, number, number];
+/** What a shader does where there is no data. With `discard`, the viewer would fill the place from a coarser level, where thin sections are thick. */
+export const SEE_THROUGH = '{ emitTransparent(); return; }';
 /** ColorDisplay.ground: what lies around the tissue. It says which end levels off, so that the last steps there stay apart and in color */
 export const GROUND = { unknown: 0, dark: 1, light: 2 } as const;
 /** on a dark ground, from this lightness on, what is brighter levels off up to white: bright fibers keep their color, and white stays white */

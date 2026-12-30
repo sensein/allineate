@@ -37,8 +37,8 @@ describe('the shader of a color image', () => {
       expect(ownFileShader(fileShader(3, true, s))).toBe(colorShader(s));
     }
     expect(ownFileShader(colorShader(false, false, true))).toBe(colorShader(false, false, true));
-    expect(colorShader(false, false, true)).toContain('if (v == vec3(0.0)) discard;');
-    expect(colorShader(false)).not.toContain('discard');
+    expect(colorShader(false, false, true)).toContain('if (v == vec3(0.0)) { emitTransparent(); return; }');
+    expect(colorShader(false)).not.toContain('emitTransparent');
     expect(ownFileShader(colorShader(true).replace('1.0 - v', 'v'))).toBeNull();
   });
   it('has every control once, and a set per contrast for a stack', () => {
