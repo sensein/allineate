@@ -6,6 +6,8 @@ while url:
     for r in d["results"]:
         if not r["path"].endswith(".ome.zarr") or not r.get("zarr"):
             continue
+        if r["path"].startswith("sourcedata/"):   # the version of a strip before its conversion to OME-Zarr 0.6; the new one has its path
+            continue
         m = re.search(r"sub-(\w+?)/ses-(\w+?)/.*sample-(\w+?)_stain-(\w+?)_run-\d+_chunk-(\d+)", r["path"])
         if m:
             out.append(dict(zarr=r["zarr"], sub=m[1], session=m[2], sample=m[3], stain=m[4], chunk=int(m[5])))
