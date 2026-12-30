@@ -210,6 +210,19 @@ export function layByHand(b: BesideImage, hand: HandAlign | null, v: First): Bes
   const f = fitByHand(hand, b, v);
   return typeof f === 'string' ? f : { ...rest, matrix: f.matrix, how: 'hand', hand, stated: file };
 }
+/**
+ * Which of the images on each other belong together, as the place of one of them: 0 is the first image. Images that a person or software laid on
+ * each other are one group. One that nothing laid is a group of its own.
+ */
+export function groupOf(beside: readonly Pick<BesideImage, 'how' | 'hand'>[], k: number): number {
+  for (let n = 0; k > 0 && n <= beside.length; n++) {
+    const b = beside[k - 1];
+    const on = !b ? 0 : b.how === 'center' ? k : (b.hand?.on ?? 0);
+    if (on === k) return k;
+    k = on;
+  }
+  return k;
+}
 const again = <T extends Laid>(b: T, v: First): T => (b.about ? { ...b, matrix: compose(centered(v, b.about), b.about.rel) } : b);
 /** The places again after the pixel size of the first image was corrected: what was put in the middle, and what a person aligned. */
 export const laidAgain = (v: Pick<VolumeInfo, 'size' | 'voxel' | 'beside'>): BesideImage[] | undefined =>
@@ -224,10 +237,12 @@ const short = (s = '') => (s.length > 80 ? `${s.slice(0, 79)}\u2026` : s);
 const count = (n: number) => (n === 1 ? 'One image' : `${n} images`);
 const be = (n: number) => (n === 1 ? 'is' : 'are');
 /** One line about how the images lie to each other: which space was used, and what is not aligned. Empty for an image alone. */
-export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel'>[] | undefined, first: string): string {
+export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'voxel' | 'hand'>[] | undefined, first: string): string {
   if (!beside?.length) return '';
   const of = (how: HowLaid) => beside.filter((b) => b.how === how);
   const spaces = [...new Set(of('space').map((b) => b.space))];
+  const auto = of('hand').filter((b) => b.hand?.by === 'software').length;
+  const loose = beside.filter((b, i) => b.how === 'hand' && b.hand?.on === i + 1).length;
   const [shared, own, center, hand, scene] = (['space', 'own', 'center', 'hand', 'scene'] as const).map((h) => of(h).length) as [
     number,
     number,
@@ -246,8 +261,10 @@ export function laidText(beside: readonly Pick<BesideImage, 'how' | 'space' | 'v
       ? `${scene === beside.length ? 'The images are' : `${count(scene)} ${be(scene)}`} placed by a scene file of the dataset. Look whether they fit: ` +
         'the page does not check it.'
       : '',
-    hand ? `${count(hand)} ${be(hand)} aligned by hand.` : '',
+    hand > auto + loose ? `${count(hand - auto - loose)} ${be(hand - auto - loose)} aligned by hand.` : '',
+    auto ? `${count(auto)} ${be(auto)} fitted by software, not checked.` : '',
     own ? `${count(own)} ${be(own)} placed by the numbers in the files, each in its own space. This is not an alignment.` : '',
+    loose ? `${count(loose)} ${be(loose)} not aligned with ${first}.` : '',
     center ? `${count(center)} ${be(center)} not aligned: put in the middle of ${first}.` : '',
     beside.some((b) => b.how === 'center' && b.voxel[2] === null)
       ? 'Where the size of a pixel is not known, a pixel is drawn as a pixel.'

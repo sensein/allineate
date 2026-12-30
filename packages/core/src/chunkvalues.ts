@@ -106,8 +106,15 @@ export function valueWindow(values: ArrayLike<number>, low = 0.002, high = 0.998
   return b > a ? [a, b, ...ends] : a > 0 ? [0, a, 0, a] : [a, a + 1, a, a + 1];
 }
 
-/** the levels of an image as chunks, finest first; `pixel`: how wide a pixel is; `plane`: how thick a plane is, 1 without planes */
-function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: ChunkSourceLike; grid: Grid; pixel: number; plane: number }[] {
+/** the levels of an image as chunks, finest first; `pixel`, `tall`: how wide and high a pixel is; `plane`: how thick a plane is, 1 without planes */
+interface LevelLike {
+  source: ChunkSourceLike;
+  grid: Grid;
+  pixel: number;
+  tall: number;
+  plane: number;
+}
+function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): LevelLike[] {
   const scales = m.getSources({
     displayRank: 3,
     multiscaleToViewTransform: new Float32Array(3 * m.rank),
@@ -127,7 +134,7 @@ function levelsOf(m: MultiscaleLike, axes: readonly ZarrAxis[]): { source: Chunk
       chunk: Array.from(source.spec.chunkDataSize),
     };
     const side = (a: ZarrAxis) => Math.max(...Array.from({ length: r }, (_, i) => Math.abs(t[grid.axes.indexOf(a) * (r + 1) + i]!)));
-    return { source, grid, pixel: side('x'), plane: grid.axes.includes('z') ? side('z') : 1 };
+    return { source, grid, pixel: side('x'), tall: side('y'), plane: grid.axes.includes('z') ? side('z') : 1 };
   });
 }
 /** a level of an image as chunks: the coarsest one that still has something to see */
@@ -334,4 +341,132 @@ export async function planeOf(
     ),
   );
   return { data, w, h, channels, factor };
+}
+
+type Row = readonly [number, number, number];
+/** A small picture that is cut out of an image: `m` lays its pixels (column, row, 1) on the voxels of the image, rows z, y, x. */
+export interface CutOut {
+  w: number;
+  h: number;
+  m: readonly [Row, Row, Row];
+  /** the channels to take the mean of */
+  channels: readonly number[];
+}
+/** chunks that one cut-out reads at most */
+const CUT_CHUNKS = 600;
+/**
+ * The values of an image on the pixels of a small picture, each a mean of four places in it, from the level that is just fine enough.
+ * `mask`: 1 where the image has data, 0 beside the image and in a gap: rows or columns of nothing but 0 with data on both sides, which a
+ * scanner leaves where a part is missing. Dark places around a sample are data.
+ */
+export async function cutOut(
+  l: ManagedLayerLike | undefined,
+  axes: readonly ZarrAxis[],
+  c: CutOut,
+  o: { signal?: AbortSignal; told?: (done: number, all: number) => void } = {},
+): Promise<{ data: Float32Array; mask: Float32Array }> {
+  const m = images(l)[0];
+  if (!m) throw new Error('the image is not open');
+  const all = levelsOf(m, axes);
+  const [mz, my, mx] = c.m;
+  // how many voxels of the finest level one pixel of the picture spans
+  const span = Math.min(Math.hypot(mz[0], my[0], mx[0]), Math.hypot(mz[1], my[1], mx[1]));
+  const n = c.w * c.h;
+  const by = (L: LevelLike) => [L.plane / all[0]!.plane, L.tall / all[0]!.tall, L.pixel / all[0]!.pixel] as const;
+  let k = all.length - 1;
+  while (k > 0 && by(all[k]!)[2] > 1.01 * span) k--;
+  for (; ; k++) {
+    const L = all[k];
+    if (!L) throw new Error('the image has no small version of itself');
+    const { grid: g, source } = L;
+    const [fz, fy, fx] = by(L);
+    const [dx, dy, dz, dc] = (['x', 'y', 'z', 'c'] as const).map((a) => g.axes.indexOf(a)) as [number, number, number, number];
+    const [W, H, Z] = [g.size[dx]!, g.size[dy]!, dz < 0 ? 1 : g.size[dz]!];
+    const [cx, cy, cz] = [g.chunk[dx]!, g.chunk[dy]!, dz < 0 ? 1 : g.chunk[dz]!];
+    // the voxel of each of four places per pixel; -1 beside the image
+    const at = new Int32Array(12 * n).fill(-1);
+    const lists = new Map<string, number[]>();
+    for (let i = 0, q = 0; i < n; i++)
+      for (const [u, v] of FOUR) {
+        const [a, b] = [(i % c.w) + u, Math.floor(i / c.w) + v];
+        const [z, y, x] = [mz, my, mx].map((r) => r[0] * a + r[1] * b + r[2]) as [number, number, number];
+        const [iz, iy, ix] = [dz < 0 ? 0 : Math.floor(z / fz), Math.floor(y / fy), Math.floor(x / fx)];
+        if (iz >= 0 && iy >= 0 && ix >= 0 && iz < Z && iy < H && ix < W) {
+          at[q] = ix;
+          at[q + 1] = iy;
+          at[q + 2] = iz;
+          const key = `${Math.floor(ix / cx)},${Math.floor(iy / cy)},${Math.floor(iz / cz)}`;
+          const list = lists.get(key);
+          if (list) list.push(q);
+          else lists.set(key, [q]);
+        }
+        q += 3;
+      }
+    const cs = dc < 0 ? [0] : [...new Set(c.channels.map((i) => Math.floor(i / g.chunk[dc]!)))];
+    if (lists.size * cs.length > CUT_CHUNKS) continue;
+    const got = new Float32Array(4 * n);
+    let read = 0;
+    const jobs = [...lists].flatMap(([key, list]) => cs.map((ch) => ({ p: key.split(',').map(Number), list, ch })));
+    await Promise.all(
+      jobs.map(async ({ p, list, ch }) => {
+        const chunk = g.axes.map((a) => (a === 'x' ? p[0]! : a === 'y' ? p[1]! : a === 'z' ? p[2]! : a === 'c' ? ch : 0));
+        await source.fetchChunk(
+          Float32Array.from(chunk),
+          (q) => {
+            if (!q.data) return; // a chunk that is not stored holds 0
+            const stride = Array.from(q.chunkDataSize, (_, d) =>
+              Array.from(q.chunkDataSize)
+                .slice(0, d)
+                .reduce((a, b) => a * b, 1),
+            );
+            const of =
+              dc < 0
+                ? [0]
+                : c.channels.filter((i) => Math.floor(i / g.chunk[dc]!) === ch).map((i) => (i - ch * g.chunk[dc]!) * stride[dc]!);
+            for (const j of list) {
+              const e =
+                (at[j]! - p[0]! * cx) * stride[dx]! +
+                (at[j + 1]! - p[1]! * cy) * stride[dy]! +
+                (dz < 0 ? 0 : (at[j + 2]! - p[2]! * cz) * stride[dz]!);
+              for (const s of of) got[j / 3]! += Number(q.data[e + s]) / (dc < 0 ? 1 : c.channels.length);
+            }
+          },
+          o.signal ? { signal: o.signal } : {},
+        );
+        o.told?.(++read, jobs.length);
+      }),
+    );
+    const [cols, rows] = [gaps(at, 0, W, got), gaps(at, 1, H, got)];
+    const [data, mask] = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) {
+      let had = 0;
+      for (let j = 4 * i; j < 4 * i + 4; j++) {
+        const x = at[3 * j]!;
+        if (x < 0 || cols[x] || rows[at[3 * j + 1]!] || !Number.isFinite(got[j])) continue;
+        had++;
+        data[i]! += got[j]!;
+      }
+      if (had) data[i]! /= had;
+      mask[i] = +(had >= 2);
+    }
+    return { data, mask };
+  }
+}
+const FOUR = [
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75],
+] as const;
+/** 1 for each row (or column) that was read, holds nothing but 0, and has data on both sides */
+function gaps(at: Int32Array, axis: 0 | 1, size: number, got: Float32Array): Uint8Array {
+  const [read, some] = [new Uint8Array(size), new Uint8Array(size)];
+  for (let j = 0; j < got.length; j++) {
+    const i = at[3 * j + axis]!;
+    if (i < 0) continue;
+    read[i] = 1;
+    if (got[j] !== 0) some[i] = 1;
+  }
+  const [first, last] = [some.indexOf(1), some.lastIndexOf(1)];
+  return read.map((r, i) => +(!!r && !some[i] && i > first && i < last));
 }

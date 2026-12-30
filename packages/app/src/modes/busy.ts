@@ -2,6 +2,8 @@
 // tools, the code, Save. Looking around stays free. The parts of the page are made inert, so they look and act as disabled, and a press on one
 // says why. Everything comes back when the run ends, however it ends.
 export const BUSY = 'Python is running. This waits until it ends.';
+/** the same for two views of an alignment that software made (#654): nothing is drawn on them */
+export const COMPARE = 'Keep or drop the alignment first.';
 
 const FREE = new Set([
   'Tab',
@@ -37,11 +39,13 @@ export interface BusyDeps {
 }
 export interface Busy {
   readonly on: boolean;
-  set(on: boolean): void;
+  /** `why`: what the page says about a press that waits */
+  set(on: boolean, why?: string): void;
 }
 export function busy(d: BusyDeps, win: Window = window): Busy {
   let held: HTMLElement[] = [];
   let on = false;
+  let why = BUSY;
   const stop = (e: Event) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -50,28 +54,32 @@ export function busy(d: BusyDeps, win: Window = window): Busy {
     const typing = !!(e.target as HTMLElement | null)?.matches?.('input, textarea, select');
     if (!keyWaits(e, typing)) return;
     stop(e);
-    if (!e.repeat) d.tell(BUSY);
+    if (!e.repeat) d.tell(why);
   };
   // an inert part takes no press: it goes to what is behind it, so the place tells
   const press = (e: MouseEvent) => {
     const t = e.target as Node;
     const over = (r: DOMRect) => e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
     // a part that only groups buttons has no box of its own
-    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(BUSY);
+    if (held.some((x) => t.contains(x) && [x, ...x.children].some((y) => over(y.getBoundingClientRect())))) d.tell(why);
   };
   // what the page says over the image can hold a button that changes the shapes: Undo
   const undo = (e: Event) => {
     if (!(e.target as HTMLElement).closest?.('#told button')) return;
     stop(e);
-    d.tell(BUSY);
+    d.tell(why);
   };
   const file = (e: Event) => {
     stop(e);
-    if (e.type === 'drop') d.tell(BUSY);
+    if (e.type === 'drop') d.tell(why);
   };
-  function set(next: boolean) {
-    if (next === on) return;
+  function set(next: boolean, reason = BUSY) {
+    if (next === on && reason === why) return;
+    const was = on;
+    why = reason;
     on = next;
+    d.image(on ? keyWaits : null, why);
+    if (on === was) return;
     const listen = on ? win.addEventListener.bind(win) : win.removeEventListener.bind(win);
     listen('keydown', key as EventListener, true);
     listen('pointerdown', press as EventListener, true);
@@ -86,7 +94,6 @@ export function busy(d: BusyDeps, win: Window = window): Busy {
       held = [];
     }
     win.document.body.classList.toggle('hw-busy', on);
-    d.image(on ? keyWaits : null, BUSY);
   }
   return {
     get on() {

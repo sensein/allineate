@@ -40,7 +40,7 @@ const layers = () => p.evaluate(() => window.__shell.hook().core.layers().map((l
 // ---- the tab, drawn from what the model declares
 check('Run is one button in the bar, and the column opens with the annotations', (await p.isVisible('#hw-run-open')) && (await p.isVisible('#regionspanel')) && !(await p.isVisible('#hw-run-panel')));
 await p.keyboard.press('r'); check('R opens the tab', (await p.isVisible('#hw-run-panel')) && !(await p.isVisible('#regionspanel')));
-check('the model is there, with its warning', (await until(p, () => document.querySelector('#hw-run-model')?.options.length === 3)) && /^Experimental\..*not by people\. Check every result\.$/.test(await text('#hw-run-warn')), await text('#hw-run-warn'));
+check('the model is there, with its warning', (await until(p, () => document.querySelector('#hw-run-model')?.options.length === 4)) && /^Experimental\..*not by people\. Check every result\.$/.test(await text('#hw-run-warn')), await text('#hw-run-warn'));
 check('the image of the view is chosen, and it can run', await until(p, () => document.querySelector('#hw-run-image').value && !document.getElementById('hw-run-go').disabled), await text('#hw-run-problem'));
 check('only the form that the model takes can be chosen', (await p.$$eval('.hw-run-forms button', (l) => l.map((b) => `${b.textContent} ${b.disabled} ${b.getAttribute('aria-pressed')}`).join())) === 'As shown true false,MIP true false,Planes false true');
 check('planes and settings have the values of the declaration', (await p.inputValue('#hw-run-planes')) === '3' && (await p.inputValue('#hw-run-set-threshold')) === '0.5');

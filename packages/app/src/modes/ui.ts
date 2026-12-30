@@ -65,8 +65,8 @@ import {
   type ReviewSlab,
   type ReviewState,
 } from './review.js';
-import { busy } from './busy.js';
-import { fromModel, runPanel, type RunHook } from './run-panel.js';
+import { busy, COMPARE } from './busy.js';
+import { fromModel, runPanel, type RunDeps, type RunHook } from './run-panel.js';
 import { installStructures, type ReviewShell, type StructuresApi } from '../structures/panel.js';
 import {
   MODE_SPECS,
@@ -192,6 +192,8 @@ export interface ShellLike extends ExploreShell {
   /** changes that a project file would hold and none does yet */
   readonly unsavedCount?: number;
   runCodes?: { put(sha256: string, code: string): void };
+  /** aligning two images that are open together by software (issue #654) */
+  align?: RunDeps['align'];
   keepNow?(): Promise<boolean>;
   /** switch even illumination on or off (#273) */
   toggleEven?(): void;
@@ -260,6 +262,8 @@ export interface ModesApi {
   /** the views beside each other came or went: the scale bar of the page follows at once */
   /** the control for the planes and the bar above the image, for what is open now */
   updatePlane(): void;
+  /** before and after an alignment by software are on screen: tools, shapes, and planes wait */
+  compare(on: boolean): void;
   scaleBar(): void;
   /** draw the list of annotations again, while it is on screen */
   panel(): void;
@@ -268,6 +272,8 @@ export interface ModesApi {
   dropReview(): void;
   /** open the panel with the settings of the image */
   openDisplay(): void;
+  closeDisplay(): void;
+  readonly displayOpen: boolean;
   /** the slab that a view of another sample shows (#306) */
   beside(role: string, stain: string): Promise<OtherSlab>;
   /** a message for the status line from reading the link ('' if none) */
@@ -328,6 +334,9 @@ export interface InstallOptions {
 /** where the person put the Display panel (#374); and the least of it that is in the window */
 const DISPLAY_AT = 'allineate.display.at';
 const DISPLAY_LEAST = 200;
+/** beside two pictures that are compared it can be this narrow, and below them this low */
+const DISPLAY_NARROW = 240;
+const DISPLAY_UNDER = 150;
 /** what it keeps above its button where the image is low */
 const DISPLAY_LOW = 120;
 function readPlace(key: string): { x: number; y: number } | null {
@@ -975,6 +984,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     image: (waits, why) => shell.hook()?.trace?.wait?.(waits, why),
     tell: (text) => shell.tell?.(text),
   });
+  let [running, comparing] = [false, false];
+  const hold = () => waiting.set(running || comparing, comparing ? COMPARE : undefined);
   /** the shape or proposal that is picked on the image now, and at the last look */
   const pickedNow = () => {
     const t = shell.hook()?.trace;
@@ -1030,7 +1041,14 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     keepWork: () => shell.keepNow?.() ?? Promise.resolve(true),
     busy: (on) => {
       if (on && !waiting.on) closePop();
-      waiting.set(on);
+      running = on;
+      hold();
+    },
+    align: {
+      images: () => shell.align?.images() ?? { shown: 'one', images: [], software: 'Not here.', hand: 'Not here.' },
+      first: () => shell.align?.first() ?? { stays: 0, moves: 0 },
+      run: (stays, moves, told) => shell.align?.run(stays, moves, told) ?? Promise.resolve({ error: 'Not here.' }),
+      stop: () => shell.align?.stop(),
     },
     drawer: (state) => {
       document.body.dataset.hwCode = state;
@@ -1208,6 +1226,21 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   }
   /** the button and the key: open it, unfold it, close it */
   const switchDisplay = () => (displayFolded && !displayPop.hidden ? foldDisplay(false) : showDisplay(displayPop.hidden === true));
+  /** before and after are on screen: beside them, over a panel of the page, or below them, so that it covers neither; null: no room there */
+  function besidePictures(main: DOMRect): Record<string, string> | null {
+    const wide = displayPop.offsetWidth;
+    const at = (x: number, y: number, room: number) => ({
+      left: `${Math.round(x)}px`,
+      top: `${Math.round(y)}px`,
+      width: `${Math.round(Math.min(wide, room))}px`,
+      maxHeight: `${Math.round(innerHeight - y - 8)}px`,
+    });
+    const [right, left] = [innerWidth - main.right - 12, main.left - 12];
+    if (right >= DISPLAY_NARROW) return at(main.right + 6, main.top + 6, right);
+    if (left >= DISPLAY_NARROW) return at(6, main.top + 6, left);
+    const under = main.bottom + 6;
+    return innerHeight - under >= DISPLAY_UNDER ? at(6, under, innerWidth - 12) : null;
+  }
   /**
    * Its title stays where it is, and what is below it grows down and scrolls. It opens over its button, at once as high as most images need,
    * so that what comes later has room. Its title is always in reach: below the top bar, and in the window. A smaller window moves it in; a
@@ -1218,6 +1251,9 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const box = document.querySelector('main')?.getBoundingClientRect();
     const r = displayBtn.getBoundingClientRect();
     if (displayPop.hidden || !box || !r.height) return;
+    displayPop.style.width = '';
+    const free = comparing && !displayPut ? besidePictures(box) : null;
+    if (free) return void Object.assign(displayPop.style, free);
     const highest = Math.max(0, top.getBoundingClientRect().bottom) + 8;
     const foot = r.top - 6;
     if (!displayAt) {
@@ -2703,6 +2739,13 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   const api: ModesApi = {
     startsEmpty,
     updatePlane,
+    compare(on) {
+      if (on && !waiting.on) closePop();
+      comparing = on;
+      hold();
+      placeFeet(); // the bar came or went: what lies on the image is above it at once
+      placeDisplay();
+    },
     get mode() {
       return session.mode;
     },
@@ -2745,6 +2788,10 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     },
     dropReview,
     openDisplay: () => showDisplay(true),
+    closeDisplay: () => showDisplay(false),
+    get displayOpen() {
+      return !displayPop.hidden;
+    },
     beside: explore.beside,
     notice: decoded.notice,
     structures,

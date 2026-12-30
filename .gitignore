@@ -29,6 +29,7 @@ node_modules
 /packages/app/site/readers.js
 /packages/app/site/reader-worker.js
 /packages/app/site/regions.js
+/packages/app/site/register-worker.js
 /packages/app/site/registry.js
 /packages/app/site/review.js
 /packages/app/site/runtime.js

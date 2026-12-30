@@ -279,6 +279,18 @@
    "pinned_in": "package-lock.json",
    "licence_file": "vendor/LICENSE-jpeg-js",
    "used_for": "Reading JPEG images with the same values in every browser (bundled into vendor/jpeg-js.js by scripts/build.mjs)"
+  },
+  {
+   "id": "fireants-method",
+   "name": "FireANTs (method)",
+   "version": null,
+   "licence": "Apache-2.0",
+   "url": "https://github.com/rohitrango/FireANTs",
+   "licence_file": "vendor/LICENSE-fireants",
+   "cites": [
+    "jena2026"
+   ],
+   "used_for": "register-worker.js: aligning two images automatically follows the method of FireANTs. The code is our own; no file of FireANTs is in the page"
   }
  ],
  "software_build": [
@@ -673,6 +685,13 @@
    "doi": "10.48550/arXiv.2407.01419",
    "url": "https://doi.org/10.48550/arXiv.2407.01419",
    "used_for": "oct_vesselseg, the synthspline-based vessel synthesis and training design that the lectin vessel work follows (issue #225)"
+  },
+  {
+   "id": "jena2026",
+   "citation": "Jena R, Chaudhari P, Gee JC (2026). Adaptive Riemannian optimization for multi-scale diffeomorphic matching. Nature Communications 17, 4774.",
+   "doi": "10.1038/s41467-026-72508-3",
+   "url": "https://doi.org/10.1038/s41467-026-72508-3",
+   "used_for": "The method that aligning two images automatically follows"
   }
  ],
  "ontologies": [
@@ -813,6 +832,11 @@
    "name": "allineate (this repository)",
    "licence": "Apache-2.0",
    "url": "https://github.com/sensein/allineate/blob/main/LICENSE"
+  },
+  {
+   "name": "FireANTs (the method for aligning two images; no code of it)",
+   "licence": "Apache-2.0",
+   "file": "vendor/LICENSE-fireants"
   },
   {
    "name": "Pyodide",
