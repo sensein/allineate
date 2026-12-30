@@ -74,7 +74,7 @@ const LABELS_TEXT = fs.readFileSync(FIX('labels-small.json'), 'utf8');
 const NG = readJson<ViewState>('ng-state.json');
 const UI = readJson<Record<string, unknown>>('ui.json');
 const SCHEMA = JSON.parse(fs.readFileSync(new URL('../schema/project-1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
-const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/assets.json', import.meta.url), 'utf8')) as {
+const ASSETS = JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/strips-000108.json', import.meta.url), 'utf8')) as {
   zarr: string;
 }[];
 const CREATED = '2026-12-16T12:00:00Z';

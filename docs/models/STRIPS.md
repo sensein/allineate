@@ -152,7 +152,8 @@ For each acquisition (`subject/session/sample`):
 To make it again, with the list of corrected places (`strip_corrections.tsv`):
 
 ```
-python3 scripts/seams/measure.py packages/app/site/assets.json out 0 1             # one share of one; hours, on a cluster in 32 shares
+python3 scripts/build_asset_index.py strips.json
+python3 scripts/seams/measure.py strips.json out 0 1             # one share of one; hours, on a cluster in 32 shares
 python3 scripts/build_joins.py --version 3.4 strip_corrections.tsv out/part*.jsonl packages/app/site/joins.json
 python3 scripts/seams/light.py --work out/level5 --write packages/app/site/joins.json   # the brightness; needs the cuts
 ```

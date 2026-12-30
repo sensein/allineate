@@ -7,7 +7,7 @@ For every pair of overlapping strips: 3-D phase correlation of band-passed log v
 Each block gives `d` (um, z y x) to add to the stated place of the lower strip, and the fine detail per row of both strips.
 Donor SChmi53 and samples 155 to 157 of MITU01 are held out and never opened.
 
-    python3 scripts/seams/measure.py packages/app/site/assets.json <out> <part> <of>    one JSON line per pair in <out>/part<part>.jsonl
+    python3 scripts/seams/measure.py strips.json <out> <part> <of>    one JSON line per pair in <out>/part<part>.jsonl
 """
 import collections, concurrent.futures as cf, json, os, re, sys, threading, time, zlib
 import numpy as np, requests

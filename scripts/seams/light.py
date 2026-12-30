@@ -34,6 +34,9 @@ import illumination_eval as EV  # noqa: E402
 
 from allineate import illumination as IL  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import build_asset_index  # noqa: E402
+
 LEVEL, K = 5, 32
 HELD = {("MITU01", s) for s in ("155", "156", "157")}
 FACES = (0.08, 0.92)            # part of the depth between the two faces that counts
@@ -140,6 +143,7 @@ def main():
     a.add_argument("--work", required=True)
     a.add_argument("--write", help="put the numbers into this table")
     a.add_argument("--report", help="what was measured, as JSON")
+    a.add_argument("--strips", help="a list that build_asset_index.py wrote; default: read DANDI's manifest")
     a.add_argument("images", nargs="*")
     a = a.parse_args()
     os.makedirs(a.work, exist_ok=True)
@@ -147,9 +151,8 @@ def main():
     with open(os.path.join(site, "joins.json")) as h:
         table = json.load(h)
     ids = {}
-    with open(os.path.join(site, "assets.json")) as h:
-        for r in json.load(h):
-            ids.setdefault(f"{r['sub']}/{r['session']}/{r['sample']}/{r['stain']}", {})[r["chunk"]] = r["zarr"]
+    for r in build_asset_index.strips(a.strips):
+        ids.setdefault(f"{r['sub']}/{r['session']}/{r['sample']}/{r['stain']}", {})[r["chunk"]] = r["zarr"]
     jobs = []
     for slab, s in table["slabs"].items():
         sub, _, sample = slab.split("/")

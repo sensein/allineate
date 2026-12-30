@@ -22,7 +22,7 @@
   ],
   "first": { "subject": "MITU01", "sample": "98", "contrast": "YO" },
   "features": {
-    "tiles": { "file": "assets.json" },
+    "tiles": { "path": "sub-{sub}/ses-{session}/micr/*_sample-{sample}_stain-{stain}_run-*_chunk-{chunk}_*" },
     "labels": {
       "dandiset": "000108",
       "version": "draft",

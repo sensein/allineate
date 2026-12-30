@@ -312,7 +312,7 @@ export class EvenField {
   }
 }
 
-/** One row of packages/app/site/assets.json. */
+/** One row of the list of strips (packages/app/src/dandi-files.ts). */
 interface AssetRow {
   zarr: string;
   sub: string;

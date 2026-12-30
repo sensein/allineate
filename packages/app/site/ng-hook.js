@@ -4,6 +4,7 @@
 // tiling, cancellation, tile cache) and writes the results back as layers. Triggered by a button, or automatically (debounced)
 // once the view settles; moving the view cancels a run in progress.
 import { loadRegistry, runProblems, runSettings } from './registry.js';
+import { siteFiles } from './dandi-files.js';
 import { Zarr, Slab, replaced, clamp, CHUNK_CACHE, freeChunks, outOfMemory, PARTS } from './zarr.js';
 import { UNPACK } from './unpack.js';
 import { SegRuntime, LinkJobs, planJob, tileOf, boxAt, coverage, partialText, isCancelled, throwIfCancelled } from './runtime.js';
@@ -73,10 +74,10 @@ window.addEventListener('mousemove', () => { if (!entered.size || typingAround()
 const takeKeys = HTMLElement.prototype.focus, pressed = () => /^((pointer|mouse)(down|up)|(dbl)?click|touch\w+)$/.test(window.event ? window.event.type : '');
 if (window.parent !== window) HTMLElement.prototype.focus = function (...how) { if (typingAround() && !pressed()) entered.add(this); else takeKeys.apply(this, how); };
 
-// the site's list of strips (packages/app/site/assets.json), read once
-let assetsP = null;
-const siteAssets = () => (assetsP ||= fetch(new URL('assets.json', import.meta.url)).then((r) => { if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`); return r.json(); })
-  .catch((e) => { assetsP = null; throw e; }));
+// The strips of the slabs (packages/app/src/dandi-files.ts): the list of the page around this one. Without one, this page reads the manifest
+// itself; its policy keeps it from the API.
+const files = siteFiles(new URL('./', import.meta.url).href, false);
+const siteAssets = () => files.load().then((f) => f.rows());
 
 // ---- virtual stitched-slab volume: this page computes the chunks the service worker (sw.js) is asked for
 const slabs = new Lru(CACHE_POLICY.MAX_SLABS);
@@ -160,12 +161,12 @@ const notForFiles = (src, what) => { if (isFile(src)) throw new Error(`${what} c
 // never downloads model weights without asking (exported networks: runWeights), and redraws traced outlines only in
 // small numbers (RunBudget); the rest waits for the person (pendingRuns, asked by the shell; approveRuns). Python layers keep their own
 // review (pendingPy / approvePy).
-let runCtx = null;                                                              // zarr ids (assets.json), models and the registry, loaded before requests are served
+let runCtx = null;                                                              // zarr ids (the datasets' manifests), models and the registry, loaded before requests are served
 const budget = new RunBudget(), weightsLoaded = new Set(), runPending = [];       // weightsLoaded: runWeights keys of weights this page has (links need not ask again)
 const runRequest = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; return { kind: P.kind, download: w && !weightsLoaded.has(w.key) ? 'weights' : null, weights: w }; };
 const noteWeights = (P) => { const w = runCtx ? runWeights(P, runCtx) : null; if (w) weightsLoaded.add(w.key); };
 function refuseRun(P, levels) {
-  const e = runCtx ? checkRunParams(P, runCtx, levels) : ['this page has not loaded its list of DANDI zarrs (assets.json)'];
+  const e = runCtx ? checkRunParams(P, runCtx, levels) : ['this page has not loaded its list of DANDI zarrs'];
   if (e.length) throw new VolumeError(422, 'run parameters refused: ' + e.slice(0, 3).join('; '));
 }
 const layerOf = (id) => (core ? core.layers().find((l) => sourceUrlsHave(coreSourceUrls([l]), 'seg', id)) : null);
@@ -364,8 +365,10 @@ function syncRun() { const s_ = document.getElementById('hw-m'), b_ = document.g
 document.getElementById('hw-m').addEventListener('change', () => epForModel(document.getElementById('hw-m').value));
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 // the run context (issue #69): zarr ids this site lists, and the checked registry's
-// entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without assets.json no run is accepted.
-{ let zarrIds = new Set(), stains = new Set(); try { const list = await siteAssets(); zarrIds = new Set(list.map((a) => a.zarr)); stains = new Set(list.map((a) => a.stain)); } catch (e) { say('could not load assets.json: segmentations from links are refused'); }
+// entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without the list of zarrs no run is accepted.
+// The sets fill in place. A page around this one that opens no slab has not asked for the list, and it is not read for it here.
+{ if (window.parent === window || files.started) try { await files.load(); } catch (e) { say('could not read the list of DANDI zarrs: segmentations from links are refused'); }
+  const zarrIds = files.zarrs, stains = files.stains;
   // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL
   let weightsBase = HERE('models/weights/');
@@ -424,7 +427,8 @@ function getPy() {
 // Explore adds hidden "<stain> (N strips)" layers). '' when unknown. Also stored in a Python layer's view, for
 // people who read the file; a layer regenerated from a link looks it up again (#87 review).
 async function stainOf(ids) {
-  const a = (await siteAssets().catch(() => [])).find((x) => (ids || []).includes(x.zarr)); return a ? a.stain : '';
+  if (files.started) await files.load().catch(() => {});
+  const a = (ids || []).map((id) => files.find(id)).find(Boolean); return a ? a.stain : '';
 }
 async function pyRead(level, depth, margin) {
   let view;

@@ -34,17 +34,17 @@ export const AUTO_SAYS = {
   together: 'Set for the stains together. For one stain: “Only”, then Auto.',
 };
 /**
- * o.root: the <details id="chanpanel"> element; o.assets: packages/app/site/assets.json rows; o.hook(): the Neuroglancer page's window.__hwNg
+ * o.root: the <details id="chanpanel"> element; o.assets: the strips (dandi-files.js), o.find(id): one of them by its id; o.hook(): the Neuroglancer page's window.__hwNg
  * (null while it starts); o.at(): the sidebar choice { sub, sample, session, stain, mode, swOk, values }; o.geometry(): level-0 grid
  * of the open view { sp, origin, ids } (null before the first open); o.order: stain order; o.log(msg, kind).
  */
 export function installChannels(o) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
-  const byZarr = new Map(o.assets.map((a) => [a.zarr, a]));
-  const known = [...new Set(o.assets.map((a) => a.stain))];
-  const stainOf = (l) => { for (const id of zarrIdsOf(l)) { const a = byZarr.get(id); if (a) return a.stain; } return undefined; };
+  const stainOf = (l) => { for (const id of zarrIdsOf(l)) { const a = o.find(id); if (a) return a.stain; } return undefined; };
+  let listed = -1, known = [], order = o.order;   // the stains of the list, which can come after this is installed
+  const stainsNow = () => { if (listed !== o.assets.length) { listed = o.assets.length; known = [...new Set(o.assets.map((a) => a.stain))]; order = [...new Set([...o.order, ...known.slice().sort()])]; } return known; };
   let extras = [];          // stains shown as channels next to the sidebar's stain (kept when the sample changes)
-  const order = [...new Set([...o.order, ...known.slice().sort()])], placeOf = (stain) => order.indexOf(stain), colorFor = (stain) => paletteColor(Math.max(0, placeOf(stain)));   // the color of a stain beside others, until it is given one: the same in every view
+  const placeOf = (stain) => { stainsNow(); return order.indexOf(stain); }, colorFor = (stain) => paletteColor(Math.max(0, placeOf(stain)));   // the color of a stain beside others, until it is given one: the same in every view
   let memory = null;        // what the viewer does not show: solo, the visibility under it, which stains a person made gray (channels.js)
   let state = null;         // the channel state on screen
   let opened = null;        // how the view opened: the way back (#482)
@@ -172,7 +172,7 @@ export function installChannels(o) {
     } else if (g.mode === 'slab') {                                            // no service worker: Neuroglancer's own multi-source layer
       source = rows.map((r) => ZARR_URL(r.zarr)); name = `${stain} slab (${rows.length} strips)`;
     } else {                                                                   // one strip: the same strip (chunk) of this stain
-      const chunk = byZarr.get(g.ids[0])?.chunk, row = rows.find((r) => r.chunk === chunk);
+      const chunk = o.find(g.ids[0])?.chunk, row = rows.find((r) => r.chunk === chunk);
       if (!row) throw new Error(`${stain} has no strip ${chunk}`);
       source = ZARR_URL(row.zarr); name = `${stain} strip`;
     }
@@ -389,7 +389,7 @@ export function installChannels(o) {
     restore(ch, list) {
       const p = parseChannelState(ch);
       if (p) { linkedFits = new Map(p.channels.filter((c) => c.fit).map((c) => [c.stain, c.fit])); linkedAutos = p.channels.filter((c) => c.auto).map((c) => [c.stain, { lo: c.lo, hi: c.hi, gamma: c.gamma }]); memory = memoryOf(p); linked = p.start || null; extras = p.channels.slice(1).map((c) => c.stain).filter(Boolean); }
-      const l = parseStainList(list, known); if (l.length) extras = l;
+      const l = parseStainList(list, stainsNow()); if (l.length) extras = l;
     },
     /** the sidebar stain becomes `stain`: the previous one becomes an extra channel in its place */
     swap(prev, stain) { if (prev && prev !== stain && extras.includes(stain)) extras = extras.map((s) => (s === stain ? prev : s)); },

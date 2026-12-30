@@ -408,7 +408,7 @@ describe('datasets/collections/index.json', () => {
 describe('packages/app/site/joins.json', () => {
   const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL('../../../packages/app/site/' + f, import.meta.url), 'utf8'));
   const t = checkJoins(read('joins.json'));
-  const list = read('assets.json') as JoinAsset[];
+  const list = read('../../../tests/fixtures/strips-000108.json') as JoinAsset[];
   it('names images of the app only, and every entry can be used', () => {
     const known = new Map<string, JoinAsset[]>();
     for (const a of list) {

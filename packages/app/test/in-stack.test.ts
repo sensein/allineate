@@ -42,7 +42,7 @@ describe('the slab at a point of the stack', () => {
   });
   it('is the scan that the stack shows, for each slab and each stain on', () => {
     const files = new Set(
-      file<{ sub: string; sample: string; session: string; stain: string }[]>('assets.json')
+      file<{ sub: string; sample: string; session: string; stain: string }[]>('../../../tests/fixtures/strips-000108.json')
         .filter((a) => a.sub === stack.subject)
         .map((a) => `${a.sample} ${a.session} ${a.stain}`),
     );

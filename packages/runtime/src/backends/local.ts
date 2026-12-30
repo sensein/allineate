@@ -11,6 +11,11 @@ import { loadOrt, ortBase } from './ort.js';
 import { RawVolume } from '../raw.js';
 import { SyntheticVolume } from '../synthetic.js';
 
+/** what is used of packages/app/site/dandi-files.js, which is built beside this module */
+interface SiteFiles {
+  siteFiles(site: string, ask: boolean): { load(): Promise<{ rows(): JoinAsset[] }> };
+}
+
 /** What the context can run, reported by init(). */
 export interface DeviceInfo {
   where: 'worker' | 'page';
@@ -24,15 +29,11 @@ class Volumes {
   private readonly m = new ByteLru<Promise<CropVolume>>(6, 6);
   private readonly joins: Joins;
   constructor(private readonly base: string) {
-    let assets: Promise<JoinAsset[]> | null = null;
     const site = new URL('../', base).href; // `base` is the folder of the models
-    this.joins = new Joins(site, () => {
-      assets ??= fetch(new URL('assets.json', site)).then((r) => {
-        if (!r.ok) throw new Error(`assets.json: HTTP ${r.status}`);
-        return r.json() as Promise<JoinAsset[]>;
-      });
-      assets.catch(() => (assets = null));
-      return assets;
+    this.joins = new Joins(site, async () => {
+      // the list of the page (packages/app/src/dandi-files.ts); in a worker it is read here, from the copy that the browser keeps
+      const m = (await import(new URL('dandi-files.js', site).href)) as SiteFiles;
+      return (await m.siteFiles(site, false).load()).rows();
     });
   }
   open(src: JobSource | null): Promise<CropVolume> {

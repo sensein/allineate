@@ -400,7 +400,7 @@ export class StripJoin {
 }
 const at3 = (f: (a: 0 | 1 | 2) => number): Vec3 => [f(0), f(1), f(2)];
 
-/** The part of the page's list of strips (assets.json) that names an image */
+/** The part of the page's list of strips (packages/app/src/dandi-files.ts) that names an image */
 export interface JoinAsset {
   zarr: string;
   sub: string;
