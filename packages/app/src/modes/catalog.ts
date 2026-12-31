@@ -217,7 +217,7 @@ export const slabsOfEntries = (entries: readonly Entry[]): CatalogSlab[] =>
 export const canOpen = (s: CatalogSlab): boolean => !s.entry || 'assets' in s.entry.open;
 
 /**
- * The piece of tissue that a sample name stands for. In sub-U01hm15x the archive writes the stain into it ("mEhm11206x15R2_YO"): the
+ * The piece of tissue that a sample name stands for. The archive wrote the stain into it in sub-U01hm15x ("mEhm11206x15R2_YO"), and may again: the
  * images of one slab then stand together. To open an image, the name as the archive has it (CatalogSlab.sample) is used.
  */
 export const tissueOf = (sample: string, stain: string): string =>

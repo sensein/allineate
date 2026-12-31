@@ -1864,12 +1864,20 @@ const stripsRead = slabWanted && await wantStrips();
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
 sayUnread(linked, 'link');
+// an address whose subject, stain, or sample no strip has: the pickers hold another slab, and the page says so (samples of U01hm15x were renamed, "X_STAIN" to "X")
+if (!shared && !hashId && stripsRead && assets.length && ['sub', 'stain', 'sample'].some((k) => q.get(k) && $(k).value !== q.get(k))) { const t = `The slab that the address names (${['sub', 'stain', 'sample'].map((k) => q.get(k)).filter(Boolean).join(' ').slice(0, 80)}) was not found. Another slab is shown.`; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
 if (hashId && stripsRead && !files.find(hashId)) { const t = `No list of this site holds the image that the address names (id=${hashId.slice(0, 40)}). Another image is shown.`; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
 if (from.lost) { const t = 'What was on screen was too large to come back after the reload. Open your project file again.'; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }   // #366
 if (shared && shared.ng) viewSource = from.again ? 'This view' : 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
 async function openSample(o) {
+  // With no list of strips yet, the screen says at once that a slab is on its way: the first image of a list would take its place (#379)
+  const waits = !current && !assets.length, before = opens;
+  if (waits) { delete document.body.dataset.hwNone; $('openwait').textContent = 'Opening a slab…'; $('openwait').hidden = false; }
+  try { return await openNamed(o); } finally { if (waits && opens === before) $('openwait').hidden = true; }
+}
+async function openNamed(o) {
   await needStrips();
   // checked before any picker changes, so that a sample that is not there leaves the page as it is
   if (!assets.some((a) => a.stain === o.stain)) throw new Error(`unknown stain ${o.stain}`);

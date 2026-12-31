@@ -244,7 +244,7 @@ check('a stain chosen elsewhere for the same sample is kept by the next step', a
 await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(500);
 // a slab whose names carry the stain opens by the name of the archive, and is found again in the list
 await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'U01hm15x'); await page.click('#hw-ex-list li[data-sample="mEhm11206x15R2"] .hw-ex-stain[data-stain="IBA1"]');
-check('... and each stain opens', await stepTo(async () => {}, 'mEhm11206x15R2_IBA1 IBA1') && await until(() => document.querySelector('#hw-ex-list [aria-current]')?.dataset.sample === 'mEhm11206x15R2', null, 5000), await now_()); await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'MITU01');
+check('... and each stain opens', await stepTo(async () => {}, 'mEhm11206x15R2 IBA1') && await until(() => document.querySelector('#hw-ex-list [aria-current]')?.dataset.sample === 'mEhm11206x15R2', null, 5000), await now_()); await page.click('#hw-ex-back'); await pick('#hw-ex-sub', 'MITU01');
 await page.evaluate((x) => window.__shell.openSample({ sub: 'MITU01', sample: x, stain: 'NN' }), here_); await stepTo(async () => {}, `${here_} NN`); await page.waitForTimeout(800);
 // a sample that cannot be shown does not end the walk
 const iNow = order_.indexOf((await now_()).split(' ')[0]); for (const a of assetRows) if (a.sub === 'MITU01' && a.sample === order_[iNow + 1]) gone.add(a.zarr); await page.keyboard.press('j'); const lost = await until(() => !document.getElementById('openfail').hidden, null, 20000);
@@ -385,7 +385,7 @@ await old.close();
 // a link to that ONE strip, made on the earlier file, opens it, not the first strip; `#id=` of it opens its slab; an id in no list is said
 const one = { v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'YO', sample: '90', mode: 'strip', strip: OLD }, ng: { layers: [{ type: 'image', name: 'old', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${OLD}/` }], layout: 'xy' } };
 const onPage = async (hash, test, arg) => {
-  const p = await ctx.newPage(); await p.goto(`http://localhost:${PORT}/index.html${hash}`);
+  const p = await ctx.newPage(); await p.goto(`http://localhost:${PORT}/index.html${hash}`);   // or a query
   const ok = await p.waitForFunction(test, arg, { timeout: 150000 }).then(() => true, () => false);
   const seen = await p.evaluate(() => JSON.stringify([window.__shell && window.__shell.current && [window.__shell.current.at, window.__shell.current.ids], document.getElementById('missnote').textContent])); await p.close();
   return [ok, seen.slice(0, 500)];
@@ -395,6 +395,8 @@ check('a link to one strip made before its file was replaced opens that strip', 
 check('#id= of a replaced file opens the slab of that strip', ...await onPage(`#id=${OLD}`, (id) => { const c = window.__shell && window.__shell.current; return !!c && c.at.sample === '90' && c.at.stain === 'YO' && c.ids.includes(id); }, NEW));
 check('#id= of an image that no list holds is said', ...await onPage('#id=00000000-0000-4000-8000-0000000000ff',
   () => !!(window.__shell && window.__shell.current) && /No list of this site holds the image/.test(document.getElementById('missnote').textContent)));
+check('an address with a sample name of before says that the slab was not found', ...await onPage('?sub=U01hm15x&stain=IBA1&sample=mEhm11206x15R2_IBA1',
+  () => !!(window.__shell && window.__shell.current) && /was not found/.test(document.getElementById('missnote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));
