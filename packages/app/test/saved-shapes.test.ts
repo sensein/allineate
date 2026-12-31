@@ -847,6 +847,19 @@ describe('the saved file after every order of steps (#539)', () => {
 
   // The file of a save on another image has the labels of both images (#565)
   describe('a project saved on another image', () => {
+    it.each([
+      ['BF-chunk-01', 'BF-chunk-02'],
+      ['BF-run-1', 'BF-run-2'],
+    ])('a partial save keeps both numbered images %s and %s', async (a, b) => {
+      const p = await begin('a project');
+      await p.open('NN');
+      await draw(p, 30);
+      const t = p.hook.trace,
+        main = await t.exportAll();
+      t.exportAll = async () => [...main, ...[a, b].map((asset) => ({ asset, role: 'image-' + asset, text: document_(asset, asset, []) }))];
+      window.confirm = () => false;
+      expect((await p.save()).map((d) => d.name)).toEqual(['trace', 'trace-image-' + a, 'trace-image-' + b]);
+    });
     const again = async (image: string) => {
       const p = await begin('a project');
       const lec = onScreen(p);
