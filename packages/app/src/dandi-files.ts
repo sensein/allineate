@@ -233,6 +233,9 @@ export class Files {
   private readonly pieces = new Map<string, Promise<void>>();
   private byId = new Map<string, Strip>();
   private readonly watchers: ((reading: Promise<this>) => void)[] = [];
+  private failed: Promise<this> | null = null;
+  /** when each dataset last changed: asked once for each page */
+  private readonly dates = new Map<string, Promise<number | null>>();
 
   constructor(
     /** the address of the site, where collections/index.json is */
@@ -257,10 +260,11 @@ export class Files {
     return (await this.datasets().catch(() => [])).some((d) => d.dandiset === dandiset);
   }
 
-  /** `then` gets each read of the lists, one that is under way too: a part of the page that must not start it itself */
+  /** `then` gets each read of the lists, one that is under way or has failed too: a part of the page that must not start it itself */
   whenRead(then: (reading: Promise<this>) => void): void {
     this.watchers.push(then);
-    if (this.loading) then(this.loading);
+    const last = this.loading ?? this.failed;
+    if (last) then(last);
   }
 
   /** Read the lists once. A failure may be tried again. */
@@ -273,6 +277,7 @@ export class Files {
       this.stripsRead = true;
       return this;
     })().catch((e: unknown) => {
+      this.failed = this.loading;
       this.loading = null;
       throw e instanceof ListError ? e : new ListError((e as Error).message);
     });
@@ -322,7 +327,8 @@ export class Files {
   private async read(at: Tiled): Promise<Dataset> {
     const key = `${at.dandiset}/${at.version}`;
     const store = this.o.store;
-    const changed = this.o.ask ? this.changed(at.dandiset) : Promise.resolve(null);
+    if (this.o.ask && !this.dates.has(at.dandiset)) this.dates.set(at.dandiset, this.changed(at.dandiset));
+    const changed = this.dates.get(at.dandiset) ?? Promise.resolve(null);
     const kept = (await store?.get(key).catch(() => null)) ?? null;
     let m: Kept;
     let failed = '';

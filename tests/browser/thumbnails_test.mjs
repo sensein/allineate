@@ -6,7 +6,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
-import { TILED } from './manifest_stub.mjs';
+import { TILED, stubManifest } from './manifest_stub.mjs';
 import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8457), t0 = Date.now(), N = 30;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
@@ -43,6 +43,7 @@ async function open(query, worker = '', always = false) {
     if (c && (+c[1] === TOP || c[2] + c[3] === '00')) return r.fulfill({ contentType: 'application/octet-stream', headers: CORS, body: chunk(+c[1], a.chunk, +c[2], +c[3]) });
     return r.fulfill({ status: 404, headers: CORS, body: '' });
   });
+  await stubManifest(ctx);   // after the routes above, which would refuse or answer it
   let first = true;
   if (worker !== '') await ctx.route('**/reader-worker.js', (r) => { if (worker === null) return r.fulfill({ status: 404, body: '' }); const own = first || always; first = false; return r.fulfill({ contentType: 'text/javascript', body: (own ? worker : '') + fs.readFileSync(path.join(ROOT, 'reader-worker.js'), 'utf8') }); });
   const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(`page: ${e.message}`));

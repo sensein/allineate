@@ -578,7 +578,7 @@ async function openList({ dataset, all }, note) {
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
   const n = clearView('Opening the image…', 'Opening the image…'); imageEven();
-  if (ng && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(ng))) await needStrips().catch((e) => banner.log(e.message, 'error'));
+  if (!subjects.length && ng && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(ng))) await needStrips().catch((e) => banner.log(e.message, 'error'));
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what, ng); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
     return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
@@ -1266,7 +1266,7 @@ $('copy').onclick = async () => {
 $('regen').onclick = async () => { const h = hook(); if (!h) return; const n = await h.regenSeg(); banner.log(n ? `regenerating ${n} segmentation layer(s) from their parameters` : 'no segmentation layers to regenerate', n ? 'info' : 'error'); };
 /** the slab that a pasted link names (packages/app/src/pasted-link.ts), whole or the one strip of the link; false when the list has none of its images. What stays out is said with the view. */
 async function slabOf({ zarrs, others }) {
-  await needStrips();
+  if (!subjects.length) await needStrips();
   const hit = zarrs.map((id) => assets.find((a) => a.zarr === id)).filter(Boolean), a = hit[0]; if (!a) return false;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session, ...(zarrs.length > 1 ? { mode: 'slab' } : { mode: 'strip', strip: a.zarr }) };
   const left = zarrs.length + others - hit.filter((x) => x.sub === a.sub && x.stain === a.stain && x.sample === a.sample && x.session === a.session).length, { leftText, ONLY_IMAGES } = await import('./open-data.js');
@@ -1837,7 +1837,7 @@ function applyUi(ui, pick = {}) {
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
   const read = readableView(saved); saved = read.view || { ui: {} };
-  if (!(saved.ui && saved.ui.image)) await needStrips();
+  if (!(saved.ui && saved.ui.image) && !subjects.length) await needStrips();
   viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); seenRef = null; if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
@@ -1861,6 +1861,10 @@ if (ui.image) imageEven();                                                      
 const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
 // What the address asks of the sidebar. A slab's names are set once more when the list of strips is read, at the end of the start: the page does not wait for it
 const picks = () => applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
+// An address that names a slab: its list is read before the rest of the start, as long as it comes within this time. Later, the start goes on without it
+const STRIPS_WAIT = 8000;
+if (namesView && !ui.image && await Promise.race([files.load().then(() => true, () => true), sleep(STRIPS_WAIT).then(() => false)])) await wantStrips();
+const picked = subjects.length > 0;
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = picks();
 sayUnread(linked, 'link');
@@ -1875,7 +1879,7 @@ async function openSample(o) {
   try { return await openNamed(o); } finally { if (waits && opens === before) $('openwait').hidden = true; }
 }
 async function openNamed(o) {
-  await needStrips();
+  if (!subjects.length) await needStrips();                                      // no wait when the list is there: a question about unsaved work comes up at once
   // checked before any picker changes, so that a sample that is not there leaves the page as it is
   if (!assets.some((a) => a.stain === o.stain)) throw new Error(`unknown stain ${o.stain}`);
   if (!assets.some((a) => a.stain === o.stain && a.sub === o.sub)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
@@ -1939,7 +1943,7 @@ else if (!namesView && window.__modes && window.__modes.listOf) await openList(w
 else {                                                                           // a slab: it needs the list of strips
   const n = opens; if (!files.stripsRead) { $('openwait').textContent = 'Reading DANDI’s list of files…'; $('openwait').hidden = false; started(); }
   if (await wantStrips() && n === opens && assets.length) {
-    channels.restore(ui.ch, q.get('channels')); picks();
+    if (!picked) { channels.restore(ui.ch, q.get('channels')); picks(); }
     // an address whose subject, stain, or sample no strip has: the pickers hold another slab, and the page says so (samples of U01hm15x were renamed, "X_STAIN" to "X")
     const said = (t) => { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); };
     if (!shared && !hashId && ['sub', 'stain', 'sample'].some((k) => q.get(k) && $(k).value !== q.get(k))) said(`The slab that the address names (${['sub', 'stain', 'sample'].map((k) => q.get(k)).filter(Boolean).join(' ').slice(0, 80)}) was not found. Another slab is shown.`);
