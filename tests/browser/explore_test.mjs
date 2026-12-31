@@ -415,10 +415,10 @@ const stale = async (p) => {
     body: JSON.stringify(/\/assets\//.test(r.request().url()) ? { results, next: null } : { draft_version: { modified: '2026-12-02T10:00:00Z' } }) }));
 };
 const toStrip = (id) => `#s=${encodeURIComponent(JSON.stringify({ ...one, ui: { ...one.ui, strip: id }, ng: { layers: [{ type: 'image', name: 'one', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/` }], layout: 'xy' } }))}`;
-const opened = ([id, note]) => { const c = window.__shell && window.__shell.current, said = document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent;
+const oneShown = ([id, note]) => { const c = window.__shell && window.__shell.current, said = document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent;
   return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(said) === note; };
-check('older manifest: a link to a strip that was replaced opens the earlier file, and says so', ...await onPage(toStrip(OLD), opened, [OLD, true], stale));
-check('older manifest: a link to the new file of that strip opens it, not the first strip', ...await onPage(toStrip(NEW), opened, [NEW, false], stale));
+check('older manifest: a link to a strip that was replaced opens the earlier file, and says so', ...await onPage(toStrip(OLD), oneShown, [OLD, true], stale));
+check('older manifest: a link to the new file of that strip opens it, not the first strip', ...await onPage(toStrip(NEW), oneShown, [NEW, false], stale));
 check('a link to a strip that no list holds says so', ...await onPage(toStrip('00000000-0000-4000-8000-0000000000fe'),
   () => !!(window.__shell && window.__shell.current) && /is in no list of this site/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);

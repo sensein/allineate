@@ -62,7 +62,7 @@ export class Volumes {
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
           // as the page opens it (ng-hook.js, getSlab): the grid of the stated places is that of the corrected ones, too, and boxes count from its start
-          // The page can know strips that this list does not: the API gave them for a slab that changed. Without them there is no join, and results would lie at wrong places
+          // The page can know strips that this list does not: the API gave them for a changed slab. Without them there is no join, and results would lie wrong
           if (src.virtual && src.joined) {
             const listed = new Set((await this.rows()).map((a) => a.zarr));
             if (src.ids.some((id) => !listed.has(id)))
