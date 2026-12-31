@@ -817,14 +817,15 @@ export function besideVolume(v: unknown, asset: string): Record<string, unknown>
   const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v as Record<string, unknown>;
   const three = (x: unknown, ok: (n: number) => boolean): x is number[] =>
     Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && ok(n));
-  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  const level = o.level as number; // another image of a section can be drawn on at a coarser one
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || !Number.isInteger(level) || level < 0 || level > 31) return null;
   if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
     return null;
   return {
     shape,
     voxel_size_um: size,
     origin_um: origin,
-    level: 0,
+    level,
     ...(typeof dandiset === 'string' && /^\d{6}$/.test(dandiset) ? { dandiset } : {}),
     asset,
     ...(typeof content === 'string' && content.length <= 200 ? { content } : {}),

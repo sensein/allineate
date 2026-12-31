@@ -567,9 +567,14 @@ describe('the image beside the first one, as a link states it (#461)', () => {
   it('keeps what the label document needs, and nothing else', () => {
     expect(besideVolume({ ...vol, url: 'https://example.org', orientation: [6] }, id)).toEqual(vol);
   });
+  it('keeps a coarser level: another image of a section is drawn on at the one that fits the zoom', () => {
+    expect(besideVolume({ ...vol, level: 4 }, id)).toEqual({ ...vol, level: 4 });
+  });
   it.each([
     ['another image', { asset: `f${'2c'.repeat(32)}` }],
-    ['another level', { level: 1 }],
+    ['a level that is none', { level: -1 }],
+    ['a level that is no whole number', { level: 1.5 }],
+    ['no level', { level: undefined }],
     ['no size', { shape: [1, 40] }],
     ['a size below one', { shape: [0, 40, 30] }],
     ['a size that is no number', { voxel_size_um: [1, 'a', 1] }],

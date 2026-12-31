@@ -544,7 +544,7 @@ async function standsBeside(b) {
   await hookStarted; const { cut, src, file } = b.drawOn, id = src.ids.join('+');   // the fill of its shapes is served as that of any image
   if (cut) { const { shape, voxel_size_um: sp } = cut.volume; besideGrids.set(id, { z: { levels: [{ shape, sp, tr: [0, 0, 0] }], top: 0 }, off: [0, 0, 0] }); runCtx.zarrIds.add(id); }
   if (file) { const levels = withVoxel(imageLevels(file), file.voxel); besideGrids.set(id, { z: { levels, top: levels.length - 1, file }, off: [0, 0, 0] }); }
-  try { await traceApi.standBeside({ role: besideRole(b.role), called: b.called, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on ${b.name || `the ${b.called || b.role}`}: ${e.message || e}`); return; }
+  try { await traceApi.standBeside({ role: besideRole(b.role), view: b.role, called: b.called, transform: b.layer.source.transform, ...b.drawOn }); } catch (e) { say(`it is not possible to draw on ${b.name || `the ${b.called || b.role}`}: ${e.message || e}`); return; }
   try { const p = window.parent !== window && window.parent.__project; if (p) await p.openBeside(window.__hwNg); } catch (e) { /* another origin above */ }
 }
 const sets = window.__hwNg.sets = installSetViews({ core, short: () => memory.lacked, drawing: (look) => !!traceApi && traceApi.hold(look ? '' : 'image'), tool: () => !!traceApi && traceApi.options().on && traceApi.options().tool !== 'edit' && !traceApi.moving,

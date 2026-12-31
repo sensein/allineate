@@ -200,7 +200,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   };
   const named = (l) => (l.source === 'list' ? l.text.replace(/_/g, ' ') : l.text);
   /** the points of a drawing, as addShape takes them: on a picture beside the stains, in its pixels */
-  const pointsOf = (d) => { const b = d.on && besides.get(d.on), g = dimIdx(); if (!b) return [d.pts, {}]; const c = cutAt(b, d.pts[0][g.z]); return [d.pts.map((p) => { const [y, x] = fromView(b, p[g.x], p[g.y], c); return [0.5, y + 0.5, x + 0.5]; }), { on: d.on, idx: { z: 0, y: 1, x: 2 }, ...c }]; };
+  const pointsOf = (d) => { const b = d.on && besides.get(d.on), g = dimIdx(); if (!b) return [d.pts, {}]; fitLevel(b, d); const c = cutAt(b, d.pts[0][g.z]); return [d.pts.map((p) => { const [y, x] = fromView(b, p[g.x], p[g.y], c); return [0.5, y + 0.5, x + 0.5]; }), { on: d.on, idx: { z: 0, y: 1, x: 2 }, ...c }]; };
   const NOTHING_THERE = (why) => `nothing can be drawn on this plane, because its image is not there: ${why}`;
 
   // ---- other images that stand beside the first one (#461): each has a label document of its own, on its own grid (its level 0). Their shapes are
@@ -209,7 +209,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const besides = new Map(), onOf = (e) => (e.shape ? e.shape.on : e.on) || null, editsOn = (on = null, list = store.edits) => (besides.size ? list.filter((e) => onOf(e) === on) : on ? [] : list);
   // a shape of a file can lie on a straight plane of a picture that the views cut at an angle: it is in the voxels of the picture, and no view shows it
   const gridOf = (s) => { const b = s.on ? besides.get(s.on) : grid; return s.on && b.cut && !s.plane ? { ...b, cut: false, vs: b.volume.voxel_size_um } : b; };
-  const besideGrid = (role, asset, volume, place = null) => ({ role, asset, volume, place, level: 0, f: 1, shape: [...volume.shape], ...(role === 'mri' ? { cut: true, off: [0, 0, 0], vs: [1, 1, 1] } : { off: volume.origin_um.map((o, a) => o / volume.voxel_size_um[a] - 0.5), vs: [...volume.voxel_size_um] }) });
+  const besideGrid = (role, asset, volume, place = null) => ({ role, asset, volume, place, level: volume.level || 0, f: 1, shape: [...volume.shape], ...(role === 'mri' ? { cut: true, off: [0, 0, 0], vs: [1, 1, 1] } : { off: volume.origin_um.map((o, a) => o / volume.voxel_size_um[a] - 0.5), vs: [...volume.voxel_size_um] }) });
   // place: { m: [[a, b, c], [d, e, f]], dims, from }: x and y of the view (in its voxels) = m * (column, row, 1), with (0.5, 0.5) in the middle of the first
   // pixel, as Neuroglancer counts; from: what says so. standing: the picture is open in this page, so that it can be drawn on
   // cut: the picture has a depth of its own, and the views cut it at an angle (packages/annotate/src/tilted.ts). Then place is { cut, dims, from }: x, y and z of
@@ -222,11 +222,27 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const fromView = (b, x, y, of) => { const [[a, c, e], [d, f, h]] = lies(b, of).m, k = a * f - c * d, [u, v] = [x - e, y - h]; return [(a * v - d * u) / k - 0.5, (f * u - c * v) / k - 0.5]; };
   /** the image beside the first one that a panel shows, when it can be drawn on */
   const sideOf = (panel) => { const id = panel && imageIn(panel.element), b = id && besides.get(id); return b && b.standing ? b : null; };
+  /** the picture as the views name it: `mri`, `photo`, `image:BF` */
+  const viewOf = (b) => b.view || b.role.replace(/^image-/, 'image:');
   let mriName = 'MRI';   // the reference cut in the plane of the image: the MRI of a slab, the template of a section
   let firstName = 'stain';   // the first image, in the words of the others: the images of a section have names (DF)
   const nameOfRole = (role) => (role === 'mri' ? mriName : role.replace(/^image-/, '')), whereOf = (s) => (s.on ? `on the ${nameOfRole(besides.get(s.on).role)}` : rangeOnly(s) ? `on planes ${s.axis} ${planesOf(s).join(' to ')}` : `on plane ${s.axis} ${planeOf(s)}`);
   /** how the picture was shown as a shape was drawn on it: a record only (nothing is worked out from it) */
   const shownAs = (b) => ({ beside: { asset: grid.asset, ...(b.cut ? { x_y_z_from_um: b.place ? b.place.cut : null } : { x_y_from_pixel: b.place ? b.place.m : null }), ...(b.place && b.place.from ? { from: b.place.from } : {}) } });
+
+  // Another image of a section has levels too. Like the first image (ensureGrid), it takes the one that fits the zoom as a shape is drawn on it, and keeps
+  // it while anything is on it or could come back by undo or redo. The voxels of its grid, and its place, are those of that level (b.z: its levels; b.m0:
+  // the place for the pixels of level 0)
+  const idleOn = (asset, drawn = null) => !editsOn(asset).length && !store.holds((e) => onOf(e) === asset) && !making.some((d) => d !== drawn && d.on === asset) && ![...coming.values()].some((x) => x.m.on === asset);
+  const gridAt = (b, level) => {
+    const z = b.z, l = Math.max(0, Math.min(z.top, level)), L = z.levels[l], f = levelFactor(z.levels, l), fa = (a) => (typeof f === 'number' ? f : f[a]);
+    const g = { level: l, f, off: [0, 0, 0], shape: L.shape.slice(), sp0: z.levels[0].sp.slice(), vs: z.levels[0].sp.map((v, a) => v * fa(a)), asset: b.asset, z };
+    const volume = { ...volumeDict(g), ...(b.volume.pixel_axes ? { pixel_axes: b.volume.pixel_axes } : {}) };
+    if (!b.m0) return { level: l, shape: g.shape, vs: [...g.vs], volume };   // a picture of a link that does not stand here yet: its layer states its place
+    // the fill's voxels are those of the level, so its transform takes them in steps of f pixels
+    return { level: l, shape: g.shape, vs: [...g.vs], volume, place: { ...b.place, m: b.m0.map(([x, y, t]) => [x * fa(2), y * fa(1), t]) }, at: { ...b.at0, matrix: b.at0.matrix.map(([x, y, z, t]) => [x * fa(2), y * fa(1), z, t]) } };
+  };
+  const fitLevel = (b, drawn) => { if (!b.z || !idleOn(b.asset, drawn)) return; const l = levelAt(b.z); if (l !== b.level) Object.assign(b, gridAt(b, l)); };
 
   /** the first image has a grid too, once a shape is on another one: whoever keeps the labels needs it. The first shape on it still decides how fine it is (idle) */
   const firstGrid = async () => { if (!grid) { const src = imageSource(core.state()), g = await makeGrid(levelAt((await openSource(src)).z), src); if (!grid) grid = g; } };
@@ -355,7 +371,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   let planeWatched = false;
   const watchPlane = () => { if (planeWatched) return; planeWatched = true; core.viewer.navigationState.position.changed.add(toPlaneSoon); core.viewer.layerManager.layersChanged.add(toPlaneSoon); };
   function sideAnnotation(e, b, names = ['x', 'y']) {
-    const s = e.shape, m = { trace: 1, doc, on: b.asset, level: 0, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}) };
+    const s = e.shape, m = { trace: 1, doc, on: b.asset, level: b.level, task: e.task, ...shapeMeta(s), ...(e.loaded ? { loaded: 1 } : {}) };
     const all = s.closed ? [...s.vertices, s.vertices[0]] : s.vertices;           // cut: in a link, places in the picture (um); in a view, where they are there
     return { type: 'polyline', id: 'trace-' + s.id, points: b.cut ? (names.length > 2 ? all.map((v) => [...onIt(b, v, s), 0]) : s.plane ? placesOf(s.plane, all) : all.map((v) => { const at = { [s.axis]: s.index }, { voxel_size_um: vs, origin_um: o } = b.volume; inPlaneAxes(s.axis).forEach((k, i) => { at[k] = v[i]; }); return ['x', 'y', 'z'].map((k) => o[AXIS_INDEX[k]] + at[k] * vs[AXIS_INDEX[k]]); })) : outlinePoints(s, ['x', 'y'], b.off, b.f, () => 0).map((p) => names.map((k, i) => p[i] ?? 0)), description: JSON.stringify(m), props: [-1, 0, 0, cutShown(s) ? CUT_COLOR : outlineColor(s), hidden.has(s.id) ? 1 : 0] };
   }
@@ -365,7 +381,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   function sideLayers(asset) {
     const b = besides.get(asset); if (!b || !b.standing) return null; const edits = editsOn(asset), z = b.cut && depth(), drawn = edits.filter((e) => drawable(e) && (!b.cut || near(b, e.shape, z))), tasks = new Set(inSets(edits.filter((e) => e.data.length)).map((e) => e.task)), rev = `${nonce}${store.rev}.${hideRev}`;
     const line = drawn.length ? [{ type: 'annotation', name: ON_VIEW + b.role, annotationColor: '#ffe14d', shader: LINE_SHADER, annotationProperties: OUTLINE_PROPS, source: { url: 'local://annotations', transform: viewTransform(b) }, annotations: drawn.map((e) => sideAnnotation(e, b, ['x', 'y', 'z'])) }] : [];
-    return [...[...tasks].filter((t) => TRACE_TASKS[listOf(t)] && !unseen(t, [])).map((t) => ({ type: 'segmentation', name: `view: fill on ${b.role}, ${t}`, source: { url: fillSource(b, segUrl({ kind: 'trace', task: t, doc, level: 0, src: b.src }, rev)), transform: b.at }, selectedAlpha: fillAlpha(), notSelectedAlpha: 0,
+    return [...[...tasks].filter((t) => TRACE_TASKS[listOf(t)] && !unseen(t, [])).map((t) => ({ type: 'segmentation', name: `view: fill on ${b.role}, ${t}`, source: { url: fillSource(b, segUrl({ kind: 'trace', task: t, doc, level: b.level, src: b.src }, rev)), transform: b.at }, selectedAlpha: fillAlpha(), notSelectedAlpha: 0,
       segmentColors: Object.fromEntries(TRACE_TASKS[listOf(t)].map((c) => [c, colorOfLabel(listLabel(listOf(t), c, className(c))) || COLORS[c]])) })), ...line];
   }
   const hasLoaded = () => editsOn().some((e) => e.loaded);
@@ -1290,7 +1306,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
         if (why) skip(why, x); else ok.push(x);
       }
       if (ok.length > LINK_MAX_OUTLINES) { for (const x of ok.slice(LINK_MAX_OUTLINES)) skip(`over the limit of ${LINK_MAX_OUTLINES} outlines per link`, x); ok = ok.slice(0, LINK_MAX_OUTLINES); }
-      sidesOf(items); for (const x of ok) coming.set(x.a.id, x);
+      sidesOf(items, !more); for (const x of ok) coming.set(x.a.id, x);
       if (!more) { store = new TraceStore(); saved = mark(); doc = P.doc; comingOn = P.src && P.src.ids ? P.src.ids.join('+') : null; const g = await makeGrid(P.level, P.src); if (at !== cleared) return; grid = g; } started();
       const budget = { left: LINK_MAX_VOXELS, room: LINK_MAX_BOXES, hit: false }; let n = 0, lastRefresh = Date.now();
       for (let i = 0; i < ok.length; i++) {
@@ -1328,8 +1344,9 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     done.catch((e) => { if (at !== cleared) return; failedAt = Date.now(); rebuilding = null; if (!more && !changes() && !making.length) { store = prev.store; saved = prev.saved; doc = prev.doc; grid = prev.grid; coming.clear(); } started(); note(`trace: could not redraw the link's labels (${tries < MAX_REBUILD_TRIES ? 'will retry' : 'gave up'}): ` + (e.message || e)); });
   }
   /** the images beside the first one that the outlines of a link say they are on: not the first one itself. A picture that stands here is known better */
-  function sidesOf(items) {
-    for (const { m, role, layer } of items) { const at = placeIn(layer), v = isBesideRole(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; if (v) besides.set(m.on, besideGrid(role, m.on, v, at && !!at.cut === (role === 'mri') ? at : null)); }
+  function sidesOf(items, anew) {
+    for (const { m, role, layer } of items) { const at = placeIn(layer), v = isBesideRole(role) && !besides.has(m.on) && m.on !== imageIds() && m.image ? besideVolume(m.image.volume, m.on) : null; const b = besides.get(m.on); if (b && b.z && m.image && (anew || !editsOn(m.on).length) && (m.image.volume.level || 0) !== b.level) Object.assign(b, gridAt(b, m.image.volume.level || 0));
+      if (v && (!v.level || role.startsWith('image-'))) besides.set(m.on, besideGrid(role, m.on, v, at && !!at.cut === (role === 'mri') ? at : null)); }
   }
   /** the place of a picture that the layer of its outlines states */
   function placeIn(l) {
@@ -1417,8 +1434,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   }
   /** the label documents, one for each image: the first image, then those beside it that have shapes: [{ asset (null: the first image), role, text }] */
   async function exportAll(o = {}) {
-    const out = [{ asset: null, role: null, text: await exportJson(o) }];
-    for (const { asset, role } of besides.values()) if (editsOn(asset).length) out.push({ asset, role, text: await exportJson({ ...o, on: asset }) });
+    const out = [{ asset: null, role: null, text: await exportJson(o) }];   // called: the picture in a sentence
+    for (const { asset, role } of besides.values()) if (editsOn(asset).length) out.push({ asset, role, called: nameOfRole(role), text: await exportJson({ ...o, on: asset }) });
     return out;
   }
   // a label file is untrusted input (security review F12, #77): its size is checked before it is read, its structure and caps
@@ -1544,11 +1561,15 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   /** An image stands beside the first one now: shapes can be on it, in a document of their own (#461). src: as openSource takes it. pixels: its size is not
    *  known, and its voxels of 1 um stand for pixels. transform: the one of its layer (x, y and z of the picture first); without it, it cannot be drawn on. from: what
    *  says where it lies. cut: of a picture that the views cut at an angle, its place and its grid (CutImage of slab-mri.ts) */
-  async function standBeside({ role, src, transform = null, pixels = false, from = '', cut = null, called = '', own = '' }) {
+  async function standBeside({ role, src, transform = null, pixels = false, from = '', cut = null, called = '', own = '', view = '' }) {
     if (role === 'mri') mriName = called || 'MRI';
     if (own) firstName = own;
     const asset = src.ids.join('+'), g = await makeGrid(0, src); if (g.asset === imageIds()) throw new Error('this is the first image');
-    const b = besideGrid(role, asset, cut ? cut.volume : { ...volumeDict(g), ...(pixels ? { pixel_axes: ['z', 'y', 'x'] } : {}) }); b.src = src;
+    if ([...besides.values()].some((q) => q.role === role && q.view && view && q.view !== view)) {   // two names that a label document cannot tell apart
+      const name = view.replace(/^image:/, ''); note(`trace: nothing can be drawn on ${name}: another image of this section has almost the same name`, `Nothing can be drawn on ${name}: another image of this section has almost the same name.`, 'error'); throw new Error('another image has almost the same name');
+    }
+    const before = besides.get(asset);
+    const b = besideGrid(role, asset, cut ? cut.volume : { ...volumeDict(g), ...(pixels ? { pixel_axes: ['z', 'y', 'x'] } : {}) }); b.src = src; b.view = view;
     b.zarr = role.startsWith('image-') && !!g.z.file;   // a section can have no depth: its fill then takes the form of an image from a file, as on the first image
     if (cut) {
       const { rows, dims } = cut, corner = b.volume.origin_um.map((o, a) => o - 0.5 * b.volume.voxel_size_um[a]).reverse(); b.place = { cut: rows, dims, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
@@ -1558,6 +1579,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       b.at = { outputDimensions: Object.fromEntries(['x', 'y', 'z'].map((k) => [k, transform.outputDimensions[k]])), matrix: rows.map((r) => [r[0], r[1], r[2], r[last]]) };
       b.place = { m: [0, 1].map((i) => [rows[i][0] * g.vs[2] / um('xy'[i]), rows[i][1] * g.vs[1] / um('xy'[i]), rows[i][last]]), dims: { x: transform.outputDimensions.x, y: transform.outputDimensions.y }, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
     }
+    if (role.startsWith('image-') && g.z.file && b.place) { b.z = g.z; b.m0 = b.place.m; b.at0 = b.at; if (before && before.level && !idleOn(asset)) Object.assign(b, gridAt(b, before.level)); }   // shapes of a link or a reload keep their level
     for (const q of besides.values()) if (q.role === role) q.standing = q === b;   // one picture for each role
     besides.set(asset, b); if (editsOn(asset).length) refreshLayers(new Set(), { asWas: true }); else sidesChanged(); return asset;
   }
@@ -1565,13 +1587,15 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
    *  Throws, and nothing has changed, when they do not fit, or when the person changed something there meanwhile */
   async function loadBeside(asset, text) {
     const at = cleared, g = besides.get(asset), lab = checkLabelFile(JSON.parse(text)), vol = lab.volume; if (!g || vol.asset !== asset) throw new Error('these labels belong to an image that is not here');
-    if (vol.level !== 0 || String(vol.shape) !== String(g.shape) || vol.voxel_size_um.some((v, a) => Math.abs(v - g.volume.voxel_size_um[a]) > 1e-6 * v) || (g.cut && vol.origin_um.some((v, a) => Math.abs(v - g.volume.origin_um[a]) > 1e-3 * vol.voxel_size_um[a]))) throw new Error('these labels are on another grid than the image');
+    const to = vol.level === g.level ? g : g.z && vol.level >= 0 && vol.level <= g.z.top ? { ...g, ...gridAt(g, vol.level) } : null;
+    if (!to || String(vol.shape) !== String(to.shape) || vol.voxel_size_um.some((v, a) => Math.abs(v - to.volume.voxel_size_um[a]) > 1e-6 * v) || (g.cut && vol.origin_um.some((v, a) => Math.abs(v - to.volume.origin_um[a]) > 1e-3 * vol.voxel_size_um[a]))) throw new Error('these labels are on another grid than the image');
     await shapesBack(); await linkFirst(); await redrawn(120000); await firstGrid();
     const r = await readLabels(text, !!g.cut); if (at !== cleared) throw new Error('the labels were cleared meanwhile');
     const old = editsOn(asset), there = new Set(old), have = new Set(store.edits.filter((e) => e.shape && !there.has(e)).map((e) => e.shape.id));
     if (old.some((e) => !isSaved(e)) || store.holds((e) => onOf(e) === asset && !there.has(e))) throw new Error('its shapes were changed here');
     if (r.meta.outlines.some((o) => have.has(o.id))) throw new Error('some of these shapes are here already, on another image');
-    const bid = nextBase++, { edits } = fileEdits(r, bid, 0, asset);
+    const bid = nextBase++, { edits } = fileEdits(r, bid, vol.level, asset);
+    if (to !== g) Object.assign(besides.get(asset), gridAt(g, vol.level));
     if (old.length) store.takeBase(...old); bases.set(bid, text); store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();
     saved = { ...saved, edits: new Set([...[...saved.edits].filter((e) => !there.has(e)), ...edits]) }; refreshLayers(new Set(), { asWas: true });
     return edits.filter((e) => e.shape).length;
@@ -1765,7 +1789,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       for (const q of [...numbered(), ...linkItems({ any: true }).items.map(shapeOf)]) numbers.gone(q.label, q.number);   // of shapes that go, but may be in the saved file
       cleared++; const was = pin ? null : ownAway(awayNow(), true), before = was && { ...was, waiting: 0 }; endWork(); if (drawing) endDrawing(); select(null);   // also what goes on, as the redrawing of a link: it must not add to these shapes
       const rev = store.rev, moved = String(g.vs) !== String(d.vs); grid = g; restock(d.edits, d.saved, rev); shifted = movedSince(madeFor, g.asset); saved.stale = d.stale || moved;
-      for (const b of d.beside || []) if (!besides.has(b.asset)) besides.set(b.asset, besideGrid(b.role, b.asset, b.volume, b.place || null)); const apartOf = new Set([...d.edits, ...d.saved].filter(onOf).map((e) => e.loaded));
+      for (const b of d.beside || []) { const h = besides.get(b.asset); if (!h) besides.set(b.asset, besideGrid(b.role, b.asset, b.volume, b.place || null)); else if (h.z && (b.volume.level || 0) !== h.level) Object.assign(h, gridAt(h, b.volume.level || 0)); } const apartOf = new Set([...d.edits, ...d.saved].filter(onOf).map((e) => e.loaded));
       bases.clear(); for (const [k, text] of d.bases) { bases.set(k, moved && !apartOf.has(k) ? rescaleLabels(text, d.vs, g.vs, pixelAxes(g)) : text); nextBase = Math.max(nextBase, k + 1); }
       sets.clear(); for (const [set, list] of d.lists || []) sets.set(set, list); merged = mergedSets(sets, new Set(d.accepted)); known = new Map(d.known);   // whose set each shape is in (#453)
       numbers.take(d.numbers); hidden.clear(); for (const id of d.hidden) hidden.add(id); hideRev++; drawnOn.clear(); for (const [id, plane] of d.drawnOn) drawnOn.set(id, plane);
@@ -1814,7 +1838,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       const seen = new Set([...core.viewer.display.panels].filter((q) => q.sliceView && q.element).map((q) => sideOf(slicePanelAt(q.element))).filter(Boolean).map((b) => b.asset));   // the pictures on screen
       const list = store.edits.filter((e) => e.shape).map((e) => {
         const s = e.shape, here = s.on ? seen.has(s.on) && near(besides.get(s.on), s, pos[gi.z]) : !!grid && inSlab(pos[gi[s.axis]] ?? NaN, planeSlab(s.index, grid.off[AXIS_INDEX[s.axis]], factorAt(grid.f, s.axis)));
-        return { id: s.id, kind: s.kind, ...(s.on ? { on: nameOfRole(besides.get(s.on).role) } : {}), axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: listOf(e.task), ...(merged.whose.has(e.task) ? { of: merged.whose.get(e.task) === MERGED ? '' : merged.whose.get(e.task) } : {}), cls: s.cls,
+        return { id: s.id, kind: s.kind, ...(s.on ? { on: nameOfRole(besides.get(s.on).role), view: viewOf(besides.get(s.on)) } : {}), axis: s.axis, index: s.index, label: JSON.parse(JSON.stringify(s.label)), author: s.author, created: s.created, task: listOf(e.task), ...(merged.whose.has(e.task) ? { of: merged.whose.get(e.task) === MERGED ? '' : merged.whose.get(e.task) } : {}), cls: s.cls,
           color: outlineColor(s), hidden: hidden.has(s.id), closed: s.closed, fill: !!s.fill, here, plane: planeOf(s), planes: planesOf(s), drawnHere: drawnOn.has(s.id), ...(runOf(s.params) ? { run: true } : {}), saved: isSaved(e), chosen: s.id === chosen, mode: s.mode, ...(s.name ? { name: s.name } : {}), ...(s.number ? { number: s.number } : {}), ...(talkOf(s) || {}), ...sizeOf(s), ...(e.loaded ? { loaded: true } : {}), ...((x) => (x ? { fixed: x.why, keeps: x.keeps } : {}))(held(e)),
           ...(s.edited_by ? { edited_by: s.edited_by, edited: s.edited } : {}), ...historyOf(e) };
       });

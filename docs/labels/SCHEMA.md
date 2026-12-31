@@ -179,6 +179,8 @@ at different places are not merged. `params` is free-form, so no version changes
 
 `properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461), or another image
 of the same section or of the section next to it, or the template beside a section. Each such picture has a label document of its own, on its own grid.
+Another image of a section takes the level of its pyramid that fits the zoom at its first shape, and `volume` states that `level`, its `shape`,
+and its voxel size.
 The template is another brain's or an average one, and a flat plane stands for the section in it: a place in it is approximate.
 It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
 image for a column and a row (of a picture that is cut at an angle: `x_y_z_from_um`, 3 x 4, for x, y and z in um); and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.

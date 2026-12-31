@@ -62,8 +62,8 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   const freeName = (p, first = 'trace') => [first, ...[...p.id].map((_, i) => `${first}-${i + 2}`)].find((n) => !p.id.has(n));
   /** The label documents of view `h` as they are now, with their names in project `p`. The first image has one also without shapes, so that the file says
    *  what the others stand beside, but not in a project that has documents already. */
-  const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, text }) => {
-    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, role, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
+  const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, called, text }) => {
+    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, role, called, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
   });
   /** `part`: the file does not have all that changed in the view, so the next save looks again. Call it before a file is made of the labels of view `h`. What it gives back takes, once the file is out, the documents that the project has from now on;
    *  `mine`: those of this view, when the project did not have them; `now`: those of this view, when it did. Without it a save on another image would leave that one out (#587) */

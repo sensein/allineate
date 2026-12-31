@@ -46,6 +46,11 @@ const RAW = 'raw/sub-01/micr/', L = []; for (const [s, k] of [['s1', 'DF'], ['s1
 /** instead of these: tissue on its ground, as dark field and bright field have it, for Auto on opening */
 let tissue = null; const lit = (ground, color) => makeZarr({ version: '0.6', axes: [{ name: 'c', type: 'channel' }, um('y'), um('x')], shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 10, 10], place: [0, 0, 0], levels: 2, value: ([c, y, x]) => (((x - 320) / 250) ** 2 + ((y - 240) / 180) ** 2 < 1 ? color[c] : ground) + ((x * 7 + y * 3) >> 4) % 5 });
 const LIST = { v: 1, dataset: '001999', version: 'draft', entries: L.map(({ row: r }) => ({ id: r.asset_id, path: r.path, props: { subject: '01', sample: /sample-(\w+)_/.exec(r.path)[1] }, facts: { section: /sample-(\w+)_/.exec(r.path)[1] }, open: { assets: [{ asset: r.asset_id }] } })) };
+/** an image with 16 times finer pixels over the same ground: its levels 4 and 5 are the two of `o`, and the finer ones have no chunks (zeros) */
+let big = null; const huge = (o) => { const out = new Map(), json = (k) => JSON.parse(o.get(k)), put = (k, x) => out.set(k, Buffer.from(JSON.stringify(x))), root = json('zarr.json'), m = root.attributes.ome.multiscales[0], first = JSON.stringify(m.datasets[0]);
+  for (const [k, v] of o) if (/^[01]\/c\//.test(k)) out.set(`${+k[0] + 4}${k.slice(1)}`, v);
+  m.datasets = [0, 1, 2, 3, 4, 5].map((l) => { const d = JSON.parse(first), [c, t] = d.coordinateTransformations[0].transformations, sp = 0.625 * 2 ** l; d.path = d.coordinateTransformations[0].input.path = String(l); c.scale = [1, sp, sp]; t.translation = [0, (sp - 0.625) / 2, (sp - 0.625) / 2];
+    put(`${l}/zarr.json`, { ...json(`${l < 4 ? 0 : l - 4}/zarr.json`), shape: [3, 7680 >> l, 10240 >> l] }); return d; }); put('zarr.json', root); return out; };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }; let asked = [], replaced = false, down = false, stackView = null, entries = []; const STACK_ROW = (...on) => ['Template (MRI)', 'DF (dark field)', 'BF (bright field)'].map((t, i) => `${t} ${!!on[i]}`).join();
 // ---- all sections in the template: it as an OME-Zarr, and a volume of each series.
 const [Y0, Y1, Y2] = [-2000, 3000, -900], MIDDLES = FIRST.map((v) => 1000 * v), full = (value) => makeZarr({ version: '0.6', dtype: 'uint16', axes: ['z', 'y', 'x'].map(um), shape: [...N].reverse(), chunk: [10, 15, 12], scale: [500, 500, 500], place: [...MIDDLES].reverse(), value }), STACK = ['raw2/template.ome.zarr', 'raw2/all_stain-DF.ome.zarr', 'raw2/all_stain-BF.ome.zarr'];
@@ -68,7 +73,7 @@ async function archive(ctx) {
   });
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', async (r) => {
     const u = r.request().url(), z = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(u).pathname), method = r.request().method(); if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
-    let b = null; if (u === BLOB) { asked.push(`template ${method}`); b = replaced ? TEMPLATE.subarray(9) : TEMPLATE; } else if (z) { const f = L.find(({ row: q }) => q.zarr === z[1]); b = f && (tissue ? tissue[/_stain-(\w+)/.exec(f.row.path)[1]] : f.o).get(z[2]); } else return r.fallback();
+    let b = null; if (u === BLOB) { asked.push(`template ${method}`); b = replaced ? TEMPLATE.subarray(9) : TEMPLATE; } else if (z) { const f = L.find(({ row: q }) => q.zarr === z[1]); b = f && (big?.[z[1]] || (tissue ? tissue[/_stain-(\w+)/.exec(f.row.path)[1]] : f.o)).get(z[2]); } else return r.fallback();
     if (!b) return r.fulfill({ status: 404, headers: cors, body: '' }); if (method === 'HEAD') return r.fulfill({ status: 200, headers: { ...cors, 'content-length': String(b.length) } });
     const part = /^bytes=(\d+)-(\d*)$/.exec(r.request().headers().range || ''), tail = /^bytes=-(\d+)$/.exec(r.request().headers().range || ''); if (!part && !tail) return r.fulfill({ status: 200, headers: cors, body: b });
     const from = tail ? Math.max(0, b.length - +tail[1]) : +part[1], to = tail || !part[2] ? b.length : Math.min(b.length, +part[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${from}-${to - 1}/${b.length}` }, body: b.subarray(from, to) });
@@ -263,7 +268,53 @@ try {
     const S = await draw(`${URL0}?app=annotate&data=001999/draft/${RAW}${file('s1', 'BF')}`); await on(S, 's1', 'BF'); await S.waitForTimeout(3000);
     await S.setInputFiles('#trace-load', { name: 'bf.json', mimeType: 'application/json', buffer: Buffer.from(its) }); await until(S, () => window.__shell.hook().trace.shapes().length === 1, null, 90000); const alone = await shape(S);
     check('BF opened alone takes the labels drawn on it beside DF, at the same pixels', !!alone && worst(alone.vertices, bf.vertices) < 1e-6 && !alone.on, `${JSON.stringify(alone?.vertices)} ${await S.evaluate(() => document.getElementById('told')?.textContent)}`);
-    await S.context().close(); await Q.context().close(); }
+    await S.context().close();
+    // a shape in the list opens the view of its image again
+    const rowOf = (id) => `#regions-list li[data-id="${id}"] .region-go`, button = (p, n) => p.locator('#hw-stainbtns button', { hasText: n }), pressed = (p, n) => button(p, n).getAttribute('aria-pressed');
+    for (const [name, role, n] of [['the template', 'mri', /^Template/], ['BF', 'image-BF', /^BF$/], ['the neighbor', 'image-two', /^two$/]]) {
+      const id = (await shape(Q, role)).id; await button(Q, n).click(); await Q.waitForTimeout(2000); const closed = await pressed(Q, n);
+      await Q.click(rowOf(id)); await Q.waitForTimeout(3000); check(`a shape on ${name}, picked in the list, opens its view again`, closed === 'false' && await pressed(Q, n) === 'true', `${closed} ${await pressed(Q, n)}`); if (await pressed(Q, n) !== 'true') await button(Q, n).click(); await Q.waitForTimeout(2000); }
+    const called = (await Q.evaluate(() => window.__shell.hook().trace.exportAll({}))).map((d) => d.called || 'first').sort().join();
+    check('the export names each image, the template too', called === 'BF,first,template,two', called);
+    await Q.context().close();
+    // ---- BF and the neighbor with 16 times finer pixels: a large outline takes the level that fits the zoom, as on the open image
+    big = Object.fromEntries([1, 7].map((i) => [L[i].row.zarr, huge(L[i].o)]));
+    const B = await draw(AT('DF')), bids = await all(B); await filled(B); await B.click('#hw-rail button[data-tool="polygon"]');
+    const onBF = (p) => T(p, 't.shapes(x)', bids['image-BF']), onTwo = (p) => T(p, 't.shapes(x)', bids['image-two']);
+    const polygon = async (p, v, hw, hh) => { const at = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => [Math.round(v.cx + x), Math.round(v.cy + y)]); for (const q of at) { await p.mouse.click(...q); await p.waitForTimeout(150); } await p.keyboard.press('Enter'); await p.waitForTimeout(1000); await until(p, () => !window.__shell.hook().trace.busy, null); return at.map(([x, y]) => [x - v.cx, y - v.cy]); };
+    const volume = async (p, role) => { const d = (await p.evaluate(() => window.__shell.hook().trace.exportAll({}).catch(() => []))).find((q) => q.role === role); return d ? JSON.parse(d.text).volume : null; };
+    /** the corners of a shape in um of its image (its pixels of level l begin at -0.3125 um), against the um that the mouse was at */
+    const off = (s, sp, want) => worst(s.vertices.map(([y, x]) => [x * sp - 0.3125, y * sp - 0.3125]), want), um = 10 * px, mid = um2([x0, y0]), shift = [FROM[0][3], FROM[1][3]];
+    for (const [name, role, got] of [['BF', 'image-BF', onBF], ['two', 'image-two', onTwo]]) {
+      const v = await view(B, name), rel2 = await polygon(B, v, Math.min(0.42 * v.width, 1700 / um), Math.min(0.42 * v.height, 1500 / um)), [s] = await got(B), vol = await volume(B, role);
+      check(`a large outline on ${name} is taken`, !!s && !!vol, `${await B.evaluate(() => document.getElementById('told')?.textContent)}`); if (!s || !vol) continue;
+      const sp = vol.voxel_size_um[2], l = vol.level, want = rel2.map(([x, y]) => { const q = [mid[0] + x * um, mid[1] + y * um]; if (name === 'BF') return q.map((u, i) => u + shift[i]); const at = P.s1.to(q); return P.n1.back.slice(0, 2).map((r) => r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3]); });
+      const box = (k) => (Math.max(...s.vertices.map((q) => q[k])) - Math.min(...s.vertices.map((q) => q[k]))) * sp / 0.625;
+      check(`... on the level that fits the zoom, which its document states (${name})`, l > 0 && sp === 0.625 * 2 ** l && sp <= um * 1.05 && String(vol.shape) === `1,${7680 >> l},${10240 >> l}` && s.level === l && box(0) * box(1) > 16e6, `${l} ${vol.voxel_size_um} ${vol.shape} ${box(0) * box(1)}`);
+      check(`... with its corners where the mouse was (${name})`, off(s, sp, want) < 1.5 * um + 5, `${off(s, sp, want)} um`); }
+    if ((await onBF(B)).length) {
+      const [large] = await onBF(B), l = large.level;
+      await ng(B).evaluate(() => { window.__hwNg.core.viewer.navigationState.zoomFactor.value /= 4; }); await B.waitForTimeout(2000);
+      await polygon(B, await view(B, 'BF'), 40, 30); const both = await onBF(B), small = both.find((s) => s.id !== large.id), vol = await volume(B, 'image-BF');
+      check('a shape drawn zoomed in keeps the level of the first, which stays as it was', !!small && small.level === l && vol.level === l && JSON.stringify(both.find((s) => s.id === large.id).vertices) === JSON.stringify(large.vertices), `${small?.level} ${vol?.level}`);
+      if (small) {
+        await B.click(rowOf(small.id)); await B.click('#hw-comment-new textarea'); await B.keyboard.type('Look here'); await B.click('#hw-comment-new [data-talk="send"]'); await B.waitForTimeout(1000);
+        const talk = async (p) => JSON.stringify((await T(p, 't.records(x)', small.id)).map((r) => r.text));
+        check('a comment on a shape on BF', await talk(B) === '["Look here"]', await talk(B));
+        const state = async (p) => JSON.stringify([(await onBF(p)).map((s) => [s.level, s.vertices.flat().map((v) => +v.toFixed(1))]).sort(), (await onTwo(p)).map((s) => [s.level, s.vertices.flat().map((v) => +v.toFixed(1))])]);
+        const as = await state(B), there = async (p, how) => { await until(p, ([a, b]) => { const t = window.__shell.hook().trace; return !t.busy && t.shapes(a).length === 2 && t.shapes(b).length === 1; }, [bids['image-BF'], bids['image-two']]); check(how, await state(p) === as, `${await state(p)} / ${as}`); };
+        const lnk = await B.evaluate(() => window.__shell.shareUrl());
+        { const R = await draw(lnk); await all(R); await there(R, 'a link brings the large ones back at their level'); check('... with the level and voxel size in the document', JSON.stringify(await volume(R, 'image-BF')) === JSON.stringify(await volume(B, 'image-BF')), JSON.stringify(await volume(R, 'image-BF'))); await R.context().close(); }
+        const zip2 = path.join(SHOTS, 'reference_draw_big.zip'), dl = B.waitForEvent('download', { timeout: 90000 }); await B.click('#hw-save-project');
+        await until(B, () => !!document.querySelector('#names-dialog[open]') || !window.__project.busy, null, 60000); if (await B.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await B.click('#names-dialog-save'); await (await dl).saveAs(zip2);
+        await B.reload(); await all(B); await there(B, 'after the save, a reload brings them back at their level');
+        const R = await draw(AT('DF')); await all(R); await R.setInputFiles('#proj-load', zip2); await until(R, () => !window.__project.busy, null, 120000); await all(R); await there(R, 'a project file brings them back at their level');
+        check('... with the comment', await talk(R) === '["Look here"]', await talk(R));
+        await T(R, "t.edit(x, { op: 'remove' })", small.id); await R.waitForTimeout(1000); const left = (await onBF(R)).length;
+        await R.keyboard.press('Control+z'); await R.waitForTimeout(1000); check('a shape on BF can be deleted, and Undo brings it back', left === 1 && (await onBF(R)).length === 2, `${left} ${(await onBF(R)).length}`); await R.context().close();
+      }
+    }
+    await B.context().close(); big = null; }
   replaced = true; asked = []; const D = await fresh('s1', 'DF', '&views=mri'); const no = await D.waitForFunction(() => /another file for the template/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false);
   check('a template that was replaced is not shown', no && !asked.includes('template GET'), `${await D.textContent('#set-note')} ${asked}`); await D.context().close();
   replaced = false; down = true; const E = await fresh('s1', 'DF', '&views=mri'); check('a list of places that does not come: it says what to do', await E.waitForFunction(() => /could not read where the template lies\. Reload the page/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false), await E.textContent('#set-note'));
