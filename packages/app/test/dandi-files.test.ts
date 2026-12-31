@@ -229,6 +229,19 @@ describe('the list of a page', () => {
     const f = await files(get, store).load();
     expect([f.strips.map((s) => s.chunk), f.note.includes('could not be read')]).toEqual([[5], true]);
   });
+  it('a copy that the browser keeps is checked as a manifest is, and dropped when it does not fit', async () => {
+    const written = Date.parse(WRITTEN);
+    for (const [v, id] of [
+      [2, 'not-an-id'],
+      [1, uuid(7)],
+    ] as const) {
+      const store = memory();
+      await store.put('000001/draft', { v, etag: '"a"', written, entries: [[strip(1), id, 1, 1]] } as unknown as Kept);
+      const { get } = world();
+      expect((await files(get, store).load()).strips.map((s) => s.zarr)).toEqual([uuid(1), uuid(2)]);
+    }
+  });
+
   it('a browser that keeps nothing still has the list', async () => {
     const fail = async (): Promise<never> => {
       throw new Error('no store');

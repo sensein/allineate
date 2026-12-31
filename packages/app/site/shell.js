@@ -65,8 +65,9 @@ async function wantStrips() {
 }
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
 // A link or project file of one strip whose file was replaced on DANDI since opens the earlier file, which it was made on: it stands for the strip of the same name
-let oldStrip = null;
-const asLinked = (a) => (oldStrip && $('mode').value === 'strip' && ['sub', 'session', 'sample', 'stain', 'chunk'].every((k) => a[k] === oldStrip[k]) ? oldStrip : a);
+let oldStrip = null, linkStrip = null;                                          // linkStrip: the strip that a link or project file names, until it is opened
+const sameStrip = (a, b) => ['sub', 'session', 'sample', 'stain', 'chunk'].every((k) => a[k] === b[k]);
+const asLinked = (a) => (oldStrip && $('mode').value === 'strip' && sameStrip(a, oldStrip) ? oldStrip : a);
 const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk).map(asLinked);
 function fillSubjects() { const have = new Set(assets.filter((a) => a.stain === $('stain').value).map((a) => a.sub)), cur = $('sub').value; [...$('sub').options].forEach((o) => { o.disabled = !have.has(o.value); }); if (!have.has(cur)) $('sub').value = subjects.find((x) => have.has(x)); }
 function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').replaceChildren(); ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
@@ -364,12 +365,22 @@ async function wholeSlabs(ng, ids, rows, skip) {
  */
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
-  const at = pickers(), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens; heldRoles = ngOverride ? rolesIn(viewSet) : [];
+  const at = pickers(); let note = nameNote; const n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens; heldRoles = ngOverride ? rolesIn(viewSet) : [];
   if (files.stale) {                                                            // the list is older than the dataset: this slab is asked for anew
     await files.piece(at.sub, at.sample); if (!latest()) return null; if (files.note !== saidNote) { saidNote = files.note; banner.log(files.note, 'error'); }
     const keep = { session: $('session').value, strip: $('strip').value }; fillSessions(); if ([...$('session').options].some((o) => o.value === keep.session)) { $('session').value = keep.session; fillStrips(); }
-    if ([...$('strip').options].some((o) => o.value === keep.strip)) $('strip').value = keep.strip; else if (at.strip) at.strip = '';
+    if ([...$('strip').options].some((o) => o.value === keep.strip)) $('strip').value = keep.strip;
   }
+  // One strip: by its name, since its file may have been replaced on DANDI. A link to the earlier file opens that; a choice of the person, the file of today
+  if (at.mode === 'strip') {
+    const want = linkStrip || at.strip, s = want ? files.find(want) : null, now = s ? assets.find((a) => sameStrip(a, s)) : null, linked = !!linkStrip || want === oldStrip?.zarr;
+    oldStrip = s && now && now.zarr !== want && linked ? s : null;
+    at.strip = oldStrip ? want : now ? now.zarr : s ? want : '';
+    const t = oldStrip ? `The file of strip ${s.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.` : want && !s ? `The strip that was asked for (${String(want).slice(0, 40)}) is in no list of this site. Another strip is shown.` : '';
+    if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
+    fillStrips(); if (at.strip) $('strip').value = at.strip;
+  }
+  linkStrip = null;
   const rows = sel().filter((a) => !skip.includes(a.zarr)), bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
@@ -1021,7 +1032,7 @@ $('sub').onchange = () => { fillSamples(); choose(); };
 $('sample').onchange = () => { fillSessions(); choose(); };
 $('session').onchange = () => { fillStrips(); choose(); };
 $('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; choose(); };
-$('strip').onchange = () => choose();
+$('strip').onchange = () => { linkStrip = null; choose(); };
 $('model').onchange = showModelNote;
 $('segalpha').oninput = () => { $('segalpha-v').textContent = $('segalpha').value + '%'; const h = hook(); if (h && h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); };
 $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').value); };
@@ -1809,8 +1820,7 @@ function applyUi(ui, pick = {}) {
   if (start && subjects.length) { $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); }
   fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
-  oldStrip = (ui.mode === 'strip' && ui.strip && !assets.some((a) => a.zarr === ui.strip) && files.find(ui.strip)) || null;
-  if (oldStrip) { fillStrips(); const t = `The file of strip ${oldStrip.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.`; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
+  oldStrip = null; linkStrip = ui.mode === 'strip' && typeof ui.strip === 'string' && ui.strip ? ui.strip : null;   // open() finds it, also after the list is renewed
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
   { const even = pick.even ?? !!ui.even, files = pick.even === undefined && (ui.strips === 'files' || ui.strips === 'page') ? ui.strips === 'files' : !even; showPlaces(files, even); }   // a link of before has `even` alone: off meant the places in the files, too
   linkPlaces = typeof ui.places === 'string' ? ui.places.slice(0, 20) : ''; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it

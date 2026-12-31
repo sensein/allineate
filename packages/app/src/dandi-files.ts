@@ -149,12 +149,28 @@ export function stripsOf(entries: readonly Entry[], at: Tiled): { strips: Strip[
 }
 
 /** what the browser keeps of a manifest */
+/** the version of what parseManifest keeps: raise it when its rules change, so that a copy made by other rules is not used */
+export const PARSER = 2;
 export interface Kept {
-  v: 1;
+  v: typeof PARSER;
   etag: string | null;
   /** when the archive wrote it (ms); 0 when it did not say */
   written: number;
   entries: Entry[];
+}
+
+/** the browser's copy of a manifest, or null when it is not one by the rules for a manifest: it is data from outside, too */
+export function keptCopy(x: unknown, at: Pick<Tiled, 'sides'>): Kept | null {
+  const k = obj(x);
+  if (k.v !== PARSER || !(k.etag === null || typeof k.etag === 'string') || !Number.isFinite(k.written)) return null;
+  if (!Array.isArray(k.entries) || k.entries.length > ITEMS_MOST) return null;
+  const good = k.entries.every((e: unknown) => {
+    if (!Array.isArray(e) || e.length !== 4) return false;
+    const [path, id, size, zarr] = e as unknown[];
+    if (!goodPath(path) || typeof id !== 'string' || !IS_UUID.test(id) || !Number.isSafeInteger(size)) return false;
+    return zarr === 1 || (zarr === 0 && !!at.sides?.test(path));
+  });
+  return good ? (k as unknown as Kept) : null;
 }
 export interface Store {
   get(key: string): Promise<Kept | null>;
@@ -183,7 +199,7 @@ export const browserStore = (): Store => {
   return {
     get: async (key) => {
       const k = obj(await run('readonly', (s) => s.get(key)));
-      return k.v === 1 && Array.isArray(k.entries) ? (k as unknown as Kept) : null;
+      return Array.isArray(k.entries) ? (k as unknown as Kept) : null; // checked where it is used (keptCopy)
     },
     put: async (key, value) => void (await run('readwrite', (s) => s.put(value, key))),
   };
@@ -322,7 +338,7 @@ export class Files {
         throw new Error('it is not JSON, or it is damaged');
       }
       const written = Date.parse(r.headers.get('last-modified') ?? '') || 0;
-      return { v: 1, etag: r.headers.get('etag'), written, entries: parseManifest(items, at) };
+      return { v: PARSER, etag: r.headers.get('etag'), written, entries: parseManifest(items, at) };
     } finally {
       limit.done();
     }
@@ -335,7 +351,7 @@ export class Files {
     const changed = this.dates.get(at.dandiset) ?? Promise.resolve(null);
     // the browser's copy saves the download, and is not waited for: a store that answers late must not hold up the page
     const late = new Promise<null>((r) => setTimeout(r, STORE_WAIT, null));
-    const kept = (store ? await Promise.race([store.get(key).catch(() => null), late]) : null) ?? null;
+    const kept = store ? keptCopy(await Promise.race([store.get(key).catch(() => null), late]), at) : null;
     let m: Kept;
     let failed = '';
     try {

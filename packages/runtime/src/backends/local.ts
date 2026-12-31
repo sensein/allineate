@@ -25,16 +25,23 @@ export interface DeviceInfo {
 }
 
 /** Volumes by source (zarr strip or stitched slab), opened once (a few kept). */
-class Volumes {
+/** the strips of the page (packages/app/src/dandi-files.ts); in a worker they are read here, from the copy that the browser keeps */
+const siteRows = (site: string) => async (): Promise<readonly JoinAsset[]> => {
+  const m = (await import(new URL('dandi-files.js', site).href)) as SiteFiles;
+  return (await m.siteFiles(site, false).load()).rows();
+};
+
+export class Volumes {
   private readonly m = new ByteLru<Promise<CropVolume>>(6, 6);
   private readonly joins: Joins;
-  constructor(private readonly base: string) {
+  private readonly rows: () => Promise<readonly JoinAsset[]>;
+  constructor(
+    private readonly base: string,
+    rows?: () => Promise<readonly JoinAsset[]>,
+  ) {
     const site = new URL('../', base).href; // `base` is the folder of the models
-    this.joins = new Joins(site, async () => {
-      // the list of the page (packages/app/src/dandi-files.ts); in a worker it is read here, from the copy that the browser keeps
-      const m = (await import(new URL('dandi-files.js', site).href)) as SiteFiles;
-      return (await m.siteFiles(site, false).load()).rows();
-    });
+    this.rows = rows ?? siteRows(site);
+    this.joins = new Joins(site, () => this.rows());
   }
   open(src: JobSource | null): Promise<CropVolume> {
     if (!src || (!src.ids.length && !src.synthetic && !src.raw)) return Promise.reject(new Error('the job names no image source'));
@@ -55,6 +62,14 @@ class Volumes {
           await s.init();
           if (src.virtual && src.seams) await s.setSeams(true);
           // as the page opens it (ng-hook.js, getSlab): the grid of the stated places is that of the corrected ones, too, and boxes count from its start
+          // The page can know strips that this list does not: the API gave them for a slab that changed. Without them there is no join, and results would lie at wrong places
+          if (src.virtual && src.joined) {
+            const listed = new Set((await this.rows()).map((a) => a.zarr));
+            if (src.ids.some((id) => !listed.has(id)))
+              throw new Error(
+                "strips of this slab were replaced on DANDI too lately to run a model on it; try again once DANDI's list of files is newer",
+              );
+          }
           const join = src.virtual
             ? await this.joins.of(s).catch((e: Error) => {
                 if (!src.joined && !s.members.some((m) => m.filled)) return null;

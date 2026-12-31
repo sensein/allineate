@@ -79,8 +79,8 @@ const slabSidecar = new Map(cat.slabs.map((s) => [`${s.sub}/${s.sample}/${s.stai
 const bids = (a) => `sub-${a.sub}/ses-${a.session}/micr/sub-${a.sub}_ses-${a.session}_sample-${a.sample}_stain-${a.stain}_run-1_chunk-${a.chunk}_SPIM`;
 const MANIFEST = [...assetRows.map((a) => zarrItem(bids(a) + '.ome.zarr', a.zarr)),
   ...assetRows.filter((a) => slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)).map((a) => blobItem(bids(a) + '.json', slabSidecar.get(`${a.sub}/${a.sample}/${a.stain}`)))];
-const listStore = { fail: false, asked: 0, same: 0 };
-await stubManifest(ctx, { '000108': MANIFEST }, () => { listStore.asked++; return listStore.fail ? 503 : undefined; });
+const listStore = { fail: false, hang: false, asked: 0, same: 0 };
+await stubManifest(ctx, { '000108': MANIFEST }, () => { listStore.asked++; return listStore.hang ? 'hang' : listStore.fail ? 503 : undefined; });
 ctx.on('response', (r) => { if (r.url().endsWith('/assets.jsonld') && r.status() === 304) listStore.same++; });
 const api = { hits: 0, fail: false, hang: false, leaks: [] };
 const dandiApi = await stubDandiApi(ctx, (route) => {
@@ -348,6 +348,16 @@ await p3.click('#hw-ex-again');
 check('trying again reads the list', await listedIn(p3, 'live', 30000));
 await p3.close();
 
+// the manifest never comes (and the browser has no copy): the snapshot is listed all the same, and the list says that it still reads
+listStore.hang = true;
+await page.evaluate(() => new Promise((done) => { const r = indexedDB.deleteDatabase('allineate-files'); r.onsuccess = r.onerror = r.onblocked = () => done(); }));
+const h1 = await ctx.newPage();
+await h1.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
+const snapAtOnce = await listedIn(h1, 'snapshot-pending', 30000);
+check('a manifest that hangs: the snapshot is listed all the same, and the list says that it reads DANDI\'s', snapAtOnce && /reading DANDI's list of files/.test(await h1.evaluate(() => document.getElementById('hw-ex-intro').textContent)));
+await h1.close();
+listStore.hang = false;
+
 // 9. a page opened in another mode (here Annotate) fetches nothing for Explore until Explore is shown
 // (the catalog and the sidecars are Explore's alone; the shell itself reads the manifest and the zarrs)
 const p4 = await ctx.newPage(), asked = [];
@@ -384,8 +394,8 @@ check('a link made before still opens the replaced strip', kept, await old.evalu
 await old.close();
 // a link to that ONE strip, made on the earlier file, opens it, not the first strip; `#id=` of it opens its slab; an id in no list is said
 const one = { v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'YO', sample: '90', mode: 'strip', strip: OLD }, ng: { layers: [{ type: 'image', name: 'old', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${OLD}/` }], layout: 'xy' } };
-const onPage = async (hash, test, arg) => {
-  const p = await ctx.newPage(); await p.goto(`http://localhost:${PORT}/index.html${hash}`);   // or a query
+const onPage = async (hash, test, arg, setup = null) => {
+  const p = await ctx.newPage(); if (setup) await setup(p); await p.goto(`http://localhost:${PORT}/index.html${hash}`);   // or a query
   const ok = await p.waitForFunction(test, arg, { timeout: 150000 }).then(() => true, () => false);
   const seen = await p.evaluate(() => JSON.stringify([window.__shell && window.__shell.current && [window.__shell.current.at, window.__shell.current.ids], document.getElementById('missnote').textContent, document.getElementById('imagenote').textContent])); await p.close();
   return [ok, seen.slice(0, 500)];
@@ -397,6 +407,20 @@ check('#id= of an image that no list holds is said', ...await onPage('#id=000000
   () => !!(window.__shell && window.__shell.current) && /No list of this site holds the image/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 check('an address with a sample name of before says that the slab was not found', ...await onPage('?sub=U01hm15x&stain=IBA1&sample=mEhm11206x15R2_IBA1',
   () => !!(window.__shell && window.__shell.current) && /was not found/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
+// the manifest is older than the dataset, and the API names a new file for strip 2: a link to that one strip opens its own file, the earlier or the new one
+const stale = async (p) => {
+  await stubManifest(p, { '000108': MANIFEST });
+  const results = MANIFEST.filter((i) => /sub-MITU01\/.*_sample-90_.*\.zarr$/.test(i.path)).map((i) => ({ path: i.path, zarr: i.identifier === OLD ? NEW : i.identifier }));
+  await p.route('https://api.dandiarchive.org/api/**', (r) => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json',
+    body: JSON.stringify(/\/assets\//.test(r.request().url()) ? { results, next: null } : { draft_version: { modified: '2026-12-02T10:00:00Z' } }) }));
+};
+const toStrip = (id) => `#s=${encodeURIComponent(JSON.stringify({ ...one, ui: { ...one.ui, strip: id }, ng: { layers: [{ type: 'image', name: 'one', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/` }], layout: 'xy' } }))}`;
+const opened = ([id, note]) => { const c = window.__shell && window.__shell.current, said = document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent;
+  return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(said) === note; };
+check('older manifest: a link to a strip that was replaced opens the earlier file, and says so', ...await onPage(toStrip(OLD), opened, [OLD, true], stale));
+check('older manifest: a link to the new file of that strip opens it, not the first strip', ...await onPage(toStrip(NEW), opened, [NEW, false], stale));
+check('a link to a strip that no list holds says so', ...await onPage(toStrip('00000000-0000-4000-8000-0000000000fe'),
+  () => !!(window.__shell && window.__shell.current) && /is in no list of this site/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));
