@@ -63,7 +63,10 @@ async function wantStrips() {
   }
 }
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
-const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk);
+// A link or project file of one strip whose file was replaced on DANDI since opens the earlier file, which it was made on: it stands for the strip of the same name
+let oldStrip = null;
+const asLinked = (a) => (oldStrip && $('mode').value === 'strip' && ['sub', 'session', 'sample', 'stain', 'chunk'].every((k) => a[k] === oldStrip[k]) ? oldStrip : a);
+const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk).map(asLinked);
 function fillSubjects() { const have = new Set(assets.filter((a) => a.stain === $('stain').value).map((a) => a.sub)), cur = $('sub').value; [...$('sub').options].forEach((o) => { o.disabled = !have.has(o.value); }); if (!have.has(cur)) $('sub').value = subjects.find((x) => have.has(x)); }
 function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').replaceChildren(); ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
 function fillSessions() {
@@ -1798,12 +1801,14 @@ const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) {
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
   numbersBack = ui.numbers ? { of: ui.numbers, at: opens + 1 } : null;
-  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+  const start = files.find(pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
   if (start) { $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); }
   fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
+  oldStrip = (ui.mode === 'strip' && ui.strip && !assets.some((a) => a.zarr === ui.strip) && files.find(ui.strip)) || null;
+  if (oldStrip) { fillStrips(); const t = `The file of strip ${oldStrip.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.`; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
   { const even = pick.even ?? !!ui.even, files = pick.even === undefined && (ui.strips === 'files' || ui.strips === 'page') ? ui.strips === 'files' : !even; showPlaces(files, even); }   // a link of before has `even` alone: off meant the places in the files, too
   linkPlaces = typeof ui.places === 'string' ? ui.places.slice(0, 20) : ''; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
@@ -1840,11 +1845,11 @@ async function restore(saved, source = 'This view (a link or a project file)') {
  */
 function named(saved) {
   const u = saved.ui || {}, im = saved.ng && (saved.ng.layers || []).find((l) => l.type === 'image'); if (!im) return u;
-  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
+  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = files.find(id);
   if (!a) return u;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session };
   if (u.mode === 'strip') at.strip = a.zarr;                                    // one strip: which one is part of its name
-  const off = Object.keys(at).filter((k) => u[k] !== undefined && u[k] !== '' && String(u[k]) !== at[k]), named_ = assets.find((q) => q.zarr === u.strip), strip = (q) => (off.includes('strip') && q ? `, strip ${q.chunk}` : ''), cut = (v) => String(v).replace(/^(.{40}).+$/su, '$1…');
+  const off = Object.keys(at).filter((k) => u[k] !== undefined && u[k] !== '' && String(u[k]) !== at[k]), named_ = files.find(u.strip), strip = (q) => (off.includes('strip') && q ? `, strip ${q.chunk}` : ''), cut = (v) => String(v).replace(/^(.{40}).+$/su, '$1…');
   if (off.length) { nameNote = `The link or file names ${cut(u.sub ?? at.sub)} ${cut(u.stain ?? at.stain)} sample ${cut(u.sample ?? at.sample)}${strip(named_)}${off.includes('session') ? ` (${cut(u.session)})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
@@ -1859,6 +1864,7 @@ const stripsRead = slabWanted && await wantStrips();
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
 sayUnread(linked, 'link');
+if (hashId && stripsRead && !files.find(hashId)) { const t = `No list of this site holds the image that the address names (id=${hashId.slice(0, 40)}). Another image is shown.`; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
 if (from.lost) { const t = 'What was on screen was too large to come back after the reload. Open your project file again.'; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }   // #366
 if (shared && shared.ng) viewSource = from.again ? 'This view' : 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with

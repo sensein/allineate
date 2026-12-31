@@ -363,11 +363,11 @@ await p4.close();
 
 // 10. files found by their paths (packages/app/src/dandi-files.ts): a strip that was replaced, its old file kept under sourcedata/,
 // and a made-up second dataset with another pattern, which the page knows by its dataset file alone
-const OLD = assetRows.find((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'YO' && a.chunk === 1).zarr, NEW = '00000000-0000-4000-8000-00000000000a';
+const OLD = assetRows.find((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'YO' && a.chunk === 2).zarr, NEW = '00000000-0000-4000-8000-00000000000a';
 const OTHER = ['00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000b2'];
 const moved = MANIFEST.flatMap((i) => (i.identifier !== OLD ? [i] : [zarrItem(i.path, NEW), zarrItem(`sourcedata/ome-zarr-0.4/${i.path}`, OLD)]));
 const second = { id: '000999', name: 'Made-up strips', listing: { dandiset: '000999', version: 'draft', files: '*.zarr' }, features: { tiles: { path: '{sub}/{session}/tiles/{stain}-{sample}.tile{chunk}.zarr' } } };
-stripOf.set(NEW, 1); OTHER.forEach((z, i) => stripOf.set(z, i + 1));
+stripOf.set(NEW, 2); OTHER.forEach((z, i) => stripOf.set(z, i + 1));
 await stubManifest(ctx, { '000108': moved, '000999': OTHER.map((z, i) => zarrItem(`Z9/day2/tiles/DAPI-s7.tile${i + 1}.zarr`, z)) });
 const newDataset = await ctx.newPage();
 await newDataset.route('**/collections/index.json', (r) => r.fulfill({ json: { v: 1, datasets: [TILED, second] } }));
@@ -382,6 +382,19 @@ await slabIds(old, 'MITU01');
 const kept = await old.waitForFunction((id) => { const h = window.__shell.hook(), g = window.__stateGuard; return !!(h && h.ready && h.core && h.core.layerSourceUrls().some((u) => u.includes(id))) && !!g && !g.last.refused.length; }, OLD, { timeout: 150000 }).then(() => true, () => false);
 check('a link made before still opens the replaced strip', kept, await old.evaluate(() => JSON.stringify(window.__stateGuard && window.__stateGuard.last)).then((s) => String(s).slice(0, 300)));
 await old.close();
+// a link to that ONE strip, made on the earlier file, opens it, not the first strip; `#id=` of it opens its slab; an id in no list is said
+const one = { v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'YO', sample: '90', mode: 'strip', strip: OLD }, ng: { layers: [{ type: 'image', name: 'old', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${OLD}/` }], layout: 'xy' } };
+const onPage = async (hash, test, arg) => {
+  const p = await ctx.newPage(); await p.goto(`http://localhost:${PORT}/index.html${hash}`);
+  const ok = await p.waitForFunction(test, arg, { timeout: 150000 }).then(() => true, () => false);
+  const seen = await p.evaluate(() => JSON.stringify([window.__shell && window.__shell.current && [window.__shell.current.at, window.__shell.current.ids], document.getElementById('missnote').textContent])); await p.close();
+  return [ok, seen.slice(0, 500)];
+};
+check('a link to one strip made before its file was replaced opens that strip', ...await onPage(`#s=${encodeURIComponent(JSON.stringify(one))}`,
+  (id) => { const c = window.__shell && window.__shell.current; return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(document.getElementById('missnote').textContent); }, OLD));
+check('#id= of a replaced file opens the slab of that strip', ...await onPage(`#id=${OLD}`, (id) => { const c = window.__shell && window.__shell.current; return !!c && c.at.sample === '90' && c.at.stain === 'YO' && c.ids.includes(id); }, NEW));
+check('#id= of an image that no list holds is said', ...await onPage('#id=00000000-0000-4000-8000-0000000000ff',
+  () => !!(window.__shell && window.__shell.current) && /No list of this site holds the image/.test(document.getElementById('missnote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));
