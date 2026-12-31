@@ -1731,7 +1731,7 @@ async function keptWork() {
   if (waiting.some((d) => !d.open)) await needStrips().catch(() => {});           // only work without its own way to open needs the list of strips
   return waiting.map(({ id, name, at, count, asset, open: how }) => {
     const slab = how ? how.at : assets.find((a) => a.zarr === asset.split('+')[0]), image = how && how.image;
-    return { id, name, at, count, ...(image || slab ? { open: () => { window.__modes.setMode('annotate'); if (image) return openSpec(image, null, 'link'); setPickers({ mode: 'slab', ...slab }); choose(); } } : {}) };
+    return { id, name, at, count, ...(image || slab ? { open: async () => { window.__modes.setMode('annotate'); if (image) return openSpec(image, null, 'link'); if (!subjects.length) await needStrips(); setPickers({ mode: 'slab', ...slab }); choose(); } } : {}) };
   });
 }
 /** a new Neuroglancer frame (another sample, a link): push the controls into it */
