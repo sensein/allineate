@@ -1864,7 +1864,7 @@ const picks = () => applyUi(named(shared || { ui: q.get('regions') ? { ...ui, re
 // An address that names a slab: its list is read before the rest of the start, as long as it comes within this time. Later, the start goes on without it
 const STRIPS_WAIT = 8000;
 if (namesView && !ui.image && await Promise.race([files.load().then(() => true, () => true), sleep(STRIPS_WAIT).then(() => false)])) await wantStrips();
-const picked = subjects.length > 0;
+const slabPicked = subjects.length > 0;
 channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 const linkNotice = picks();
 sayUnread(linked, 'link');
@@ -1943,7 +1943,7 @@ else if (!namesView && window.__modes && window.__modes.listOf) await openList(w
 else {                                                                           // a slab: it needs the list of strips
   const n = opens; if (!files.stripsRead) { $('openwait').textContent = 'Reading DANDI’s list of files…'; $('openwait').hidden = false; started(); }
   if (await wantStrips() && n === opens && assets.length) {
-    if (!picked) { channels.restore(ui.ch, q.get('channels')); picks(); }
+    if (!slabPicked) { channels.restore(ui.ch, q.get('channels')); picks(); }
     // an address whose subject, stain, or sample no strip has: the pickers hold another slab, and the page says so (samples of U01hm15x were renamed, "X_STAIN" to "X")
     const said = (t) => { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); };
     if (!shared && !hashId && ['sub', 'stain', 'sample'].some((k) => q.get(k) && $(k).value !== q.get(k))) said(`The slab that the address names (${['sub', 'stain', 'sample'].map((k) => q.get(k)).filter(Boolean).join(' ').slice(0, 80)}) was not found. Another slab is shown.`);
