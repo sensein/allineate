@@ -239,8 +239,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     const g = { level: l, f, off: [0, 0, 0], shape: L.shape.slice(), sp0: z.levels[0].sp.slice(), vs: z.levels[0].sp.map((v, a) => v * fa(a)), asset: b.asset, z };
     const volume = { ...volumeDict(g), ...(b.volume.pixel_axes ? { pixel_axes: b.volume.pixel_axes } : {}) };
     if (!b.m0) return { level: l, shape: g.shape, vs: [...g.vs], volume };   // a picture of a link that does not stand here yet: its layer states its place
-    // the fill's voxels are those of the level, so its transform takes them in steps of f pixels
-    return { level: l, shape: g.shape, vs: [...g.vs], volume, place: { ...b.place, m: b.m0.map(([x, y, t]) => [x * fa(2), y * fa(1), t]) }, at: { ...b.at0, matrix: b.at0.matrix.map(([x, y, z, t]) => [x * fa(2), y * fa(1), z, t]) } };
+    // b.at, the fill's transform, stays: the fill states the voxel size of its level itself (segMeta, ng-hook.js), and Neuroglancer scales by it
+    return { level: l, shape: g.shape, vs: [...g.vs], volume, place: { ...b.place, m: b.m0.map(([x, y, t]) => [x * fa(2), y * fa(1), t]) } };
   };
   const fitLevel = (b, drawn) => { if (!b.z || !idleOn(b.asset, drawn)) return; const l = levelAt(b.z); if (l !== b.level) Object.assign(b, gridAt(b, l)); };
 
@@ -1579,7 +1579,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
       b.at = { outputDimensions: Object.fromEntries(['x', 'y', 'z'].map((k) => [k, transform.outputDimensions[k]])), matrix: rows.map((r) => [r[0], r[1], r[2], r[last]]) };
       b.place = { m: [0, 1].map((i) => [rows[i][0] * g.vs[2] / um('xy'[i]), rows[i][1] * g.vs[1] / um('xy'[i]), rows[i][last]]), dims: { x: transform.outputDimensions.x, y: transform.outputDimensions.y }, ...(from ? { from } : {}) }; b.standing = true; watchPlane();
     }
-    if (role.startsWith('image-') && g.z.file && b.place) { b.z = g.z; b.m0 = b.place.m; b.at0 = b.at; if (before && before.level && !idleOn(asset)) Object.assign(b, gridAt(b, before.level)); }   // shapes of a link or a reload keep their level
+    if (role.startsWith('image-') && g.z.file && b.place) { b.z = g.z; b.m0 = b.place.m; if (before && before.level && !idleOn(asset)) Object.assign(b, gridAt(b, before.level)); }   // shapes of a link or a reload keep their level
     for (const q of besides.values()) if (q.role === role) q.standing = q === b;   // one picture for each role
     besides.set(asset, b); if (editsOn(asset).length) refreshLayers(new Set(), { asWas: true }); else sidesChanged(); return asset;
   }

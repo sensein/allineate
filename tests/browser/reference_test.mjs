@@ -291,7 +291,11 @@ try {
       const sp = vol.voxel_size_um[2], l = vol.level, want = rel2.map(([x, y]) => { const q = [mid[0] + x * um, mid[1] + y * um]; if (name === 'BF') return q.map((u, i) => u + shift[i]); const at = P.s1.to(q); return P.n1.back.slice(0, 2).map((r) => r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3]); });
       const box = (k) => (Math.max(...s.vertices.map((q) => q[k])) - Math.min(...s.vertices.map((q) => q[k]))) * sp / 0.625;
       check(`... on the level that fits the zoom, which its document states (${name})`, l > 0 && sp === 0.625 * 2 ** l && sp <= um * 1.05 && String(vol.shape) === `1,${7680 >> l},${10240 >> l}` && s.level === l && box(0) * box(1) > 16e6, `${l} ${vol.voxel_size_um} ${vol.shape} ${box(0) * box(1)}`);
-      check(`... with its corners where the mouse was (${name})`, off(s, sp, want) < 1.5 * um + 5, `${off(s, sp, want)} um`); }
+      check(`... with its corners where the mouse was (${name})`, off(s, sp, want) < 1.5 * um + 5, `${off(s, sp, want)} um`);
+      // its fill reaches into each corner, and not past it: the screen there, with the fill and without
+      const spots = [0.85, 1.12].map((k) => rel2.map(([x, y]) => [v.cx + x * k, v.cy + y * k])), look = async () => { await B.waitForTimeout(3000); const out = []; for (const q of spots.flat()) out.push((await B.screenshot({ clip: { x: Math.round(q[0]) - 3, y: Math.round(q[1]) - 3, width: 6, height: 6 } })).toString('base64')); return out; };
+      await B.mouse.move(5, 5); const on = await look(); await B.evaluate(() => window.__shell.toggleFill()); const without = await look(); await B.evaluate(() => window.__shell.toggleFill()); await B.waitForTimeout(1000);
+      const differs = on.map((q, i) => q !== without[i]); check(`... and its fill lies in it (${name})`, String(differs) === 'true,true,true,true,false,false,false,false', String(differs)); }
     if ((await onBF(B)).length) {
       const [large] = await onBF(B), l = large.level;
       await ng(B).evaluate(() => { window.__hwNg.core.viewer.navigationState.zoomFactor.value /= 4; }); await B.waitForTimeout(2000);
