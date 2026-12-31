@@ -82,13 +82,14 @@ const MANIFEST = [...assetRows.map((a) => zarrItem(bids(a) + '.ome.zarr', a.zarr
 const listStore = { fail: false, hang: false, asked: 0, same: 0 };
 await stubManifest(ctx, { '000108': MANIFEST }, () => { listStore.asked++; return listStore.hang ? 'hang' : listStore.fail ? 503 : undefined; });
 ctx.on('response', (r) => { if (r.url().endsWith('/assets.jsonld') && r.status() === 304) listStore.same++; });
-const api = { hits: 0, fail: false, hang: false, leaks: [] };
+const api = { hits: 0, fail: false, hang: false, older: null, leaks: [] };   // older: what the API lists for a slab when the manifest is older than the dataset
 const dandiApi = await stubDandiApi(ctx, (route) => {
   const req = route.request(), hd = req.headers(); api.hits++;
   if (hd.cookie || hd.referer || hd.authorization) api.leaks.push(Object.keys(hd).join(','));
   if (api.fail) return route.fulfill({ status: 503, headers: CORS, body: 'unavailable (stub)' });
   if (api.hang) return new Promise(() => {});   // never answers (the tab is closed instead)
-  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ draft_version: { modified: CHANGED } }) });
+  const body = !api.older ? { draft_version: { modified: CHANGED } } : /\/assets\//.test(req.url()) ? { results: api.older, next: null } : { draft_version: { modified: '2026-12-02T10:00:00Z' } };
+  return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify(body) });
 });
 const blobHits = new Map();
 await ctx.route('https://dandiarchive.s3.amazonaws.com/blobs/**', (route) => {
@@ -411,14 +412,14 @@ check('an address with a sample name of before says that the slab was not found'
 const stale = async (p) => {
   await stubManifest(p, { '000108': MANIFEST });
   const results = MANIFEST.filter((i) => /sub-MITU01\/.*_sample-90_.*\.zarr$/.test(i.path)).map((i) => ({ path: i.path, zarr: i.identifier === OLD ? NEW : i.identifier }));
-  await p.route('https://api.dandiarchive.org/api/**', (r) => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json',
-    body: JSON.stringify(/\/assets\//.test(r.request().url()) ? { results, next: null } : { draft_version: { modified: '2026-12-02T10:00:00Z' } }) }));
+  api.older = results;
 };
 const toStrip = (id) => `#s=${encodeURIComponent(JSON.stringify({ ...one, ui: { ...one.ui, strip: id }, ng: { layers: [{ type: 'image', name: 'one', source: `zarr://https://dandiarchive.s3.amazonaws.com/zarr/${id}/` }], layout: 'xy' } }))}`;
 const oneShown = ([id, note]) => { const c = window.__shell && window.__shell.current, said = document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent;
   return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(said) === note; };
 check('older manifest: a link to a strip that was replaced opens the earlier file, and says so', ...await onPage(toStrip(OLD), oneShown, [OLD, true], stale));
 check('older manifest: a link to the new file of that strip opens it, not the first strip', ...await onPage(toStrip(NEW), oneShown, [NEW, false], stale));
+api.older = null;
 check('a link to a strip that no list holds says so', ...await onPage(toStrip('00000000-0000-4000-8000-0000000000fe'),
   () => !!(window.__shell && window.__shell.current) && /is in no list of this site/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
