@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy import ndimage as ndi
 
 from allineate import illumination as IL
 
@@ -348,3 +349,27 @@ def test_correct_keeps_data_above_zero(fitted):
     out = IL.correct(v, m, a)
     assert out[v > 0].min() == IL.MIN_COUNT and out[3, 4, 5] == 0 and out.dtype == np.float32
     assert np.array_equal(out, fld.apply(2, v, SP))
+
+
+def test_rows_of_one_strip_are_corrected_and_layers_are_kept(fitted):
+    """A line in the rows of one strip only goes; a layer of the tissue that is a little tilted, or ends, stays; strips without a line get nothing."""
+    strips, _, fld = fitted
+    fld = copy.deepcopy(fld)
+    k = np.arange(64)
+    line = 0.08 * np.exp(-((k - 30.0) ** 2) / 2)
+    fine = line - ndi.gaussian_filter1d(line, 460.0 / SP[1], mode="nearest")  # a slope over more than a millimeter is not taken for a line
+    put = lambda i, g: [
+        np.where(s.vol > 0, np.clip(np.rint((s.vol - B0) * np.exp(g) + B0), 1, None), 0) if j == i else s.vol for j, s in enumerate(strips)
+    ]
+    plain = IL.strip_rows(fld, put(2, 0.0), SP)
+    assert np.abs(plain[:, 4:-4]).max() < 0.02
+    with_line = IL.strip_rows(fld, put(2, line[None, :, None]), SP)
+    assert np.corrcoef((with_line - plain)[2, 4:-4], fine[4:-4])[0, 1] > 0.95
+    assert 0.8 < (with_line - plain)[2, 30] / fine[30] < 1.2
+    assert np.array_equal(with_line[3], plain[3])
+    again = IL.IlluminationField.unpack(fld.pack(), fld.strip_origin_um)
+    assert np.abs(again.strip_rows - with_line).max() < 1e-4
+    x = np.arange(strips[0].vol.shape[2])
+    y = 30 + (x - x.mean()) * np.tan(np.radians(5)) * SP[2] / SP[1]
+    layer = 0.1 * (np.abs(k[:, None] - y[None]) < 1.5)
+    assert np.abs((IL.strip_rows(fld, put(2, layer[None]), SP) - plain)[2, 4:-4]).max() < 0.02

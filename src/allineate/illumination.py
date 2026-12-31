@@ -84,6 +84,7 @@ class IlluminationField:
     log_reference: float = 0.0              # subtracted, so that the median gain over the tissue is 1
     record: dict = field(default_factory=dict)
     face_step_um: float | None = None       # set: the faces are given at multiples of this step (unpack), not at spacing_um
+    strip_rows: np.ndarray | None = None    # per strip: what its own rows add to p (strip_rows), over its width
 
     # -------------------------------------------------------------------------------------------------- evaluation
     def surfaces(self, y_um, x_um):
@@ -101,12 +102,7 @@ class IlluminationField:
         yc = (np.arange(n) + 0.5) * self.width_um / n
         q = np.interp(y_um, yc, self.rows_depth)
         fine = self.rows if self.rows_fine is None else self.rows_fine
-        h = self.width_um / len(fine)
-        k = int(round(spacing / h))
-        if k > 1 and len(fine) % k == 0:
-            fine = fine.reshape(-1, k).mean(1)
-            h *= k
-        return np.interp(y_um, (np.arange(len(fine)) + 0.5) * h, fine), q
+        return _mean_rows(fine, self.width_um, y_um, spacing), q
 
     def log_gain(self, strip, z_um, y_um, x_um, row_um=None):
         """Log of the modelled gain of a strip at positions (um from the strip's own first voxel edge), (z, y, x).
@@ -122,6 +118,8 @@ class IlluminationField:
             row_um = float(y_um[1] - y_um[0]) if len(y_um) > 1 else self.spacing_um[1]
         p, q = self._rows(y_um, float(row_um))
         d = np.interp(f, (np.arange(len(self.depth)) + 0.5) / len(self.depth), self.depth).astype(np.float32)
+        if self.strip_rows is not None:
+            p = p + _mean_rows(self.strip_rows[strip], self.width_um, y_um, float(row_um))
         p = (self.strip_log[strip] + p - self.log_reference).astype(np.float32)
         return p[None, :, None] + q.astype(np.float32)[None, :, None] * (2 * f - 1) + d
 
@@ -161,7 +159,8 @@ class IlluminationField:
         top, bottom = (np.round(v / face_unit_um).astype(int) for v in self.surfaces(*(np.arange(k) * face_step_um for k in n)))
         num = lambda v, d=5: [round(float(q), d) + 0.0 for q in v]              # + 0.0: no -0.0, which platforms differ in
         second = lambda g: np.diff(np.diff(g, axis=0, prepend=0), axis=1, prepend=0).ravel().tolist()
-        return dict(width_um=round(self.width_um, 4), background=round(self.background, 3),
+        own = {} if self.strip_rows is None else dict(strip_rows=[[int(q) for q in np.round(v * 1e4)] for v in self.strip_rows])
+        return dict(**own, width_um=round(self.width_um, 4), background=round(self.background, 3),
                     log_reference=round(self.log_reference, 6), clamp=list(CLAMP), strip_log=num(self.strip_log, 6),
                     rows=num(self.rows if self.rows_fine is None else self.rows_fine), rows_depth=num(self.rows_depth),
                     depth=num(self.depth), faces=dict(step_um=face_step_um, unit_um=face_unit_um, shape=n,
@@ -177,19 +176,29 @@ class IlluminationField:
         h = d["width_um"] / len(q)
         return cls((h, h, h), tuple(o.min(0)), d["width_um"], d["background"], [tuple(v) for v in o],
                    np.asarray(d["strip_log"]), rows.reshape(-1, k).mean(1), q, np.asarray(d["depth"]), top, top + thick,
-                   np.zeros(top.shape, bool), rows if k > 1 else None, d["log_reference"], {}, f["step_um"])
+                   np.zeros(top.shape, bool), rows if k > 1 else None,
+                   d["log_reference"], {}, f["step_um"], np.asarray(d["strip_rows"]) / 1e4 if "strip_rows" in d else None)
 
     @classmethod
     def from_json(cls, text):
         d = json.loads(text)
-        for k in ("strip_log", "rows", "rows_depth", "depth", "top_um", "bottom_um", "rows_fine"):
-            d[k] = None if d[k] is None else np.asarray(d[k], np.float64)
+        for k in ("strip_log", "rows", "rows_depth", "depth", "top_um", "bottom_um", "rows_fine", "strip_rows"):
+            d[k] = None if d.get(k) is None else np.asarray(d[k], np.float64)
         d["tissue"] = np.asarray(d["tissue"], bool)
         d["spacing_um"], d["origin_um"] = tuple(d["spacing_um"]), tuple(d["origin_um"])
         return cls(**d)
 
 
 # ------------------------------------------------------------------------------------------------------------ helpers
+
+
+def _mean_rows(v, width_um, y_um, row_um):
+    """A profile over the width of a strip at rows centred on ``y_um``: the mean of its rows where a row is higher than they are."""
+    h = width_um / len(v)
+    k = int(round(row_um / h))
+    if k > 1 and len(v) % k == 0:
+        v, h = v.reshape(-1, k).mean(1), h * k
+    return np.interp(y_um, (np.arange(len(v)) + 0.5) * h, v)
 
 
 def _otsu(x, bins=256):
@@ -595,6 +604,74 @@ def refine_rows(fld, crops, spacing_um, min_n=200):
 
 
 # ------------------------------------------------------------------------------------------------------------- positions
+
+
+def _agreed(q, min_parts):
+    """The median of the curves ``q`` (part, row), smaller where they differ, and 0 where fewer than ``min_parts`` know the row."""
+    m = np.isfinite(q).sum(0)
+    mid = np.nan_to_num(_nanmedian(q, 0))
+    se = 1.25 * 1.4826 * np.nan_to_num(_nanmedian(np.abs(q - mid), 0)) / np.sqrt(np.maximum(m, 1))
+    return np.where(m >= min_parts, mid * np.maximum(0.0, 1.0 - (1.5 * se) ** 2 / np.maximum(mid**2, 1e-12)), 0.0)
+
+
+def strip_rows(fld, vols, spacing_um, parts=8, min_parts=4, sigma_um=460.0, largest=0.12, min_n=60, gain=0.9):
+    """What the rows of each strip differ from the shared profile: the lines that stay when all strips get the same one.
+
+    ``vols``: the counts of every strip at one level (z, y, x), 4 is fine enough. Read from tissue only, in the middle of the
+    slab's depth: glass and haze are light that did not come through the slab and do not show the pattern.
+    The columns of a strip are cut into ``parts``, each gives its own curve, and a row is corrected only as far as the parts
+    agree on it (median, shrunk by its standard error). So noise, vessels, and layers that cross a strip are not taken for a line. Only
+    lines are taken, not slopes over more than about a millimeter (``sigma_um``). A strip keeps zeros when it has little tissue, when
+    the curve is larger than ``largest``, or when the curve of every other part does not lower what is left in the parts between.
+    Sets ``fld.strip_rows`` and returns it."""
+    fld.strip_rows = None
+    sz, sy, sx = (float(v) for v in spacing_um)
+    n = vols[0].shape[1]
+    size = [max(1, int(round(150 / sz))), max(1, int(round(1500 / sy))), max(1, int(round(1000 / sx)))]
+    logs, bright = [], []
+    for i, v in enumerate(vols):
+        raw = np.asarray(v, np.float32)
+        o = np.asarray(fld.strip_origin_um[i], float) - np.asarray(fld.origin_um, float)
+        z, y, x = ((np.arange(m) + 0.5) * s for m, s in zip(raw.shape, (sz, sy, sx)))
+        even = (raw - fld.background) * np.exp(-fld.log_gain(i, z, y, x, row_um=sy))
+        near = ndi.uniform_filter(np.where(raw > 0, even, 0), size)
+        top, bottom = fld.surfaces(y + o[1], x + o[2])
+        f = ((z + o[0])[:, None, None] - top) / np.maximum(bottom - top, 1.0)
+        logs.append((np.where((f > 0.2) & (f < 0.8) & (raw > 0) & (even > 0.5), np.log(np.maximum(even, 0.5)), np.nan), near))
+        bright.append(near[::4, ::8, ::8].ravel())
+    b = np.log(np.maximum(np.concatenate(bright), 1.0))
+    b = b[b > np.log(3.0)]
+    out = np.zeros((len(vols), n))
+    if len(b) < 100:
+        fld.strip_rows = out
+        return out
+    tissue = np.exp(_otsu(b))
+    sigma = sigma_um / sy
+    for i, (l, near) in enumerate(logs):
+        l = np.where(near > tissue, l, np.nan)
+        columns = np.where(np.isfinite(l).any((0, 1)))[0]
+        curves = []
+        for c in np.array_split(columns, parts) if len(columns) >= parts else []:
+            d = np.diff(l[:, :, c], axis=1).transpose(1, 0, 2).reshape(n - 1, -1)
+            known = np.isfinite(d).sum(1) >= min_n
+            if known.mean() < 0.7:
+                continue
+            s = np.r_[0.0, np.cumsum(np.where(known, _nanmedian(d, 1), 0.0))]
+            s = s - ndi.gaussian_filter1d(s, sigma, mode="nearest")
+            s[~(np.r_[True, known] & np.r_[known, True])] = np.nan
+            curves.append(s)
+        if len(curves) < min_parts:
+            continue
+        q = np.array(curves)
+        own = _agreed(q, min_parts)
+        # it must hold for tissue that it was not taken from: the odd parts against the even ones, and the other way round
+        inner = slice(n // 20, n - n // 20)
+        left = [(np.sqrt(np.nanmean((c - k * _agreed(q[p::2], 2))[inner] ** 2)) for k in (0, 1)) for p in (0, 1) for c in [_nanmedian(q[1 - p::2], 0)]]
+        before, after = (sum(v) for v in zip(*left))
+        if after < gain * before and np.abs(own[inner]).max() < largest:
+            out[i] = np.clip(own, -largest, largest)
+    fld.strip_rows = out
+    return out
 
 
 def split_layers(origins_um, width_um, depth_um):
