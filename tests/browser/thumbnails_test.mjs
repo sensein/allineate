@@ -31,6 +31,7 @@ async function open(query, worker = '', always = false) {
   await ctx.route('**/collections/**', (r) => r.fulfill({ json: /index\.json$/.test(r.request().url()) ? { v: 1, datasets: [TILED] } : { v: 1, dataset: '000108', entries: [] } }));
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', (r) => {
     const u = new URL(r.request().url()), m = /^\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(u.pathname), a = m && strip.get(m[1]), json = (o) => r.fulfill({ json: o, headers: CORS });
+    if (u.pathname.startsWith('/dandisets/')) return r.fallback();   // the manifest (manifest_stub.mjs)
     if (u.pathname === '/') { const p = u.searchParams.get('prefix'), keys = [0, 1, 2].flatMap((l) => (l === TOP ? ['0/0', '0/1', '1/0', '1/1'] : ['0/0']).map((c) => `${p}${l}/0/0/0/${c}`)); return r.fulfill({ contentType: 'application/xml', headers: CORS, body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); }
     if (!a) return r.fulfill({ status: 404, headers: CORS, body: '' });
     seen.push({ t: Date.now(), slab: `${a.sub}/${a.sample}`, stain: a.stain, zarr: m[1], file: m[2] });

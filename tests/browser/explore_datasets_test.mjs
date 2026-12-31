@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import fs from 'fs'; import os from 'os'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
-import { TILED } from './manifest_stub.mjs';
+import { CHANGED, TILED } from './manifest_stub.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { arrangeBy, arranged, openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
@@ -53,7 +53,7 @@ async function archive(ctx) {
   await stubDandiApi(ctx, (r) => {
     const u = new URL(r.request().url()), p = u.pathname.replace('/api', ''), a = p.match(/^\/assets\/([0-9a-f-]+)\/info\/$/), ds = (p.match(/^\/dandisets\/(\d{6})\//) || [])[1];
     if (a) { const f = files.find((q) => q.row.asset_id === a[1]); return f ? json(r, { ...f.row, metadata: { digest: { 'dandi:dandi-etag': `${String(f.n).repeat(32)}-1` } } }) : json(r, {}, 404); }
-    if (/^\/dandisets\/\d{6}\/$/.test(p)) return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.0' } });
+    if (/^\/dandisets\/\d{6}\/$/.test(p)) return json(r, { embargo_status: 'OPEN', most_recent_published_version: { version: '0.1.0' }, draft_version: { modified: CHANGED } });
     if (/^\/dandisets\/\d{6}\/versions\/[^/]+\/$/.test(p)) return json(r, { name: 'Made-up', license: ['spdx:CC-BY-4.0'] });
     if (p.endsWith('/assets/paths/')) { const at = u.searchParams.get('path_prefix'); return json(r, { count: 0, next: null, results: files.filter((f) => f.set === ds && f.row.path.startsWith(at)).map((f) => ({ path: f.row.path, aggregate_size: f.row.size, asset: { asset_id: f.row.asset_id, url: `https://dandiarchive.s3.amazonaws.com/blobs/${f.row.blob.slice(0, 3)}/${f.row.blob.slice(3, 6)}/${f.row.blob}` } })) }); }
     return json(r, { count: 0, next: null, results: [] });
@@ -65,7 +65,7 @@ async function archive(ctx) {
     const b = f.body.subarray(+m[1], +m[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${m[1]}-${+m[1] + b.length - 1}/${f.body.length}` }, contentType: 'application/octet-stream', body: b });
   });
   await ctx.route('**/open-data.json', async (r) => { const j = await (await r.fetch()).json(); j.pixel_sizes.push({ how: 'measured on a ruler', assets: { [id(7)]: [20, 10] } }); return r.fulfill({ json: j }); });
-  await ctx.route('**/collections/**', (r) => { if (silent) return undefined; const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
+  await ctx.route('**/collections/**', (r) => { if (silent && !/index\.json$/.test(r.request().url())) return undefined; const j = sets[r.request().url().split('/collections/')[1]]; return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
 }
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), csp = watchCsp(browser);
 async function fresh(at) {
