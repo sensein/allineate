@@ -208,6 +208,8 @@ interface Thumb {
 }
 /** the strips of the built-in dataset, as far as they are read (packages/app/src/dandi-files.ts) */
 let builtInStrips: () => readonly TableStrip[] = () => [];
+/** reads them, once: the list of all datasets is drawn without, and asks the archive nothing */
+let readStrips: () => void = () => {};
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
@@ -922,6 +924,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
   }
   function renderList() {
+    if (filters.dataset === BUILT_IN.id) readStrips(); // that dataset is opened
     sayDataset();
     sayOrder();
     shown = filterSamples(samples, filters);
@@ -1396,7 +1399,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
   let builtIn = false;
-  function showCatalog(cat: Catalog, snapshot: Catalog, why: string) {
+  function showCatalog(cat: Catalog, snapshot: Catalog, why: string, reading = true) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
     slabs = cat.slabs;
     own = samplesOf(slabs);
@@ -1409,14 +1412,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       (cat.live
         ? `Listed from the list of files that DANDI wrote on ${cat.built || 'an unknown date'}.`
         : why === ''
-          ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; reading DANDI's list of files…`
+          ? `The catalog snapshot of ${snapshot.built || 'unknown date'}${reading ? "; reading DANDI's list of files…" : '.'}`
           : `${why}. This is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
     if (why) {
       const again = h('button', { type: 'button', id: 'hw-ex-again' }, 'Try again');
-      again.onclick = () => {
-        builtIn = false;
-        load();
-      };
+      again.onclick = () => void siteFiles(new URL('./', d.catalogUrl).href).load().catch(() => {});
       intro.append(' ', again);
     }
     // where the list is from stands with the filters; that DANDI did not answer stays in sight
@@ -1438,8 +1438,6 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     void (async () => {
       try {
         const files = siteFiles(new URL('./', d.catalogUrl).href);
-        const reading = files.load();
-        reading.catch(() => {}); // said below
         const [catJson, placeJson, photos, small] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
           fetch(new URL('positions.json', d.catalogUrl).href)
@@ -1456,23 +1454,36 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         positions = parsePositions(placeJson);
         builtInStrips = () => files.stripsOfDataset(BUILT_IN.id);
         const snapshot = parseCatalog(catJson);
-        showCatalog(snapshot, snapshot, ''); // the snapshot at once; DANDI's list replaces it when it is read
-        try {
-          await reading;
-          const listed = files.files(BUILT_IN.id);
-          const written = files.written(BUILT_IN.id);
-          const live = liveCatalog(
-            listed.filter((a) => a.zarr),
-            listed.filter((a) => a.blob),
-            snapshot,
-            builtInStrips(),
-            written ? new Date(written).toISOString().slice(0, 10) : '',
-          );
-          if (!live.slabs.length) throw new Error('DANDI lists no slab that this page can open');
-          return showCatalog(live, snapshot, '');
-        } catch (e) {
-          showCatalog(snapshot, snapshot, (e as Error).message || 'unknown error');
-        }
+        const list = async (reading: Promise<unknown>) => {
+          showCatalog(snapshot, snapshot, ''); // the snapshot at once; DANDI's list replaces it when it is read
+          try {
+            await reading;
+            const listed = files.files(BUILT_IN.id);
+            const written = files.written(BUILT_IN.id);
+            const live = liveCatalog(
+              listed.filter((a) => a.zarr),
+              listed.filter((a) => a.blob),
+              snapshot,
+              builtInStrips(),
+              written ? new Date(written).toISOString().slice(0, 10) : '',
+            );
+            if (!live.slabs.length) throw new Error('DANDI lists no slab that this page can open');
+            showCatalog(live, snapshot, '');
+          } catch (e) {
+            showCatalog(snapshot, snapshot, (e as Error).message || 'unknown error');
+          }
+        };
+        showCatalog(snapshot, snapshot, '', false);
+        let listing: Promise<void> | undefined;
+        files.whenRead((reading) => (listing = list(reading)));
+        let asked = false;
+        readStrips = () => {
+          if (asked) return;
+          asked = true;
+          files.load().catch(() => {}); // said by `list`
+        };
+        if (filters.dataset === BUILT_IN.id) readStrips();
+        await listing;
       } catch (e) {
         intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); reload the page to try again.`;
       } finally {

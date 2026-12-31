@@ -43,6 +43,7 @@ export async function stubDandiApi(ctx, serve = null) {
       open.delete(r);
       const failed = r.failure()?.errorText, after = Date.now() - born.get(r);
       if (had.has(r) || (failed === 'net::ERR_ABORTED' && after < DROP_WAIT)) return;   // a stub had it, or the page gave it up first
+      if (failed === 'net::ERR_INTERNET_DISCONNECTED') return;   // a test took the line away, with a route of its own or for the context: it never left
       s.live.push(r.url() + (failed ? ` (${failed}, after ${after} ms)` : ''));
     };
     ctx.on('requestfinished', ended);

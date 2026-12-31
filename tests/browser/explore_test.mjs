@@ -387,16 +387,16 @@ const one = { v: 1, ui: { app: 'annotate', sub: 'MITU01', stain: 'YO', sample: '
 const onPage = async (hash, test, arg) => {
   const p = await ctx.newPage(); await p.goto(`http://localhost:${PORT}/index.html${hash}`);   // or a query
   const ok = await p.waitForFunction(test, arg, { timeout: 150000 }).then(() => true, () => false);
-  const seen = await p.evaluate(() => JSON.stringify([window.__shell && window.__shell.current && [window.__shell.current.at, window.__shell.current.ids], document.getElementById('missnote').textContent])); await p.close();
+  const seen = await p.evaluate(() => JSON.stringify([window.__shell && window.__shell.current && [window.__shell.current.at, window.__shell.current.ids], document.getElementById('missnote').textContent, document.getElementById('imagenote').textContent])); await p.close();
   return [ok, seen.slice(0, 500)];
 };
 check('a link to one strip made before its file was replaced opens that strip', ...await onPage(`#s=${encodeURIComponent(JSON.stringify(one))}`,
-  (id) => { const c = window.__shell && window.__shell.current; return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(document.getElementById('missnote').textContent); }, OLD));
+  (id) => { const c = window.__shell && window.__shell.current; return !!c && c.ids.join() === id && document.getElementById('strip').value === id && /was replaced on DANDI/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent); }, OLD));
 check('#id= of a replaced file opens the slab of that strip', ...await onPage(`#id=${OLD}`, (id) => { const c = window.__shell && window.__shell.current; return !!c && c.at.sample === '90' && c.at.stain === 'YO' && c.ids.includes(id); }, NEW));
 check('#id= of an image that no list holds is said', ...await onPage('#id=00000000-0000-4000-8000-0000000000ff',
-  () => !!(window.__shell && window.__shell.current) && /No list of this site holds the image/.test(document.getElementById('missnote').textContent)));
+  () => !!(window.__shell && window.__shell.current) && /No list of this site holds the image/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 check('an address with a sample name of before says that the slab was not found', ...await onPage('?sub=U01hm15x&stain=IBA1&sample=mEhm11206x15R2_IBA1',
-  () => !!(window.__shell && window.__shell.current) && /was not found/.test(document.getElementById('missnote').textContent)));
+  () => !!(window.__shell && window.__shell.current) && /was not found/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));

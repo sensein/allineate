@@ -225,11 +225,14 @@ export class Files {
   note = '';
   /** somebody has asked for the list */
   started = false;
+  /** the lists are read */
+  stripsRead = false;
   private sets: Dataset[] = [];
   private loading: Promise<this> | null = null;
   private tiled: Promise<Tiled[]> | null = null;
   private readonly pieces = new Map<string, Promise<void>>();
   private byId = new Map<string, Strip>();
+  private readonly watchers: ((reading: Promise<this>) => void)[] = [];
 
   constructor(
     /** the address of the site, where collections/index.json is */
@@ -254,17 +257,26 @@ export class Files {
     return (await this.datasets().catch(() => [])).some((d) => d.dandiset === dandiset);
   }
 
+  /** `then` gets each read of the lists, one that is under way too: a part of the page that must not start it itself */
+  whenRead(then: (reading: Promise<this>) => void): void {
+    this.watchers.push(then);
+    if (this.loading) then(this.loading);
+  }
+
   /** Read the lists once. A failure may be tried again. */
   load(): Promise<this> {
     this.started = true;
-    this.loading ??= (async () => {
+    if (this.loading) return this.loading;
+    this.loading = (async () => {
       this.sets = await Promise.all((await this.datasets()).map((at) => this.read(at)));
       this.join();
+      this.stripsRead = true;
       return this;
     })().catch((e: unknown) => {
       this.loading = null;
       throw e instanceof ListError ? e : new ListError((e as Error).message);
     });
+    for (const then of this.watchers) then(this.loading);
     return this.loading;
   }
 

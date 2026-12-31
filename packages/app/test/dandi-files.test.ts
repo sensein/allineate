@@ -1,6 +1,6 @@
 // The files of the datasets by their paths, from DANDI's manifest (../src/dandi-files.ts). The archive, the API, and the browser's store
 // are fakes; no network.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   Files,
   ITEMS_MOST,
@@ -198,6 +198,22 @@ describe('the list of a page', () => {
       expect((await f.load()).strips.length).toBe(1);
     }
   });
+  it('a manifest that never comes ends in a message, not in a wait without end', async () => {
+    vi.useFakeTimers();
+    try {
+      const { get } = world();
+      const stalls: typeof fetch = (input, init) =>
+        String(input).endsWith('assets.jsonld')
+          ? new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason)))
+          : get(input, init);
+      const read = expect(files(stalls, memory()).load()).rejects.toThrow('dandiset 000001 could not be read');
+      await vi.advanceTimersByTimeAsync(61_000);
+      await read;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the copy that the browser keeps is used while the manifest has not changed', async () => {
     const store = memory();
     const { w, get } = world();
