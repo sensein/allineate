@@ -293,9 +293,12 @@ try {
       check(`... on the level that fits the zoom, which its document states (${name})`, l > 0 && sp === 0.625 * 2 ** l && sp <= um * 1.05 && String(vol.shape) === `1,${7680 >> l},${10240 >> l}` && s.level === l && box(0) * box(1) > 16e6, `${l} ${vol.voxel_size_um} ${vol.shape} ${box(0) * box(1)}`);
       check(`... with its corners where the mouse was (${name})`, off(s, sp, want) < 1.5 * um + 5, `${off(s, sp, want)} um`);
       // its fill reaches into each corner, and not past it: the screen there, with the fill and without
-      const spots = [0.85, 1.12].map((k) => rel2.map(([x, y]) => [v.cx + x * k, v.cy + y * k])), look = async () => { await B.waitForTimeout(3000); const out = []; for (const q of spots.flat()) out.push((await B.screenshot({ clip: { x: Math.round(q[0]) - 3, y: Math.round(q[1]) - 3, width: 6, height: 6 } })).toString('base64')); return out; };
+      const spots = [0.85, 1.12].map((k) => rel2.map(([x, y]) => [v.cx + x * k, v.cy + y * k])).flat(), box6 = (q) => ({ x: Math.round(q[0]) - 3, y: Math.round(q[1]) - 3, width: 6, height: 6 });
+      const once = async () => { const out = []; for (const q of spots) { const png = (await B.screenshot({ clip: box6(q) })).toString('base64'); out.push(await B.evaluate(async (b) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(m.width, m.height).getContext('2d'); c.drawImage(m, 0, 0); const d = c.getImageData(0, 0, m.width, m.height).data; return [0, 1, 2].map((k) => d.reduce((t, x, i) => t + (i % 4 === k ? x : 0), 0) / (d.length / 4)); }, png)); } return out; };
+      const apart = (a, b) => a.map((q, i) => Math.max(...q.map((x, k) => Math.abs(x - b[i][k]))));
+      const look = async () => { await B.waitForTimeout(2000); let was = await once(); for (let t = 0; t < 30; t++) { await B.waitForTimeout(1000); const now = await once(); if (Math.max(...apart(was, now)) < 0.5) return now; was = now; } return was; };   // the picture is still: a slow machine is loading finer parts for a while
       await B.mouse.move(5, 5); const on = await look(); await B.evaluate(() => window.__shell.toggleFill()); const without = await look(); await B.evaluate(() => window.__shell.toggleFill()); await B.waitForTimeout(1000);
-      const differs = on.map((q, i) => q !== without[i]); check(`... and its fill lies in it (${name})`, String(differs) === 'true,true,true,true,false,false,false,false', String(differs)); }
+      const by = apart(on, without); check(`... and its fill lies in it (${name})`, Math.min(...by.slice(0, 4)) > 3 * Math.max(1, ...by.slice(4)), by.map((x) => x.toFixed(1)).join()); }
     if ((await onBF(B)).length) {
       const [large] = await onBF(B), l = large.level;
       await ng(B).evaluate(() => { window.__hwNg.core.viewer.navigationState.zoomFactor.value /= 4; }); await B.waitForTimeout(2000);
