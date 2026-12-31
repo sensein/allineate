@@ -161,7 +161,7 @@ job. In short:
 - **python** runs pytest in four processes at once (pytest-xdist), and **js** runs the checks above plus the node tests
   (the hierarchical programs on the CPU, the watchdog, the registry).
 - **build** builds Neuroglancer at the pinned commit and assembles the site. Then **e2e_shards** runs the Playwright tests
-  against that site in twelve parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
+  against that site in 24 parallel shards, with software WebGPU. The check named `End-to-end (Playwright, software
   WebGPU)` sums the shards up. `scripts/e2e.sh --list` says which test runs in which shard. A pull request that changes only
   texts, or Python that the site does not use, skips the shards (E2E.md, "When they are skipped").
 - **tree** (on `main` only) runs `scripts/ci_vouch.py`. When the merged tree already passed in full on its pull request,

@@ -239,7 +239,7 @@ is about 2 s (below).
 ## In CI: a network with real weights under the policy
 
 Issue #109. ONNX Runtime Web's glue contains `new Function`, so the check that matters is a real network under the final
-policy, in CI. `tests/browser/onnx_csp_test.mjs` runs there (e2e shard 2) on a reference small enough to commit,
+policy, in CI. `tests/browser/onnx_csp_test.mjs` runs there (in the e2e shards) on a reference small enough to commit,
 `tests/browser/onnx_csp/` (150 KB): a 4 x 64 x 64 crop of the YO level 4 parity patch (one tile, about two thirds tissue, a
 tissue boundary across it) and `tissue_prob` of the registry's fp32 `unet3d.onnx` on it from ONNX Runtime 1.32.0 on the
 CPU (`scripts/onnx_csp_golden.py`, from the parity references' input and the Hub's file; `tests/test_onnx_csp_golden.py`

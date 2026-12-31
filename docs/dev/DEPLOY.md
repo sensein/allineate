@@ -43,7 +43,7 @@ on. The first script of the page (`packages/app/src/front/secure.ts`) does the s
   loads (`ORT_PAIRS`: the JS files and the WebAssembly they load, each with its pinned size and SHA-256, and the license
   notice next to them), so `e2e` and `deploy` never start on an artifact without them. A second runtime version is one more
   entry in `ORT_PAIRS`.
-- **`e2e_shards`** (`contents: read`): twelve parallel jobs, `End-to-end shard <k>/12`. Each downloads that artifact,
+- **`e2e_shards`** (`contents: read`): 24 parallel jobs, `End-to-end shard <k>/24`. Each downloads that artifact,
   prints the same SHA-256, unpacks it and runs its share of the Playwright tests against it (docs/dev/E2E.md, "Shards").
   **`e2e`**, `End-to-end (Playwright, software WebGPU)`, is the one check that sums them up: it passes only when every
   shard passed (or, on `main`, when the suites were skipped for a tree that already passed, below).
@@ -79,7 +79,7 @@ The artifact is kept for 90 days (`retention-days`), because the PR preview work
 
 ## Skipping a tree that already passed (rebase right before merging)
 
-Issue #182. A full CI run takes 15 to 20 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
+Issue #182. A full CI run takes about 13 minutes on a pull request, most of it the end-to-end shards. A merge to `main` used
 to run everything again. Runs on `main` are never cancelled and run one at a time, so back-to-back merges queued behind
 each other. Now the first job, **`tree`** (`contents: read`, `actions: read`), records the tree of the commit the run
 checked out (`git rev-parse HEAD^{tree}`):
@@ -88,7 +88,7 @@ checked out (`git rev-parse HEAD^{tree}`):
 - on a push to `main`, `scripts/ci_vouch.py` looks the marker up. It vouches for the tree only if the run that uploaded it
   is a `pull_request` run of `ci.yml` from a branch of this repository (never a fork), it completed with `success`, the
   pull request head has the same tree, and `Python tests`, `JavaScript checks`, the aggregate `End-to-end` check and all
-  e2e shards passed in its latest attempt (as many as `E2E_SHARDS` in `ci.yml` says, twelve today).
+  e2e shards passed in its latest attempt (as many as `E2E_SHARDS` in `ci.yml` says, 24 today).
 
 If it vouches, `python`, `js` and the e2e shards are skipped, the aggregate check passes, and the job summary names the
 pull request run. `build` and `deploy` still run: the production site is always built afresh from `main`, never taken
@@ -234,8 +234,8 @@ own service worker, with scope `/allineate/pr-<n>/`. The production worker's sco
 previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
 page first loaded under the production worker counts as not controlled (`registerVolumeWorker`), so a shared preview
-link reloads once into its own worker. `tests/browser/preview_path_test.mjs` (in CI's e2e shard 1) serves a site at
-`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile. `preview_runtimes_test.mjs` (shard 7) runs
+link reloads once into its own worker. `tests/browser/preview_path_test.mjs` (in CI's e2e shards) serves a site at
+`/allineate/` and `/allineate/pr-1/` and checks both in one browser profile. `preview_runtimes_test.mjs` runs
 Python and a network in a preview that shares the runtimes and in one that changed Pyodide. Both put the previews in
 with the script that deploys.
 
@@ -267,7 +267,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 
 **The label.** Above the front page, and below the app in every mode, a preview says "Preview of pull request <n>", and the
 sandbox "Sandbox" with its commit (`version.json`), with a link to the live site (`packages/app/src/front/site-label.ts`). Both
-go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `tests/browser/sandbox_test.mjs` (shard 3)
+go by the address of the page and of its scripts, so nothing is set when a site is built or deployed. `tests/browser/sandbox_test.mjs`
 checks the storage, the label, links and project files with one site at all three addresses.
 
 **Settings.** GitHub makes the environment `preview` at the first deployment. It needs no rules: no job runs in it. The previews need no settings beyond those above: the Pages source is "GitHub Actions", and the `github-pages`
