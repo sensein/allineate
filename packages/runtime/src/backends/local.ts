@@ -67,7 +67,7 @@ export class Volumes {
             const listed = new Set((await this.rows()).map((a) => a.zarr));
             if (src.ids.some((id) => !listed.has(id)))
               throw new Error(
-                "strips of this slab were replaced on DANDI too lately to run a model on it; try again once DANDI's list of files is newer",
+                "strips of this slab were replaced on DANDI too lately to run a model on it; reload the page and try again once DANDI's list of files is newer",
               );
           }
           const join = src.virtual

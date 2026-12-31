@@ -422,6 +422,11 @@ check('older manifest: a link to the new file of that strip opens it, not the fi
 api.older = null;
 check('a link to a strip that no list holds says so', ...await onPage(toStrip('00000000-0000-4000-8000-0000000000fe'),
   () => !!(window.__shell && window.__shell.current) && /is in no list of this site/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent)));
+// two files of one strip number in the manifest, as the slab MITU01h3 12 has them: a link opens the one that it names, and nothing was replaced
+const twins = (p) => stubManifest(p, { '000108': [...MANIFEST, ...MANIFEST.filter((i) => i.identifier === OLD).map((i) => ({ ...JSON.parse(JSON.stringify(i).replaceAll(OLD, NEW)), path: i.path.replace('_SPIM.', '_SPIM_illum_corr.') }))] });
+for (const [which, id] of [['first', OLD], ['second', NEW]]) check(`two files of one strip: a link to the ${which} opens it, without a note`, ...await onPage(toStrip(id), oneShown, [id, false], twins));
+check('a link to one strip with the name of another slab says that the strip is not of it', ...await onPage(`#s=${encodeURIComponent(JSON.stringify({ v: 1, ui: { ...one.ui, stain: 'NN' } }))}`,
+  () => { const c = window.__shell && window.__shell.current; return !!c && c.at.stain === 'NN' && /is of another slab\. Another strip/.test(document.getElementById('missnote').textContent + document.getElementById('imagenote').textContent); }));
 await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&sample=s7`);
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));

@@ -373,10 +373,11 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
   }
   // One strip: by its name, since its file may have been replaced on DANDI. A link to the earlier file opens that; a choice of the person, the file of today
   if (at.mode === 'strip') {
-    const want = linkStrip || at.strip, s = want ? files.find(want) : null, now = s ? assets.find((a) => sameStrip(a, s)) : null, linked = !!linkStrip || want === oldStrip?.zarr;
+    // (some strips have two files of one name: a file of today is taken itself); one of another slab than the pickers name is not this strip
+    const want = linkStrip || at.strip, f = want ? files.find(want) : null, s = f && ['sub', 'sample', 'stain'].every((k) => f[k] === at[k]) && (!at.session || f.session === at.session) ? f : null, now = s ? assets.find((a) => a.zarr === want) || assets.find((a) => sameStrip(a, s)) : null, linked = !!linkStrip || want === oldStrip?.zarr;
     oldStrip = s && now && now.zarr !== want && linked ? s : null;
     at.strip = oldStrip ? want : now ? now.zarr : s ? want : '';
-    const t = oldStrip ? `The file of strip ${s.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.` : want && !s ? `The strip that was asked for (${String(want).slice(0, 40)}) is in no list of this site. Another strip is shown.` : '';
+    const t = oldStrip ? `The file of strip ${s.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.` : want && !s ? `The strip that was asked for (${String(want).slice(0, 40)}) is ${f ? 'of another slab' : 'in no list of this site'}. Another strip is shown.` : '';
     if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
     fillStrips(); if (at.strip) $('strip').value = at.strip;
   }
