@@ -1856,7 +1856,17 @@ async function openCard(how, { dataset, opening, ...what }) {
   if (goes && window.__modes) window.__modes.follow(dataset, { keep: window.__modes.session.explore.filter.dataset === dataset });
 }
 /** the files of the image on screen, as a project lists its sources */
-const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
+const fileSource = (f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest });
+const imageSources = (h, labeled) => {
+  if (!current?.image) return [];
+  const sources = filesIn(current.image).slice(0, 5000).map((f) => ({ ...fileSource(f), layers: [current.channels[0].layer] }));
+  // A section panel is temporary. Its document identifies the image even when no viewer layer remains.
+  for (const asset of new Set(labeled)) {
+    const image = asset && h.trace?.sectionFile(asset);
+    if (image) for (const f of filesIn(image)) sources.push({ ...fileSource(f), image_id: asset });
+  }
+  return sources;
+};
 /** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */
 function openedSlab() {
   const h = hook(), c = current; if (!c || !h || !h.ready || c.at.mode !== 'slab') return null;

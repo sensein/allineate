@@ -1494,6 +1494,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
   const readLabels = (text, cut = false) => pyCall(async (py) => { await withLabels(py); const fn = py.pyimport('ng').trace.load_js, t = fn(text, cut);
     try { const meta = JSON.parse(t.get(0)), m = t.get(1), b = m.getBuffer('u8'); const data = b.data.slice(); b.release(); m.destroy(); return { meta, data }; } finally { t.destroy(); fn.destroy(); } })
     .catch((e) => { throw new Error(pyWhy(e)); });
+  const contentWarning = (change) => change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
   /** `replace`: the labels take the place of those on screen (a project file), which go only once these are read and checked (#526) */
   async function loadJson(text, replace = false) {
     const at = cleared, d = JSON.parse(text), lab = d && d.schema === 'allineate.project' ? d.labels : d, vol = lab && lab.volume; if (!vol) throw new Error('not a label document (docs/labels/SCHEMA.md)');
@@ -1552,7 +1553,7 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     try { refreshLayers(); } catch (e) { store.takeBase(...edits); undo(e); }
     const since = movedSince(vol.asset, grid.asset); if (since.length) shifted = since;
     const nuclei = edits.filter((e) => e.cells).map((e) => cellsName(e.cells)).join(', '), unshown = edits.reduce((n, e) => n + (e.unshown || 0), 0), drawn = edits.filter((e) => e.shape).length, others = r.meta.outlines.length - drawn;
-    const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = change === 'changed' ? 'The image has changed on DANDI since these labels were made: check that they still fit. ' : change === 'unknown' ? 'This page cannot tell whether the image has changed since these labels were made: DANDI has, or had, no checksum for it. ' : '';
+    const change = grid.z.file ? contentChange(vol.content, grid.z.file.content) : 'same', changed = contentWarning(change);
     const tilted = countTilted(lab), lost = `${unshown ? `. ${unshown.toLocaleString('en-US')} nuclei or other objects of this file are too many to show here. Saving keeps them` : ''}${tilted ? `. ${tilted} shape${tilted === 1 ? ' lies on a tilted plane and is' : 's lie on a tilted plane and are'} not shown here. Saving keeps ${tilted === 1 ? 'it' : 'them'}` : ''}${leftOut ? `. ${leftOut} comment record${leftOut === 1 ? ' was' : 's were'} left out: not readable, or over the limit` : ''}`;
     note(`trace: ${changed}loaded ${r.meta.blocks.length} label blocks and ${drawn} outlines${nuclei && `, and ${nuclei}`} (level ${grid.level})${others ? `, and keeps ${others} that belong to no labels shown here` : ''}${talk.comments ? `, ${commentsText(talk)}` : ''}${madeBy([...r.meta.blocks, ...r.meta.outlines])}; links cannot carry loaded labels, export instead${elsewhere(vol)}${lost}`, ...(merged.people.length ? [`${changed}${ofPeople(edits)}${elsewhere(vol)}${lost}.`, 'read'] : changed || lost ? [`${changed}Loaded: ${r.meta.blocks.length} label blocks and ${drawn} outlines${nuclei && `, and ${nuclei}`}${elsewhere(vol)}${lost}.`] : []));
     return { blocks: r.meta.blocks.length, outlines: drawn, nuclei, changed: change === 'changed', merged: merged.people.length ? `. ${ofPeople(edits)}` : '' };
@@ -1598,6 +1599,10 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     if (to !== g) Object.assign(besides.get(asset), gridAt(g, vol.level));
     if (old.length) store.takeBase(...old); bases.set(bid, text); store.addBase(...edits); numbers.take(lab.numbers); for (const l of [lab.records, ...edits.map((e) => e.shape && e.shape.records)]) numbers.read(l); numberAll();
     saved = { ...saved, edits: new Set([...[...saved.edits].filter((e) => !there.has(e)), ...edits]) }; refreshLayers(new Set(), { asWas: true });
+    if (g.z?.file) {
+      const warning = contentWarning(contentChange(vol.content, g.z.file.content));
+      if (warning) { const message = `${nameOfRole(g.role)}: ${warning.trim()}`; note(`trace: ${message}`, message); }
+    }
     return edits.filter((e) => e.shape).length;
   }
 
@@ -1683,6 +1688,8 @@ export function installTrace({ core, say, openSource, imageSource: firstImage, s
     trace: (points, axis, spec = {}, o = {}) => addShape(points, axis, { task: opt.task, cls: opt.cls, mode: opt.mode, ...spec }, o),    // scripted shapes (global points); o: { kind, fill, ... }
     shapes: (on = null) => editsOn(on).filter((e) => e.shape).map((e) => ({ ...JSON.parse(JSON.stringify(e.shape)), task: e.task, ...(e.loaded ? { loaded: true } : {}), ...(e.fixed ? { fixed: e.fixed } : {}), ...(e.rings ? { rings: e.rings } : {}) })),
     standBeside, loadBeside, exportAll, sideLayers,
+    // The grid keeps the source after its panel closes. Only section images have a file here.
+    sectionFile: (asset) => besides.get(asset)?.z?.file,
     /** the image has another voxel size now (#269): shapes stay at their pixels, the grid and loaded documents take the new size. The caller
      *  has taken the trace layers out of the view and put the image back with its new size. */
     async rescale() {

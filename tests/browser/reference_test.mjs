@@ -14,6 +14,8 @@
 //   dashed in the other views, can be changed and undone, and comes back after a reload, from a link and from a project file; its labels also open on that image alone;
 // - a template that was replaced in the archive is not shown; on a narrow page the map does not cover the image.
 // Env: SITE, SHOT_DIR, PORT
+import fs from 'node:fs';
+import { readProject } from '../../packages/app/site/project.js';
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url'; import { gzipSync } from 'zlib';
 import { watchCsp } from './csp_watch.mjs';
@@ -59,7 +61,7 @@ const lies = (p, stain) => ({ stains: [stain], mri_to_slab_um: p.back, box_um: [
 const inStack = (p, at) => p.to(at).map((c, i) => (c - MIDDLES[i]) / 500 + 0.5);
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
-  await ctx.route('**/collections/index.json', async (r) => { const j = await (await r.fetch()).json(); if (stackView) j.datasets.push({ id: '001999-all', name: 'All sections', entries: '001999-all.json', license: 'CC-BY-4.0', citation: 'x', features: { slabs: { file: 'stack-made.json' } }, front: { hidden: true, view: stackView } }); j.datasets.push({ id: '001999', name: 'Made up', contrasts: [{ id: 'BF', meaning: 'bright field' }, { id: 'DF', meaning: 'dark field' }], entries: '001999.json', license: 'CC-BY-4.0', citation: 'x', features: { reference: { name: 'Template', piece: 'section', images: 'raw/', places: { file: 'made-places.json' } } }, front: { hidden: 'a test' } }); j.datasets.push({ ...j.datasets.at(-1), id: '001998', features: { reference: { name: 'Atlas', piece: 'section', images: 'raw/', places: { file: 'other-places.json' } } } }); return json(r, j); });
+  await ctx.route('**/collections/index.json', async (r) => { const j = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'collections', 'index.json'), 'utf8')); if (stackView) j.datasets.push({ id: '001999-all', name: 'All sections', entries: '001999-all.json', license: 'CC-BY-4.0', citation: 'x', features: { slabs: { file: 'stack-made.json' } }, front: { hidden: true, view: stackView } }); j.datasets.push({ id: '001999', name: 'Made up', contrasts: [{ id: 'BF', meaning: 'bright field' }, { id: 'DF', meaning: 'dark field' }], entries: '001999.json', license: 'CC-BY-4.0', citation: 'x', features: { reference: { name: 'Template', piece: 'section', images: 'raw/', places: { file: 'made-places.json' } } }, front: { hidden: 'a test' } }); j.datasets.push({ ...j.datasets.at(-1), id: '001998', features: { reference: { name: 'Atlas', piece: 'section', images: 'raw/', places: { file: 'other-places.json' } } } }); return json(r, j); });
   await ctx.route('**/stack-made.json', (r) => json(r, ALL)); await ctx.route('**/collections/001999-all.json', (r) => json(r, { v: 1, dataset: '001999-all', version: 'draft', entries }));
   await ctx.route('**/collections/001999.json', (r) => json(r, LIST)); await ctx.route('**/made-places.json', (r) => { asked.push('places'); return down ? r.fulfill({ status: 503, body: '' }) : json(r, PLACES); }); await ctx.route('**/other-places.json', (r) => json(r, PLACES));
   await ctx.route('**/piece-map.js', (r) => { asked.push('map'); return r.continue(); });
@@ -260,9 +262,25 @@ try {
     { const R = await draw(link); await all(R); await same(R, 'a link brings all four back, each on its image'); await R.context().close(); }
     const zip = path.join(SHOTS, 'reference_draw.zip'), down = Q.waitForEvent('download', { timeout: 90000 }); await Q.click('#hw-save-project');
     await until(Q, () => !!document.querySelector('#names-dialog[open]') || !window.__project.busy, null, 60000); if (await Q.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await Q.click('#names-dialog-save'); await (await down).saveAs(zip);
+    const saved = await readProject(new Uint8Array(fs.readFileSync(zip)));
+    for (const [role, section, contrast] of [['image-BF', 's1', 'BF'], ['image-two', 'n1', 'BF']]) {
+      const source = saved.manifest.sources.find((s) => s.image_id === ids[role]);
+      const row = L.find((x) => x.row.path === RAW + file(section, contrast)).row;
+      check('the project records the source of ' + role, source?.asset === row.path && source.asset_id === row.asset_id && source.dandiset === '001999' && !!source.digest, JSON.stringify(source));
+    }
     await Q.reload(); await all(Q); await same(Q, 'after the save, a reload brings all four back');
     const R = await draw(AT('DF')); await all(R); await R.setInputFiles('#proj-load', zip); await until(R, () => !window.__project.busy, null, 120000); await all(R); await same(R, 'a project file brings all four back');
-    check('... with the same documents', await docs(R) === await docs(Q), await docs(R)); await R.context().close();
+    check('... with the same documents', await docs(R) === await docs(Q), await docs(R));
+    const notices = await R.evaluate(async () => {
+      const t = window.__shell.hook().trace, d = (await t.exportAll({})).find((x) => x.role === 'image-BF'), lab = JSON.parse(d.text), messages = [];
+      for (const content of [lab.volume.content === '111111' ? '222222' : '111111', '......']) {
+        lab.volume.content = content;
+        await t.loadBeside(d.asset, JSON.stringify(lab)); messages.push(t.told.text);
+      }
+      return messages;
+    });
+    check('BF labels warn about changed or unknown content on the same grid', /changed on DANDI/.test(notices[0]) && /cannot tell/.test(notices[1]), notices);
+    await R.context().close();
     // BF opened alone: its label document (as Export labels writes it, one file for each image) is that of this image, pixel for pixel
     const its = (await Q.evaluate(() => window.__shell.hook().trace.exportAll({}))).find((d) => d.role === 'image-BF').text;
     const S = await draw(`${URL0}?app=annotate&data=001999/draft/${RAW}${file('s1', 'BF')}`); await on(S, 's1', 'BF'); await S.waitForTimeout(3000);
