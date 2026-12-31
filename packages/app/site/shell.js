@@ -23,7 +23,7 @@ import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, keepLost, keptHash, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
-import { seriesOf, showGallery, fitTo, imageBeside, imagesOf, neighborBeside, neighborOf, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, onImages, resultOver, resultsAgain, sameTissue } from './view-sets.js';
+import { fitTo, imageBeside, imagesOf, neighborBeside, neighborOf, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, onImages, resultOver, resultsAgain, sameTissue } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
 const assets = await (await fetch('assets.json')).json();
@@ -601,19 +601,7 @@ function fitResults(h) {
 /** the stains of the slab's acquisition; after a set has started, those that can be shown */
 const stainsOf = (c) => c.stains || PRIMARY.concat(assets.map((a) => a.stain)).filter((st, i, l) => l.indexOf(st) === i && assets.some((a) => a.stain === st && a.sub === c.at.sub && a.sample === c.at.sample && a.session === c.at.session && !c.skip.includes(a.zarr)));
 const MAP_WIDE = 340, mapWish = {}; let mapHere = null; let slabHas = null, layersKey = '';                                                               // the row stays where it is while the next slab opens: the image must not move under the mouse
-function galleryHere() {
-  if (modeNow() !== 'explore' || !current?.image) return null;
-  const r = refOf(current); if (!r?.list) return null;
-  const series = seriesOf(r.list, r.at.path);
-  if (series.length < 2) return null;
-  return () => {
-    const entries = sectionEntries(r);
-    const controls = hook()?.core?.state().layers?.find((l) => l.name === 'image')?.shaderControls;
-    showGallery(series, async (s) => (await dataPanel()).describeAsset(await assetOf(r, s.image, entries)),
-      (s) => openSection(r, s.sample, [s.stain]).catch((e) => setBar.say(e.message)), controls);
-  };
-}
-const setBar = installSetBar({ gallery: galleryHere, bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', map: { on: () => (mapHere ? document.body.classList.contains('hw-map') : null), press: (on) => pressMap(on), opens: () => !!mapOf(current, true) }, shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
+const setBar = installSetBar({ bar: $('setbar'), has: () => { if (current) slabHas = has_(current); const m = modeNow(); return !m || SET_MODES.includes(m) ? slabHas : null; }, views: () => { const h = hook(); return (h && h.ready && h.sets) || null; }, wide: () => modeNow() !== 'annotate', map: { on: () => (mapHere ? document.body.classList.contains('hw-map') : null), press: (on) => pressMap(on), opens: () => !!mapOf(current, true) }, shown: () => { const h = hook(); return h && h.ready ? h.core.layers().filter((l) => l.type === 'image' && l.visible !== false).map((l) => channels.stainOf(l)) : []; },
   pick(set) { const h = hook(); if (draws(h)) return setBar.say(DRAWN_FIRST); setBar.say(''); viewSet = withLooks(set && h && h.sets && h.sets.on && h.sets.colored() ? inColors(set) : set); forgetPhotos(PHOTO_LATE); if (h && h.sets && h.sets.on) h.sets.stop(); syncSets(); },
   near: (role) => void showBeside(role) });
 function refreshSets() { if (current && current.image) current.called = calledNow(current); showMap(); setBar.refresh(); if (isSlab(current)) void layerNamed().then(refreshTwo); document.body.classList.toggle('hw-sets', !$('setbar').hidden); document.body.classList.toggle('hw-views', setsOn()); if (window.__modes) { window.__modes.scaleBar(); window.__modes.stainButtons(); window.__modes.updatePlane(); } }
@@ -689,9 +677,8 @@ function imagesBeside(c, r) {
   return [...l.all.filter((q) => q !== l.own).map((q) => imageBeside(l.own, q, c.image, meaningOf(r, q.name), open(q))), ...(near ? [neighborBeside(l.own, near, c.image, r.piece, open(near.image))] : [])];
 }
 /** an image of the dataset by the name of its file */
-const sectionEntries = (r) => fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come'))));
-async function assetOf(r, image, entries = sectionEntries(r)) {
-  const d = await entries, e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
+async function assetOf(r, image) {
+  const d = await fetch(`collections/${r.entries}`).then((q) => (q.ok ? q.json() : Promise.reject(new Error('the list of images did not come')))), e = d.entries.find((q) => q.path.endsWith(`/${image}`)); if (!e) throw new Error('it is not in the list of images');
   return { dandiset: r.at.dandiset, version: r.at.version, path: e.path, ...e.open.assets[0], facts: e.facts };
 }
 /** the map of all pieces for the one on screen, slab or section alike: the list of places, its name in it, and how another one is opened; null: there is no map now. `could`: also before the reference is shown */

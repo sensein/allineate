@@ -140,7 +140,7 @@ async function evenSlab(z) {
 
 // ---- images opened from files (issue #269, docs/design/DATA-SOURCES.md): the app page keeps the files the person chose (window.__openImages,
 // by id) and this page opens them again in its own worker, serves them as a virtual volume, and reads them for tracing. Not uploaded.
-const openImages = () => { try { const m = window.parent !== window && window.parent.__openImages; return m instanceof window.parent.Map ? m : null; } catch (e) { return null; } };   // another origin above: none
+const openImages = () => { try { const m = window.frameElement?.galleryImages ?? (window.parent !== window && window.parent.__openImages); return m instanceof window.parent.Map ? m : null; } catch (e) { return null; } };   // another origin above: none
 const fileVolumes = new FileVolumes(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })), (id) => { const m = openImages(); return m && m.get(id); });
 // an OME-Zarr (issue #242) is read by Neuroglancer itself: this page only has its description. `image` in the address of this page says which image it shows
 const OWN_IMAGE = new URLSearchParams(location.search).get('image');

@@ -26,6 +26,7 @@ import {
   type OpenedInfo,
   type OpenedZarr,
 } from '@allineate/readers';
+import { showGallery } from './compare/gallery.js';
 import { inOrder, keyOf } from './arrange.js';
 import { arrangedBy } from './arranged-by.js';
 import {
@@ -408,9 +409,29 @@ export function installOpenData(o: OpenDataOptions) {
     };
   };
   const COLLECTIONS = new URL('collections/', import.meta.url).href;
+  async function previewAsset(asset: SpecAsset, signal: AbortSignal) {
+    const files = await filesOfSpec({ files: [asset] }, (url, _, most) => get(url, signal, most));
+    return preview(signal, files);
+  }
+  async function preview(signal: AbortSignal, files: FileRef[], local?: readonly File[]) {
+    signal.throwIfAborted();
+    if (!local) refuseTooLarge(files);
+    const cost = costText(files);
+    if (cost && !window.confirm(cost)) throw new Error('Loading cancelled');
+    const im: Opened = local ? await reader.open([...local], { known: files }) : await openFiles(files);
+    try {
+      signal.throwIfAborted();
+      const warning = im.cost?.();
+      if (warning && !window.confirm(warning)) throw new Error('Loading cancelled');
+      return { info: im.info, files: local ?? files.map(inputOf) };
+    } finally {
+      im.close();
+    }
+  }
   const cards = o.open
     ? installCards({
         base: COLLECTIONS,
+        preview: previewAsset,
         open: o.open,
         tell,
         opening: () => dlg.close(),
@@ -795,7 +816,25 @@ export function installOpenData(o: OpenDataOptions) {
     'Pick all shown',
   );
   // several chosen: what the person wants to see, instead of what the files would make of them
-  const ways_ = waysBar({ id: 'od', open: (how) => void examine(inListOrder(picked), undefined, '', how) });
+  const ways_ = waysBar({
+    id: 'od',
+    gallery: () => {
+      const c = collection;
+      showGallery(
+        inListOrder(picked).map((i) => ({
+          sample: label(i),
+          image: i.path,
+          open: () => examine([i]),
+          load: async (signal) => {
+            if (!c) return previewAsset({ asset: i.id, dandiset: '', version: '' }, signal);
+            const r = await c.resolve([i], signal);
+            return preview(signal, r.files, r.local);
+          },
+        })),
+      );
+    },
+    open: (how) => void examine(inListOrder(picked), undefined, '', how),
+  });
   const facts = factsEditor({
     id: 'od',
     rows: () => (picked.length ? inListOrder(picked) : shownItems()).map((i) => ({ key: i.id, name: label(i), path: i.path })),

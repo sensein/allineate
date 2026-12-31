@@ -1,13 +1,6 @@
 import type { VolumeInfo } from '@allineate/core';
 import { expect, it } from 'vitest';
-import { galleryScene, seriesOf, pageOf, gridLayout } from '../src/compare/gallery.js';
-import type { SlabPlaces } from '../src/compare/slab-mri.js';
-const row = (order: number, series = 'FS', key = 'DF') => ({ order, series, stains: { [key]: { image: order + '.zarr' } } });
-const data = { slabs: { d: row(4), a: row(1), b: row(2, 'Nissl'), c: row(3, 'FS', 'BF') } } as unknown as SlabPlaces;
-it('keeps contrast and series, sorting by map order', () => {
-  expect(seriesOf(data, 'raw/4.zarr').map((s) => s.sample)).toEqual(['a', 'd']);
-  expect(seriesOf(data, 'raw/5.zarr')).toEqual([]);
-});
+import { galleryScene, galleryControls, pageOf, gridLayout } from '../src/compare/gallery.js';
 it('keeps the selected section when the count changes and never duplicates the tail', () => {
   expect(pageOf(21, 20, 9)).toEqual({ start: 18, end: 21 });
   expect(pageOf(21, 20, 4)).toEqual({ start: 20, end: 21 });
@@ -32,16 +25,14 @@ it('centers unequal sections without moving the underlying files or sharing came
     b = slide(200);
   const { state } = galleryScene(
     [
-      { sample: 's1', info: a },
-      { sample: 's2', info: b },
+      { sample: 'same', info: a },
+      { sample: 'same', info: b },
     ],
     900,
     300,
-    { white: 0.5 },
   );
-  expect(state.layers.map((l) => l.name)).toEqual(['s1', 's2']);
+  expect(state.layers.map((l) => l.name)).toEqual(['image-1', 'image-2']);
   expect(state.layers[1]).toMatchObject({
-    shaderControls: { white: 0.5 },
     source: {
       transform: {
         matrix: [
@@ -57,8 +48,17 @@ it('centers unequal sections without moving the underlying files or sharing came
   expect(state.layout).toMatchObject({
     type: 'row',
     children: [
-      { layers: ['s1'], position: { link: 'unlinked' } },
-      { layers: ['s2'], crossSectionScale: { link: 'unlinked' } },
+      { layers: ['image-1'], position: { link: 'unlinked' } },
+      { layers: ['image-2'], crossSectionScale: { link: 'unlinked' } },
     ],
   });
+});
+
+it('measures each gray image independently and keeps a blank one unchanged', () => {
+  const im = { channels: [{}], dtype: 'uint16' } as VolumeInfo;
+  const ramp = Float32Array.from({ length: 10000 }, (_, i) => 50 + (i % 1000));
+  const auto = (data: Float32Array) => galleryControls(im, {}, data, data.length);
+  expect(auto(ramp)).toHaveProperty('value');
+  expect(auto(ramp)).not.toEqual(auto(ramp.map((v) => v * 4)));
+  expect(auto(new Float32Array(10000))).toEqual({});
 });

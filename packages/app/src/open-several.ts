@@ -51,7 +51,7 @@ export function namesOf(images: readonly Chosen[], most = 4): string {
  * The bar beside a list where images are chosen: how many, and the ways to see them. `id` begins the ids of its buttons. With `clear` it is
  * there only while something is chosen; its count stays in the page, so that a screen reader reads it out from the first one on.
  */
-export function waysBar(o: { id: string; open(how: How): void; clear?(): void }): {
+export function waysBar(o: { id: string; open(how: How): void; gallery(): void; clear?(): void }): {
   element: HTMLElement;
   show(images: readonly Chosen[]): void;
 } {
@@ -61,12 +61,17 @@ export function waysBar(o: { id: string; open(how: How): void; clear?(): void })
   let opens: How = '';
   const open = h('button', { type: 'button', id: `${o.id}-open`, onclick: () => o.open(opens) }, 'Open');
   const beside = button('beside', 'Side by side', 'beside');
+  const gallery = h(
+    'button',
+    { type: 'button', id: o.id + '-gallery', onclick: o.gallery, title: 'Browse the chosen images in list order' },
+    'Gallery',
+  );
   const many = h('b', { role: 'status' });
   const names = h('small', { className: 'od-note od-names' });
   const asked = h('span', { className: 'od-asked' });
   const why = h('small', { className: 'od-note' });
   const clear = o.clear ? h('button', { type: 'button', id: `${o.id}-clear`, onclick: o.clear }, 'Clear') : '';
-  const element = h('div', { id: `${o.id}-how`, className: 'od-row od-how' }, many, names, asked, on, open, beside, clear, why);
+  const element = h('div', { id: `${o.id}-how`, className: 'od-row od-how' }, many, names, asked, on, open, beside, gallery, clear, why);
   return {
     element,
     show(images) {
@@ -79,7 +84,7 @@ export function waysBar(o: { id: string; open(how: How): void; clear?(): void })
       open.disabled = !n;
       open.textContent = n > 1 ? ways.asStack : 'Open';
       asked.textContent = n > 1 ? 'How do you want to see them?' : '';
-      on.hidden = beside.hidden = n < 2;
+      gallery.hidden = on.hidden = beside.hidden = n < 2;
       on.disabled = !!ways.notOn;
       beside.disabled = !!ways.notBeside;
       on.title = ways.notOn;

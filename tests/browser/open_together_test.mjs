@@ -167,6 +167,14 @@ await pick(A, 'no_size', 'loose_XPCT'); U = await up(A, 'loose'); check('where o
   await p.fill('#od-find', ''); check('without the search both are ticked', await box(CHOSEN[0]).isChecked() && await box(CHOSEN[1]).isChecked()); await box(CHOSEN[0]).scrollIntoViewIfNeeded();
   check('the bar comes before the pictures, for the keyboard', await p.evaluate(() => !!(document.getElementById('od-cards-how').compareDocumentPosition(document.getElementById('od-samples')) & Node.DOCUMENT_POSITION_FOLLOWING)));
   check('the bar is in view and offers every way', await inView() && await p.isEnabled('#od-cards-on') && await p.isEnabled('#od-cards-beside') && /stack/.test(await p.textContent('#od-cards-open')), await bar()); await shot(p, 'cards_two');
+  await p.click('#od-cards-gallery');
+  const gallery = p.locator('#section-gallery'), cells = gallery.locator('.gallery-body button');
+  await cells.last().waitFor();
+  check('Gallery follows the dataset order across searches', (await cells.allTextContents()).map((t, i) => t.includes(CHOSEN[i])).filter(Boolean).length === 2);
+  await gallery.getByLabel('Auto per image').check();
+  await p.waitForFunction(() => document.querySelector('#section-gallery [role=status]')?.textContent === '1–2 of 2' && document.querySelector('#section-gallery iframe')?.contentWindow.__hwNg?.core.layers().length === 2);
+  await gallery.getByText('Close', { exact: true }).click();
+  check('Gallery leaves the selection in Open', await box(CHOSEN[0]).isChecked() && await box(CHOSEN[1]).isChecked());
   await p.setViewportSize({ width: 390, height: 700 }); check('also on a phone, where it leaves room for the pictures', await inView() && await p.evaluate(() => document.getElementById('od-cards-how').offsetHeight) < 180 && await p.isVisible('#od-cards-on'), await bar()); await shot(p, 'cards_two_narrow'); await p.setViewportSize({ width: 1300, height: 850 });
   { const y = async () => Math.round((await box('c19s20').boundingBox()).y); await p.click('#od-cards-clear'); await box('c19s20').scrollIntoViewIfNeeded(); const was = await y(); await box('c19s20').check(); check('the box stays under the pointer when the bar comes', Math.abs((await y()) - was) < 3, `${was} ${await y()}`); await box('c19s20').uncheck(); await box(CHOSEN[0]).check(); await box(CHOSEN[1]).check(); }
   await p.click('#od-cards-clear'); check('"Clear" unticks both and keeps the keyboard in the list', !(await box(CHOSEN[0]).isChecked()) && !(await box(CHOSEN[1]).isChecked()) && (await count()) === '' && await box(CHOSEN[0]).evaluate((e) => e === document.activeElement));
