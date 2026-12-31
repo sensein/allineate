@@ -17,6 +17,8 @@ import { API } from './dandi.js';
 const BUCKET = 'https://dandiarchive.s3.amazonaws.com';
 export const manifestUrl = (dandiset: string, version: string): string => `${BUCKET}/dandisets/${dandiset}/${version}/assets.jsonld`;
 /** of a manifest: the bytes and the items that are read at most (000108: 11 MB, 8,700 items) */
+/** how long the browser's copy is waited for */
+const STORE_WAIT = 1000;
 export const MANIFEST_MOST = 64e6;
 export const ITEMS_MOST = 200_000;
 const PATH_MOST = 1000;
@@ -329,7 +331,9 @@ export class Files {
     const store = this.o.store;
     if (this.o.ask && !this.dates.has(at.dandiset)) this.dates.set(at.dandiset, this.changed(at.dandiset));
     const changed = this.dates.get(at.dandiset) ?? Promise.resolve(null);
-    const kept = (await store?.get(key).catch(() => null)) ?? null;
+    // the browser's copy saves the download, and is not waited for: a store that answers late must not hold up the page
+    const late = new Promise<null>((r) => setTimeout(r, STORE_WAIT, null));
+    const kept = (store ? await Promise.race([store.get(key).catch(() => null), late]) : null) ?? null;
     let m: Kept;
     let failed = '';
     try {
