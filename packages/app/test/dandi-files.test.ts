@@ -177,12 +177,14 @@ describe('the list of a page', () => {
     await f.piece('A', '90');
     expect(f.strips.length).toBe(2);
     expect(f.note).toContain('could not be asked');
+    expect(f.over).toContain('could not be asked');
   });
   it('the API says nothing: the manifest is used, and how old it is', async () => {
     const { get } = world({ modified: null });
     const f = await files(get).load();
     expect([f.strips.length, f.stale]).toEqual([2, false]);
     expect(f.note).toContain('2026-12-01 10:00 UTC');
+    expect(f.over).toBe(''); // no note over the image, where it would cover the buttons of a drawing
   });
   it('the viewer page does not ask the API', async () => {
     const { w, get } = world();

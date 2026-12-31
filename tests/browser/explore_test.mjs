@@ -329,8 +329,8 @@ api.fail = true;
 const p2 = await ctx.newPage();
 await p2.goto(`http://localhost:${PORT}/?app=explore&sub=MITU01`);
 const liveAnyway = await listedIn(p2, 'live');
-const said = await p2.waitForFunction(() => /API did not answer, so the list of files is the one that DANDI wrote on 2026-12-01/.test(document.getElementById('imagenote').textContent), null, { timeout: 120000 }).then(() => true, () => false);
-check('the API failing: the manifest is listed, and the page says how old it is', liveAnyway && said);
+const said = await p2.waitForFunction(() => /API did not answer, so the list of files is the one that DANDI wrote on 2026-12-01/.test(document.getElementById('hw-ex-intro').textContent) && document.getElementById('imagenote').hidden, null, { timeout: 120000 }).then(() => true, () => false);
+check('the API failing: the manifest is listed, and the list says how old it is, not a note over the image', liveAnyway && said);
 await p2.close();
 
 // 8. the manifest cannot be read (and the browser has no copy): the snapshot is listed, the page says so plainly, and it can be tried again

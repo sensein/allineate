@@ -399,7 +399,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     openFrame(f, 'ng/index.html?embedded=1', JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: extent, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
-    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note); sayOver(files.note);   // a list that may be old is said over the image
+    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note); sayOver(files.over);   // a list that may be old is said over the image
     updateInfo(); return current;
   } catch (e) {
     if (!latest()) return replaced(bt);
@@ -1941,7 +1941,7 @@ else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.view
 else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); if (q.get('open') === 'image') (await dataPanel()).open(); }   // the address names nothing to open: no image data is read. ?open=image, from the front page: the dialog with the pictures
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
 else {                                                                           // a slab: it needs the list of strips
-  const n = opens; if (!files.stripsRead) { $('openwait').textContent = 'Reading DANDI’s list of files…'; $('openwait').hidden = false; started(); }
+  const n = opens; if (!files.stripsRead) { $('openwait').textContent = 'Reading DANDI’s list of files…'; $('openwait').hidden = false; firstView = n; started(); }   // marked before a waiting file may open: a reload must not take the file's view for this one
   if (await wantStrips() && n === opens && assets.length) {
     if (!slabPicked) { channels.restore(ui.ch, q.get('channels')); picks(); }
     // an address whose subject, stain, or sample no strip has: the pickers hold another slab, and the page says so (samples of U01hm15x were renamed, "X_STAIN" to "X")

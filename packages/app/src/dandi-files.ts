@@ -225,6 +225,8 @@ export class Files {
   readonly stains = new Set<string>();
   /** what the person should know about the list; '' when there is nothing */
   note = '';
+  /** the part of it that is said over the image: files there may not be the latest. That only the API is silent is said in the lists and the status */
+  over = '';
   /** somebody has asked for the list */
   started = false;
   /** the lists are read */
@@ -350,11 +352,12 @@ export class Files {
     if (failed)
       this.say(`DANDI's list of files could not be read (${failed}): the one that this browser kept is used, of ${day(m.written)}.`);
     else if (this.o.ask && last === null)
-      this.say(`DANDI's API did not answer, so the list of files is the one that DANDI wrote on ${day(m.written)}.`);
+      this.say(`DANDI's API did not answer, so the list of files is the one that DANDI wrote on ${day(m.written)}.`, false);
     return { at, written: m.written, stale, entries: m.entries, ...stripsOf(m.entries, at) };
   }
 
-  private say(text: string): void {
+  private say(text: string, over = true): void {
+    if (over && !this.over.includes(text)) this.over = [this.over, text].filter(Boolean).join(' ');
     if (!this.note.includes(text)) this.note = [this.note, text].filter(Boolean).join(' ');
   }
 

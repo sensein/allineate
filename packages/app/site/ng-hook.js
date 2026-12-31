@@ -366,8 +366,8 @@ document.getElementById('hw-m').addEventListener('change', () => epForModel(docu
 function ensureOption(key) { const s_ = document.getElementById('hw-m'); if (key && ![...s_.options].some((o) => o.value === key)) { const o = new Option(key, key); o.hidden = true; s_.add(o); } return key; }
 // the run context (issue #69): zarr ids this site lists, and the checked registry's
 // entries run parameters are checked against (backend, precision, tiling: runschema.ts, #133). Without the list of zarrs no run is accepted.
-// The sets fill in place. A page around this one that opens no slab has not asked for the list, and it is not read for it here.
-{ if (window.parent === window || files.started) try { await files.load(); } catch (e) { say('could not read the list of DANDI zarrs: segmentations from links are refused'); }
+// The sets fill in place. An app page around this one that opens no slab has not asked for the list, and it is not read for it here. A page of another site has none: this page reads its own.
+{ if (files === window.__siteFiles || files.started) try { await files.load(); } catch (e) { say('could not read the list of DANDI zarrs: segmentations from links are refused'); }
   const zarrIds = files.zarrs, stains = files.stains;
   // where exported networks' weights come from, as the runtime works it out (#58): registry paths against the site, file names against
   // models/weights/ or the page's ?weights= base; the consent prompt names the file's URL

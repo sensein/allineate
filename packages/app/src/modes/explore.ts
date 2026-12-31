@@ -1410,13 +1410,21 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
       `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
       (cat.live
-        ? `Listed from the list of files that DANDI wrote on ${cat.built || 'an unknown date'}.`
+        ? [
+            `Listed from the list of files that DANDI wrote on ${cat.built || 'an unknown date'}.`,
+            siteFiles(new URL('./', d.catalogUrl).href).note,
+          ]
+            .filter(Boolean)
+            .join(' ')
         : why === ''
           ? `The catalog snapshot of ${snapshot.built || 'unknown date'}${reading ? "; reading DANDI's list of files…" : '.'}`
           : `${why}. This is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
     if (why) {
       const again = h('button', { type: 'button', id: 'hw-ex-again' }, 'Try again');
-      again.onclick = () => void siteFiles(new URL('./', d.catalogUrl).href).load().catch(() => {});
+      again.onclick = () =>
+        void siteFiles(new URL('./', d.catalogUrl).href)
+          .load()
+          .catch(() => {});
       intro.append(' ', again);
     }
     // where the list is from stands with the filters; that DANDI did not answer stays in sight
