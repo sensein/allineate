@@ -1,0 +1,62 @@
+{
+ "what": "Answers of the EBI Ontology Lookup Service (OLS4): the first 5 terms for \"hilus\" (Uberon and Cell Ontology, CC BY), and the release of each ontology. Written by ontology_answers_test.mjs --write, which says when.",
+ "search": {
+  "response": {
+   "docs": [
+    {
+     "iri": "http://purl.obolibrary.org/obo/UBERON_0002136",
+     "ontology_name": "uberon",
+     "label": "hilus of dentate gyrus",
+     "is_defining_ontology": true,
+     "obo_id": "UBERON:0002136"
+    },
+    {
+     "iri": "http://purl.obolibrary.org/obo/UBERON_0004887",
+     "ontology_name": "uberon",
+     "label": "left lung hilus",
+     "is_defining_ontology": true,
+     "obo_id": "UBERON:0004887"
+    },
+    {
+     "iri": "http://purl.obolibrary.org/obo/UBERON_0004888",
+     "ontology_name": "uberon",
+     "label": "right lung hilus",
+     "is_defining_ontology": true,
+     "obo_id": "UBERON:0004888"
+    },
+    {
+     "iri": "http://purl.obolibrary.org/obo/UBERON_0004886",
+     "ontology_name": "uberon",
+     "label": "lung hilus",
+     "is_defining_ontology": true,
+     "obo_id": "UBERON:0004886"
+    },
+    {
+     "iri": "http://purl.obolibrary.org/obo/CL_0002095",
+     "ontology_name": "cl",
+     "label": "hilus cell of ovary",
+     "is_defining_ontology": true,
+     "obo_id": "CL:0002095"
+    }
+   ],
+   "numFound": 24,
+   "start": 0
+  }
+ },
+ "ontologies": {
+  "uberon": {
+   "config": {
+    "id": "uberon",
+    "version": null,
+    "versionIri": "http://purl.obolibrary.org/obo/uberon/releases/2026-11-05/uberon.owl"
+   }
+  },
+  "cl": {
+   "config": {
+    "id": "cl",
+    "version": "2026-11-13",
+    "versionIri": "http://purl.obolibrary.org/obo/cl/releases/2026-11-13/cl.owl"
+   }
+  }
+ }
+}

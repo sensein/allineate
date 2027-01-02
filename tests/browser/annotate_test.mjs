@@ -7,14 +7,14 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { filled, label } from './controls.mjs';
 import { readProject } from '../../packages/app/site/project.js';
 import { textIn } from './link.mjs';
-import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
+import { watchCsp } from './csp_watch.mjs';   // and with it the answers of other services from a record (#414)
 const PORT = +(process.env.PORT || 8463), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-recordedLists(browser);
+const csp = watchCsp(browser);
 const p = await (await browser.newContext({ viewport: { width: 1728, height: 1007 }, acceptDownloads: true })).newPage(); p.on('pageerror', (e) => check('page error', false, e.message)); let yes = true, asked = ''; p.on('dialog', (d) => { asked = d.message(); return yes ? d.accept() : d.dismiss(); });
 await p.goto(`http://127.0.0.1:${PORT}/index.html?app=annotate&sub=MITU01`); await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); return h && h.ready && h.trace; }, null, { timeout: 120000 }); await sleep(1500);
 const T = (f) => p.evaluate(`(() => { const t = window.__shell.hook().trace; return ${f}; })()`);
@@ -190,7 +190,8 @@ await p.click('#hw-rail button[data-tool="polygon"]'); await p.mouse.move(...at(
 
   // ---- a label of one's own, drawn with in one label set and then in another one that lacks its class
   const last = () => q.evaluate(() => { const r = window.__shell.hook().trace.regions().at(-1); return [r.label.text, r.task, r.cls, r.color]; });
-  await q.click('#hw-label'); await q.fill('#trace-label-q', 'hilus'); await wait(() => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text')); await q.click('#trace-label-results button[data-kind="text"]'); await draw(-250, -200); const first = await last();
+  await q.click('#hw-label'); await q.fill('#trace-label-q', 'hilus'); check('a search offers the terms of the ontologies', await wait(() => [...document.querySelectorAll('#trace-label-results button[data-kind="ontology"]')].some((b) => /^UBERON *hilus of dentate gyrus *UBERON:0002136$/.test(b.textContent))), await q.textContent('#trace-label-status'));
+  await wait(() => [...document.querySelectorAll('#trace-label-results button')].some((b) => b.dataset.kind === 'text')); await q.click('#trace-label-results button[data-kind="text"]'); await draw(-250, -200); const first = await last();
   await q.click('#hw-label'); await q.selectOption('#trace-task', 'tissue'); await q.keyboard.press('Escape'); await q.click('#hw-sidetabs [data-side="list"]'); await sleep(1000); await q.keyboard.press('1'); await draw(-250, 150); const other = await last();
   await q.click('#regions-list .region-head:has-text("hilus")'); await sleep(300); await draw(150, 150); const second = await last(); await q.screenshot({ path: path.join(SHOTS, 'annotate_label_sets.png') });
   check('a label of one\'s own stays the label in another label set, with a class of that set', first.slice(0, 3).join() === 'hilus,regions,5' && other[0] === 'tissue' && second.slice(0, 3).join() === 'hilus,tissue,4', JSON.stringify([first, other, second])); check('and it keeps its color', first[3] === second[3], `${first[3]} ${second[3]}`);
@@ -226,4 +227,4 @@ await p.click('#hw-rail button[data-tool="polygon"]'); await p.mouse.move(...at(
   }
   await ctx.close();
 }
-await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : `all passed (${wide && wide.planes} planes at the first zoom)`); process.exit(fails ? 1 : 0);
+check('no policy violations, and no request to the live DANDI API', csp.ok(), csp.summary()); await browser.close(); srv.kill(); console.log(fails ? `${fails} failed` : `all passed (${wide && wide.planes} planes at the first zoom)`); process.exit(fails ? 1 : 0);

@@ -3,14 +3,14 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { ctl } from './controls.mjs';
-import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
+import { watchCsp } from './csp_watch.mjs';   // and with it the answers of other services from a record (#414)
 const PORT = +(process.env.PORT || 8467), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail !== '' ? ' | ' + String(detail).slice(0, 500) : '')); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-recordedLists(browser);
+const csp = watchCsp(browser);
 const SIZES = [['1728x1000', 1728, 1000, false], ['1440x790', 1440, 790, false], ['1194x834', 1194, 834, true], ['834x1194', 834, 1194, true]];
 /** what does not fit its box, and what lies outside the window or under something else */
 const problems = (p) => p.evaluate(() => {
@@ -109,4 +109,4 @@ for (const [size, width, height, touch] of SIZES) {
   await p.waitForFunction(() => { const h = window.__shell && window.__modes && window.__shell.hook(); if (!(h && h.ready && h.trace)) return false; const t = document.getElementById('trace-tool'); t.value = 'polygon'; t.dispatchEvent(new Event('change')); return true; }, null, { timeout: 120000, polling: 'raf' });
   await sleep(1500); const tool = await p.evaluate(() => { const o = window.__shell.hook().trace.options(); return [o.on, o.tool].join(' '); }); check('a tool picked as soon as the viewer is there stays', tool === 'true polygon', tool); await ctx.close();
 }
-console.log(fails ? `${fails} FAILED` : 'ALL PASS'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
+check('no policy violations, and no request to the live DANDI API', csp.ok(), csp.summary()); console.log(fails ? `${fails} FAILED` : 'ALL PASS'); await browser.close(); srv.kill(); process.exit(fails ? 1 : 0);
