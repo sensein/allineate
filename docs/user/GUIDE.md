@@ -252,6 +252,13 @@ For some dandisets the site knows the sections, their stains and their order, su
 Their list has only these images; **Show the other images too** adds the rest, such as maps made from them. A position marked
 "assumed" was not measured.
 
+In **Open**, choose two or more images under the dataset cards or in the file list, then choose **Gallery**.
+The gallery follows the dataset order on cards and your current sort order in a file list. You can mix stains.
+Choose 4, 9, 16 or 25 images per page and use **Previous** and **Next** to browse.
+Each panel has its own zoom. Volumes open on their middle plane. The panels do not imply anatomical alignment.
+**Auto per image** starts with the Display preference and adjusts each image independently.
+Turn it off for the original display. Click an image name to open it or **Close** to return to your selection.
+
 ### Open images on your computer
 
 **Open**, then **From this computer**, reads images on your computer. The files stay there: nothing is uploaded. TIFF, PNG, and JPEG open.

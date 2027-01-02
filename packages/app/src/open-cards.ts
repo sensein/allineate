@@ -1,5 +1,7 @@
 // The first part of "Open an image" (#654): the datasets of the site as pictures, then a card for each sample of the chosen one. All of it
 // comes from the lists that Explore and the front page read (datasets/collections, packages/app/site/catalog.json): a new dataset needs no code here.
+import { showGallery } from './compare/gallery.js';
+import type { OpenImage } from '@allineate/readers';
 import { picture } from './front/cards.js';
 import { readFeatured, type Dataset as Card } from './front/featured.js';
 import { dandisetOf, parseEntries, parseIndex, type Dataset } from './entries.js';
@@ -83,6 +85,7 @@ export function alongTheCut(samples: readonly Sample[]): Sample[] {
 export function installCards(o: {
   base: string;
   open: Openers;
+  preview(asset: SpecAsset, signal: AbortSignal): Promise<OpenImage>;
   tell(text: string, bad?: boolean): void;
   /** the image on screen goes: the dialog closes */
   opening(): void;
@@ -158,6 +161,21 @@ export function installCards(o: {
   const ticked = () => ticks.filter((t) => t.box.checked);
   const several = waysBar({
     id: 'od-cards',
+    gallery: () =>
+      showGallery(
+        ticked().map(({ x, name, alone }) => {
+          const e = x.entry!;
+          return {
+            sample: name,
+            image: e.path,
+            open: alone,
+            load: async (signal) => {
+              if (!('assets' in e.open)) throw new Error('No image asset');
+              return o.preview(e.open.assets[0]!, signal);
+            },
+          };
+        }),
+      ),
     open: (how) => {
       const l = ticked();
       void (l.length === 1 ? l[0]!.alone() : openSeveral(l, how));
