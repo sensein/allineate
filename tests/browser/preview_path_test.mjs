@@ -15,6 +15,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { placed } from './placed.mjs';
 import { ctl, runNamed } from './controls.mjs';   // the page is the modes UI (#176): controls set as it sets them
+import { ROWS } from './manifest_stub.mjs';
 
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8431);
 if (!ROOT || !fs.existsSync(path.join(ROOT, 'index.html'))) { console.error('set SITE to an assembled site (scripts/assemble_pages.sh)'); process.exit(2); }
@@ -87,8 +88,8 @@ const pickSlab = async () => {   // a stitched slab of another sample than the d
   const before = await page.evaluate(() => document.getElementById('sample').value);
   const next = await page.evaluate((b) => [...document.getElementById('sample').options].map((o) => o.value).find((v) => v !== b), before);
   const want = next || before;
-  const strips = await page.evaluate(async (s) => (await (await fetch('assets.json')).json())   // that sample's strips, in the stain and subject shown
-    .filter((a) => a.sample === s && a.stain === document.getElementById('stain').value && a.sub === document.getElementById('sub').value).map((a) => a.zarr), want);
+  const strips = await page.evaluate(([s, rows]) => rows   // that sample's strips, in the stain and subject shown
+    .filter((a) => a.sample === s && a.stain === document.getElementById('stain').value && a.sub === document.getElementById('sub').value).map((a) => a.zarr), [want, ROWS]);
   // One open at a time: the page opens on the whole slab, and setting the view again would start a second open (of the sample
   // before) racing the sample's own, so that a frame the checks below had passed on could be replaced while they ran.
   if (await page.evaluate(() => document.getElementById('mode').value) !== 'slab') await ctl(page, '#mode', 'slab');

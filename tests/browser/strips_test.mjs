@@ -7,6 +7,7 @@ import { writeProject } from '../../packages/app/site/project.js';
 import { tinyModels } from './tiny_model.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { ctl, runNamed, toAnnotate } from './controls.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const PORT = +(process.env.PORT || 8461), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -87,7 +88,7 @@ const ui0 = { mode: 'slab', sub: 'MITU01', stain: 'NN', sample: '110', session: 
 const shown = (q) => q.evaluate(() => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('+').length) : []; });
 const upWith = async (q, n) => { for (let i = 0; i < 240; i++) { if ((await shown(q).catch(() => [])).includes(n)) break; await q.waitForTimeout(500); } return shown(q); };
 {
-  const assets = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8'));
+  const assets = ROWS;
   const { bytes } = await writeProject({ ng: oldView, ui: ui0, labels: [{ name: 'trace', text: oldFile }], assets, dandiset: '000108', app: { name: 'allineate', url: BASE } });
   const q = await open({ ...ui0, sample: '88', session: '20211112h12m13s25' }); q.on('dialog', (d) => d.accept());
   const said = await q.evaluate(async (b) => { await window.__project.load(new File([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], 'old.allineate.zip')); return window.__project.last; }, Buffer.from(bytes).toString('base64'));
@@ -113,7 +114,7 @@ check('88 NN: every strip is drawn', Object.keys(d).length > 8 && Object.values(
 const reads = new Map(); p.on('request', (q) => { const m = /\/zarr\/([0-9a-f-]{36})\/(\d+)\/\.zarray$/.exec(q.url()); let f = null; try { f = q.frame(); } catch { /* the service worker's */ } if (m && f === p.mainFrame()) reads.set(m[1], [...(reads.get(m[1]) || []), +m[2]].sort()); });
 const both = await p.evaluate(async () => { const c = await window.__shell.openSample({ sub: 'MITU01', sample: '88', stain: 'NN', session: '20211112h12m13s25', channels: ['YO'] }), slabs = () => { const h = window.__shell.hook(); return h && h.ready && h.core ? h.core.layerSourceUrls().filter((u) => /\/slab\//.test(u)).map((u) => u.split('/slab/')[1].split('~')[0].split('+').length) : []; }; for (let i = 0; i < 300 && slabs().length < 2; i++) await new Promise((q) => setTimeout(q, 200)); return { slabs: slabs(), c: !!c }; });
 check('... also of a stain added to it', both.slabs.length === 2 && both.slabs.every((n) => n === both.slabs[0]), JSON.stringify(both));
-const yo = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8')).filter((a) => a.sub === 'MITU01' && a.sample === '88' && a.session === '20211112h12m13s25' && a.stain === 'YO').map((a) => reads.get(a.zarr) || []);
+const yo = ROWS.filter((a) => a.sub === 'MITU01' && a.sample === '88' && a.session === '20211112h12m13s25' && a.stain === 'YO').map((a) => reads.get(a.zarr) || []);
 check('... whose layer is hidden: all its strips are looked up, each at the finest and the coarsest level only', yo.length === both.slabs[1] && yo.every((l) => l.length === 2 && l[0] === 0 && l[1] > 1), JSON.stringify(yo)); await p.close();
 
 // 64 NN: every strip is stated at a wrong place, so there is no other tissue to speak of

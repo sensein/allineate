@@ -94,7 +94,7 @@ describe('two datasets of the site in one dandiset', () => {
         expect(e.open.assets.map((a) => a.path)).toEqual([...files, ...beside].map((a) => a.path));
       }
     }
-    expect(n).toBe(1);
+    expect(n).toBe(2); // the slabs in the MRI, and the sections in the template
   });
 });
 

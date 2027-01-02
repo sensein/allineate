@@ -17,6 +17,7 @@ import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { freehand } from './controls.mjs';
 import { viewIn } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -72,7 +73,7 @@ const own = (page) => page.evaluate(() => window.__shell.hook().core.layers().ma
 const info = (page) => page.evaluate(() => window.__shell.hook().sets.info());
 const mode = (page, m) => page.evaluate((q) => window.__modes.setMode(q), m);
 const go = async (page, sample, stain = 'YO') => { await page.evaluate(([s, st]) => void window.__shell.openSample({ sub: 'MITU01', stain: st, sample: s, channels: [] }), [sample, stain]); await ready(page, sample); };
-const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'))), held = ['155', '156', '157'];   // held out: not opened here
+const assets = ROWS, held = ['155', '156', '157'];   // held out: not opened here
 const stainsAt = new Map(); for (const a of assets) if (a.sub === 'MITU01' && !held.includes(a.sample)) { const k = a.sample + '|' + a.session; stainsAt.set(k, (stainsAt.get(k) || new Set()).add(a.stain)); }
 const single = [...stainsAt].find(([k, v]) => v.size === 1 && v.has('YO') && ![...stainsAt.keys()].some((q) => q !== k && q.split('|')[0] === k.split('|')[0]))?.[0].split('|')[0];
 

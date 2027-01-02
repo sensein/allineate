@@ -14,6 +14,7 @@ node_modules
 /packages/app/site/comments.js
 /packages/app/site/core.js
 /packages/app/site/csp.js
+/packages/app/site/dandi-files.js
 /packages/app/site/front.js
 /packages/app/site/illumination.js
 /packages/app/site/image.js

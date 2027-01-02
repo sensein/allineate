@@ -91,7 +91,16 @@ export interface NgViewerLike {
     subsets?: Iterable<unknown>;
   };
   layerManager: { managedLayers: readonly ManagedLayerLike[]; layersChanged?: SignalLike };
-  mouseState: { active?: boolean; setActive(v: boolean): void; position: ArrayLike<number> };
+  mouseState: {
+    active?: boolean;
+    setActive(v: boolean): void;
+    /** where the pointer is, up to 6 pixels off: it goes to a thing that can be picked */
+    position: ArrayLike<number>;
+    /** where the pointer is */
+    unsnappedPosition?: ArrayLike<number>;
+    /** both follow the pointer a frame or more later; this brings them up to date, and says whether it is over the data */
+    updateUnconditionally?(): boolean;
+  };
   display: { panels: Iterable<PanelLike> };
   /** the live position and the view's display dimensions (put back after a layer-list restore) */
   navigationState?: {

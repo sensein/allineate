@@ -7,6 +7,7 @@ import { BEFORE, filledStrip, FIX, JOIN, listOf, STATED, strip, TRUE } from './s
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr } from './zarr_stores.mjs';
 import { watchCsp } from './csp_watch.mjs';
+import { manifestOf, ROWS, stubManifest } from './manifest_stub.mjs';
 const PORT = +(process.env.PORT || 8467), SITE = process.env.SITE, SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -14,7 +15,7 @@ const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + String(detail).slice(0, 400) : '')); };
 
 const AT = { sub: 'MITU01', session: '20211012h17m50s50', sample: '10', stain: 'NN' }, CORS = { 'access-control-allow-origin': '*' };
-const others = JSON.parse(fs.readFileSync(path.join(SITE, 'assets.json'), 'utf8')).filter((a) => a.sub !== AT.sub || a.sample !== AT.sample), joins = JSON.parse(fs.readFileSync(path.join(SITE, 'joins.json'), 'utf8'));
+const others = JSON.parse(JSON.stringify(ROWS)).filter((a) => a.sub !== AT.sub || a.sample !== AT.sample), joins = JSON.parse(fs.readFileSync(path.join(SITE, 'joins.json'), 'utf8'));
 const id = (form, i) => `0000000${['old', 'new', 'filled', 'moved'].indexOf(form)}-0000-4000-8000-00000000000${i}`, stores = new Map([[id('filled', 1), filledStrip(1, id('old', 1))], [id('moved', 1), strip('new', 1, id('old', 1), { fix: { ...FIX[1], shift: FIX[1].shift.map((v, a) => v + (a === 2 ? -100 : 0)) } })], ...['old', 'new'].flatMap((f) => [0, 1, 2].map((i) => [id(f, i), strip(f, i, id('old', i))]))]);
 // the published labels of the slabs: one store, which names a slab by subject, sample, and session. One region, at x = 540 to 700 um and y = 1400 to 1600 um: about 340 to 500 and 900 to 1100 um from the zero point of the slab
 const LABELS = { path: 'derivatives/labels/sub-MITU01/micr/sub-MITU01_sample-hemisphere_desc-labels_SPIM.ome.zarr', asset_id: '00000016-0000-4000-8000-0000000000aa', zarr: '00000016-0000-4000-8000-0000000000bb', blob: null, size: 1000, modified: '2026-01-02T00:00:00Z' };
@@ -29,7 +30,6 @@ async function open(forms, ui = {}, on = {}) {
   const rows = [...others, ...forms.map((f, i) => ({ zarr: id(f, i), ...AT, chunk: i + 1 }))];
   await ctx.route((u) => u.hostname !== '127.0.0.1', (r) => r.abort());
   await stubDandiApi(ctx, (r) => { const u = new URL(r.request().url()), hit = (u.searchParams.get('glob') || '').includes('desc-labels'); return r.fulfill({ contentType: 'application/json', headers: CORS, body: JSON.stringify({ count: +hit, next: null, results: hit ? [LABELS] : [] }) }); });
-  await ctx.route('**/assets.json', (r) => r.fulfill({ json: rows }));
   await ctx.route('**/joins.json', (r) => r.fulfill({ json: { ...joins, slabs: { [`${AT.sub}/${AT.session}/${AT.sample}`]: JOIN } } }));
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', (r) => {
     const u = new URL(r.request().url()), [, k, file] = /^\/(?:zarr\/([^/]+)\/(.*))?$/.exec(u.pathname) || [];
@@ -39,6 +39,7 @@ async function open(forms, ui = {}, on = {}) {
     const [from, to] = range[1] ? [+range[1], range[2] ? Math.min(+range[2] + 1, b.length) : b.length] : [b.length - +range[2], b.length];
     return r.fulfill({ status: 206, headers: { ...CORS, 'access-control-expose-headers': 'content-range', 'content-range': `bytes ${from}-${to - 1}/${b.length}` }, body: Buffer.from(b.subarray(from, to)) });
   });
+  await stubManifest(ctx, { '000108': manifestOf(rows) });   // after the route of the storage: the one added last wins
   const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(e.message));
   const { zarr, ...rest } = ui;
   await p.goto(on.link || `http://127.0.0.1:${PORT}/index.html#s=` + encodeURIComponent(JSON.stringify({ v: 1, ui: { mode: 'slab', even: true, ...AT, ...(zarr ? { mode: 'strip', zarr, strip: zarr } : {}), ...rest } })));

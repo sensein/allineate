@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { ngState, ngStateVirtual } from '../../packages/app/site/ng-state.js';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8411);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -14,7 +15,7 @@ const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?
   r.writeHead(200, { 'content-type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f)); }).listen(PORT);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--enable-unsafe-webgpu', '--enable-features=Vulkan,UnsafeWebGPU', '--disable-vulkan-surface', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--use-angle=swiftshader'] });
 const csp = watchCsp(browser);                                            // the site runs under its own policy (issue #71)
-const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
+const assets = ROWS;
 const demos = JSON.parse(fs.readFileSync(path.join(ROOT, 'py/demos/index.json'), 'utf8'));
 const stains = (process.env.STAINS || 'YO,NN,LEC').split(','), PS = (process.env.PS || '150,8,1.2').split(',').map(Number);
 const pickAsset = (st) => { const rows = assets.filter((a) => a.stain === st && a.sub === 'MITU01'), s0 = rows[0].sample, ses = rows.filter((a) => a.sample === s0)[0].session; const grp = rows.filter((a) => a.sample === s0 && a.session === ses).sort((a, b) => a.chunk - b.chunk); return grp[Math.floor(grp.length / 2)]; };

@@ -6,8 +6,8 @@ export interface Known {
   examples: { name: string; open: string }[];
   /** by asset id: um per pixel of the image as it is stored (across, down), and which text says how that is known */
   pixels: Map<string, { um: [number, number]; how: string }>;
-  /** files of a dandiset that lie in one space, where the files beside them say so and they themselves do not */
-  spaces: { name: string; title?: string; files: Set<string> }[];
+  /** files of a dandiset that lie in one space, where the files beside them say so and they themselves do not; `note`: what a person should know of it */
+  spaces: { name: string; title?: string; note?: string; files: Set<string> }[];
 }
 export const NOTHING_KNOWN: Known = { examples: [], pixels: new Map(), spaces: [] };
 
@@ -32,6 +32,7 @@ export function readKnown(x: unknown): Known {
             {
               name: s.name.slice(0, 80),
               ...(typeof s.title === 'string' ? { title: s.title.slice(0, 80) } : {}),
+              ...(typeof s.note === 'string' ? { note: s.note.slice(0, 200) } : {}),
               files: new Set(s.files.map((f) => `${s.dandiset as string}/${f}`)),
             },
           ]
@@ -52,7 +53,7 @@ export function inKnownSpace<V extends Pick<VolumeInfo, 'files' | 'beside' | 'ti
   return {
     ...v,
     beside,
-    notes: v.notes.map((t) => (t === old ? now : t)),
+    notes: [...v.notes.map((t) => (t === old ? now : t)), ...(mine.note ? [mine.note] : [])],
     ...(mine.title && v.beside!.every((b) => of(b.file) === mine) ? { title: mine.title } : {}),
   };
 }

@@ -4,6 +4,8 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { manifestOf, stubManifest } from './manifest_stub.mjs';
+import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr, serveZarrs } from './zarr_stores.mjs';
 const PORT = +(process.env.PORT || 8497), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), SITE = process.env.SITE;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), SITE, String(PORT)]);
@@ -27,7 +29,7 @@ async function open(maxTiles) {
   await serveZarrs(ctx, new Map([[ID, store]]));
   await ctx.route(/dandiarchive\.s3\.amazonaws\.com\/\?/, (r) => { const q = new URL(r.request().url()).searchParams, keys = [...store.keys()].map((k) => `zarr/${ID}/${k}`).filter((k) => k.startsWith(q.get('prefix')) && k > (q.get('start-after') || '')).sort();
     return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/xml', body: `<ListBucketResult><KeyCount>${keys.length}</KeyCount><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>` }); });
-  await ctx.route('**/assets.json', (r) => r.fulfill({ json: [strip] })); await ctx.route('**/models/registry.json', (r) => r.fulfill({ json: registry }));
+  await stubDandiApi(ctx); await stubManifest(ctx, { '000108': manifestOf([strip]) }); await ctx.route('**/models/registry.json', (r) => r.fulfill({ json: registry }));
   await ctx.route('**/tiny3d.onnx', (r) => r.fulfill({ path: path.join(HERE, '../../packages/runtime/test/fixtures/tiny3d.onnx') }));
   let limited = false; await ctx.route('**/runtime.js', async (r) => { const res = await r.fetch(), was = await res.text(), now = was.replace(/maxTiles: 400\b/, `maxTiles: ${maxTiles}`); limited ||= now !== was || maxTiles === 400; return r.fulfill({ response: res, body: now }); });
   await p.goto(`http://127.0.0.1:${PORT}/index.html#s=${encodeURIComponent(JSON.stringify(link))}`); const ok = await until(p, () => { const h = window.__modes && window.__shell.hook(); return !!(h && h.ready && h.core && h.core.layerSourceUrls().length); }, 90000);

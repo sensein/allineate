@@ -26,6 +26,19 @@
     "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-YO_space-individual_desc-stacked_SPIM.ome.zarr",
     "derivatives/allineate/sub-MITU01/micr/sub-MITU01_sample-hemisphere_stain-LEC_space-individual_desc-stacked_SPIM.ome.zarr"
    ]
+  },
+  {
+   "name": "LINC macaque template",
+   "title": "001762: sections in the template",
+   "note": "Each section is flat, and was placed in the template of another brain by software. Nobody has checked it. Bright field covers dark field: both show the same sections.",
+   "dandiset": "001762",
+   "how": "SpatialReference in the side files of the stacked volumes names the template",
+   "files": [
+    "derivatives/allineate/template/template_res-250um_desc-MSME_T2w.ome.zarr",
+    "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-FS_space-LINC_desc-stacked_BF.ome.zarr",
+    "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-FS_space-LINC_desc-stacked_DF.ome.zarr",
+    "derivatives/allineate/sub-MR243/micr/sub-MR243_stain-nissl_space-LINC_desc-stacked_BF.ome.zarr"
+   ]
   }
  ],
  "pixel_sizes": [

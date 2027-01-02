@@ -122,7 +122,7 @@ come from a record, `tests/browser/archive_lists.json`: `watchCsp` sees to it, a
 
 ## Shards
 
-Issue #182. CI runs the tests in twelve parallel jobs, `End-to-end shard <k>/12` (job `e2e_shards`, a matrix). Each shard
+Issue #182. CI runs the tests in 24 parallel jobs, `End-to-end shard <k>/24` (job `e2e_shards`, a matrix). Each shard
 downloads the build job's site artifact, installs Playwright (about 20 s) and runs the test steps whose
 `if: matrix.shard == <k>` names it. `ci.yml` is the only list of them, and this prints it:
 
@@ -135,7 +135,10 @@ The job page of a run shows how long each step took. The longest shard sets the 
 `fail-fast` is off, so every shard reports and one run shows every failing test. Screenshots are uploaded per shard
 (`e2e-screenshots-<k>`). The job `e2e`, `End-to-end (Playwright, software WebGPU)`, sums the shards up under the old
 check name. It fails if any shard failed, was cancelled or did not run. `tests/test_ci_workflows.py` checks that every
-CI test is in exactly one shard and that every shard has tests. When a shard grows past the others, move a test.
+CI test is in exactly one shard and that every shard has tests. The tests were
+spread by their mean time over five runs in December 2026, about 11 minutes for each shard. A shard that takes 16 minutes or more
+says so in a warning on the run; if that happens again, move a test. The weekly run against the newest Neuroglancer
+(`upstream.yml`) uses the same shards.
 
 ### When they are skipped
 

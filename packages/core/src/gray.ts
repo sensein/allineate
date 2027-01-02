@@ -3,6 +3,7 @@
 // images (color.ts): labels, exports and what a model reads take the stored values. At its defaults a channel looks as with a plain shader
 // that maps the values between the two points to black and white. The settings are the shader controls of the image layer, so links and
 // project files carry them; Neuroglancer keeps the two points as `range` and the ends of our sliders as `window` of one control. Pure.
+import { SEE_THROUGH } from './lightness.js';
 import type { DataType } from './volumes.js';
 
 export interface GrayDisplay {
@@ -80,7 +81,7 @@ export function grayShader(channels: number, hollow = false): string {
     '  return lut ? clamp(vec3(3.0 * u, 3.0 * u - 1.0, 3.0 * u - 2.0), 0.0, 1.0) : rgb * u;',
     '}',
     'void main() {',
-    ...(hollow && n === 1 ? ['  if (float(toRaw(getDataValue())) == 0.0) discard;'] : []),
+    ...(hollow && n === 1 ? [`  if (float(toRaw(getDataValue())) == 0.0) ${SEE_THROUGH}`] : []),
     ...(n > 1
       ? [
           '  vec3 v = vec3(0.0);',

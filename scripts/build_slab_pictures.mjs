@@ -3,7 +3,8 @@
 // datasets/collections/000108/slabs/<subject>_<sample>_<stain>.webp, and slabs.json, the list of them. They are made by the page's own worker
 // (packages/readers/src/slab-picture.ts) from the coarsest level of each slab. Held-out samples get none. What is there is kept: delete a
 // file to make it anew. A slab without one gets its picture from the archive once an image is open.
-//   NODE_DEPS=<folder of node_modules>/ CHROME=<browser> node scripts/build_slab_pictures.mjs [how many at a time]
+//   python3 scripts/build_asset_index.py strips.json
+//   STRIPS=strips.json NODE_DEPS=<folder of node_modules>/ CHROME=<browser> node scripts/build_slab_pictures.mjs [how many at a time]
 import fs from 'node:fs';
 import { Buffer } from 'node:buffer';
 import http from 'node:http';
@@ -18,7 +19,8 @@ const heldOut = (s) => s.sub === 'SChmi53' || (s.sub === 'MITU01' && /^15[567]$/
 const WIDTH = 240;
 
 const read = (f) => JSON.parse(fs.readFileSync(path.join(root, f), 'utf8'));
-const assets = read('assets.json');
+if (!process.env.STRIPS) throw new Error('STRIPS: the list of strips that scripts/build_asset_index.py writes');
+const assets = JSON.parse(fs.readFileSync(process.env.STRIPS, 'utf8'));
 const jobs = read('catalog.json')
   .slabs.filter((s) => !heldOut(s))
   .map((s) => ({

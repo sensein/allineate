@@ -8,10 +8,11 @@ import fs from 'fs'; import path from 'path'; import { spawn } from 'child_proce
 import { listOf, recordedFiles } from './archive_lists.mjs';
 import { watchCsp } from './csp_watch.mjs';
 import { textIn } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const PORT = +(process.env.PORT || 8439), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
-const BASE = `http://127.0.0.1:${PORT}/`, assets = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8'));
+const BASE = `http://127.0.0.1:${PORT}/`, assets = ROWS;
 const NN = assets.filter((a) => a.sub === 'MITU01h3' && a.sample === '4' && a.stain === 'NN').sort((a, b) => a.chunk - b.chunk);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser);
