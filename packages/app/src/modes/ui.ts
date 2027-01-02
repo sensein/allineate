@@ -576,6 +576,7 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
   });
   const listSplit = h('div', { className: 'hw-list-split', role: 'group', 'aria-label': 'Width of the left panel' }, listLess, listMore);
   app.append(listSplit, explore.browse, explore.view);
+  document.querySelector('main')!.append(explore.gallery);
   let listWidth: ListWidth = 'list';
   const LIST_TEXT: Record<ListWidth, string> = { list: 'Show the full panel', thumbs: 'Show thumbnails only', closed: 'Close the panel' };
   function applyListWidth() {
@@ -2548,6 +2549,8 @@ export async function installModes(o: InstallOptions): Promise<ModesApi> {
     const typing = isTextField(e.target) || (e.target as HTMLElement).tagName === 'SELECT'; // a box or a color keeps the focus after a click
     if (e.ctrlKey || e.metaKey || e.altKey || typing || document.querySelector('dialog[open]')) return;
     const k = e.key.toLowerCase();
+    // the gallery lies over the image: its keys are not for the viewer, only the panel's width is
+    if (explore.galleryShown && k !== 't') return;
     let used = false;
     if (session.mode !== 'annotate' && !structures.open && stepKey(e.key)) {
       used = true;

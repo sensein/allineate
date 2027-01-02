@@ -53,6 +53,9 @@ import { h } from './dom.js';
 import { rowsOf, type Row } from './places.js';
 import { arrange, gapsOf, headingsOf, offeredFor, runningOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
 import { arrangedBy } from '../arranged-by.js';
+import { gallery, type GalleryItem } from '../gallery/gallery.js';
+import { canJoin, type Openers } from '../open-cards.js';
+import { isZarrPath, waysBar, type How } from '../open-several.js';
 import { tellApart } from '../compare/together.js';
 import { siteFiles } from '@legacy/dandi-files.js';
 import { dandisetOf, isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
@@ -78,6 +81,8 @@ export interface OpenedSample {
   };
 }
 export interface ExploreShell {
+  /** several images together, as "Open" does it (#703) */
+  openers?: Openers;
   /** one more view with another slab, beside the one on screen (#306) */
   showBeside?(role: string): void;
   openSample?(o: {
@@ -130,6 +135,10 @@ export type ExploreState = 'browse' | 'view';
 export type OtherSlab = { sub: string; sample: string; stain: string; session: string; skip: string[] } | { no: string };
 export interface ExploreApi {
   browse: HTMLElement;
+  /** the images of the list as a matrix (#703); the page lays it over the viewer */
+  gallery: HTMLElement;
+  /** the gallery is on screen */
+  readonly galleryShown: boolean;
   view: HTMLElement;
   /** where the viewing layout holds the panel with the settings of the image; the page moves it in */
   /** what the page says about the slab: strips without data, how sure its place is */
@@ -220,7 +229,18 @@ const turn = new PictureTurn();
 let look: ReturnType<typeof setTimeout> | undefined;
 let running = 0;
 /** `from`: when a job that failed for lack of memory may run again */
-const queue: { key: string; run: () => Promise<void>; from?: number }[] = [];
+const queue: { key: string; run: () => Promise<void>; drop: () => void; from?: number }[] = [];
+/** who waits for a thumbnail: a card of the list (null), or a tile of the gallery by its signal */
+const waiting = new Map<string, Set<AbortSignal | null>>();
+const wanted = (key: string): boolean => [...(waiting.get(key) ?? [null])].some((s) => !s?.aborted);
+/** a tile left the screen: what only it waited for is not made */
+function letGo(key: string): void {
+  if (wanted(key)) return;
+  const at = queue.findIndex((q) => q.key === key);
+  if (at < 0) return; // running: it finishes
+  thumbs.delete(key);
+  queue.splice(at, 1)[0]!.drop();
+}
 /** the slabs whose small picture comes with the site (scripts/build_slab_pictures.mjs), as `<subject>_<sample>_<stain>` */
 let withPicture = new Set<string>();
 const pictureName = (s: CatalogSlab): string => `${s.sub}_${s.sample}_${s.stain}`;
@@ -275,10 +295,12 @@ const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
   new Promise((resolve, reject) => {
     const job: (typeof queue)[number] = {
       key,
+      drop: () => reject(new Error('not wanted')),
       run: () =>
         f().then(resolve, (e: unknown) => {
           const ms = turn.tryLater(e, job);
           if (ms === null) return reject(e);
+          if (!wanted(key)) return reject(e);
           job.from = Date.now() + ms;
           queue.push(job);
         }),
@@ -306,9 +328,11 @@ async function gridOf(slab: CatalogSlab): Promise<number[]> {
   await s.init(true);
   return s.levels[0]!.shape;
 }
-function thumbnail(slab: CatalogSlab, card: HTMLElement): Promise<Thumb | null> {
+function thumbnail(slab: CatalogSlab, card: HTMLElement, signal: AbortSignal | null = null): Promise<Thumb | null> {
   const key = `${slab.sub}/${slab.sample}/${slab.stain}`;
   cardOf.set(key, card);
+  waiting.set(key, (waiting.get(key) ?? new Set()).add(signal));
+  signal?.addEventListener('abort', () => letGo(key), { once: true });
   const hit = kept.get<Thumb>('thumb:' + key);
   if (hit && typeof hit.url === 'string' && hit.url.startsWith('data:image/')) return Promise.resolve(hit);
   let p = thumbs.get(key);
@@ -463,9 +487,36 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     filterPanel.hidden = !filterPanel.hidden;
     filterButton.setAttribute('aria-expanded', String(!filterPanel.hidden));
   }
+  // ------------------------------------------------------------ list or gallery (#703); the choice holds while the page is open
+  let asGallery = false;
+  let galleryShown = false;
+  const asButton = (gal: boolean, text: string) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        id: gal ? 'hw-ex-as-gallery' : 'hw-ex-as-list',
+        'aria-pressed': String(!gal),
+        onclick: () => showAs(gal),
+      },
+      text,
+    );
+  const asList_ = asButton(false, 'List');
+  const asGallery_ = asButton(true, 'Gallery');
+  function showAs(gal: boolean) {
+    asGallery = gal;
+    asList_.setAttribute('aria-pressed', String(!gal));
+    asGallery_.setAttribute('aria-pressed', String(gal));
+    update();
+    // on a narrow screen the gallery stands above the list
+    if (gal) gal_.element.scrollIntoView({ block: 'nearest' });
+    else mark(true);
+  }
+
   const browse = h(
     'div',
     { className: 'hw-panel', id: 'hw-explore', dataset: { for: 'explore', area: 'left', explore: 'browse' } },
+    h('div', { className: 'hw-ex-as', role: 'group', 'aria-label': 'Show as' }, asList_, asGallery_),
     title,
     about,
     whole,
@@ -520,6 +571,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   let width: ListWidth = 'list';
   function show(s: ExploreState) {
     state = s;
+    if (s === 'view' && asGallery) showAs(false); // what was opened is to be seen
     document.body.dataset.hwExplore = s;
     d.onState(s);
     if (s === 'view') nameOpened();
@@ -536,7 +588,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   }
   /** the list is on screen: load the catalog (once) and let the thumbnails run; otherwise they wait */
   function update() {
-    const on = active && (width === 'thumbs' || (width === 'list' && state === 'browse'));
+    // a closed panel gives the gallery the whole width
+    const gal = asGallery && active && (width === 'closed' || (width === 'list' && state === 'browse'));
+    const on = gal || (active && (width === 'thumbs' || (width === 'list' && state === 'browse')));
+    if (gal !== galleryShown) {
+      galleryShown = gal;
+      gal_.element.hidden = !gal;
+      document.body.toggleAttribute('data-hw-gallery', gal);
+      if (gal) drawGallery();
+      else gal_.hide();
+    }
     setListShown(on);
     if (on) load();
   }
@@ -832,7 +893,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       }
       const own = pictureName(primary);
       if (withPicture.has(own)) {
-        const src = new URL(`${BUILT_IN.id}/slabs/${encodeURIComponent(own)}.webp`, collectionsUrl).href;
+        const src = sitePicture(primary);
         li.dataset.thumb = 'yes';
         const lost = () => {
           withPicture.delete(own);
@@ -938,6 +999,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     list.replaceChildren(...rows());
     marked = '';
     mark();
+    if (galleryShown) drawGallery();
   }
   interface Place {
     key: string;
@@ -982,8 +1044,28 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   /** the cards of the list from top to bottom */
   let cards: Shown[] = [];
   const COMPARE = { dataset: datasetOrder, subject: subjectOrder, contrast: stainOrder };
-  function rows(): Node[] {
+  /** the rows that the list is arranged from: one for a sample, or, under headings of stains, one for each of its images */
+  function rowsFor(stain: string | undefined) {
     const { slabs: ofSlabs, photos, photoSections } = rowsOf(samples, positions);
+    // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
+    const all = underStains()
+      ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
+      : stain === PHOTO
+        ? photos
+        : ofSlabs;
+    return { ofSlabs, photoSections, all };
+  }
+  /** what the heading of a group says */
+  function headingOf(g: Group<Row>): string {
+    const twice = g.key === 'subject' && new Set(samples.filter((x) => x.sub === g.value).map((x) => x.dataset)).size > 1;
+    if (twice) return `${g.value} (${nameOfSet(g.items[0]!.s.dataset)})`;
+    if (g.key === 'dataset' && g.value !== undefined) return nameOfSet(g.value);
+    if (g.value === undefined) return NO_REGION;
+    if (g.key === 'contrast' && STAIN_NOTES[g.value]) return `${g.value} (${STAIN_NOTES[g.value]})`;
+    return g.key === 'date' ? monthOf(g.value) : g.value;
+  }
+  function rows(): Node[] {
+    const { ofSlabs, photoSections, all } = rowsFor(filters.stain);
     // a gap is one in the tissue, not in what the filters leave: it shows where the section before it stands before it
     const along = (l: readonly Row[]) => {
       const sections = sectionsOf(l, COMPARE);
@@ -993,13 +1075,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       };
     };
     const [slabsAlong, photosAlong] = [along(ofSlabs), along(photoSections)];
-    // photos stand at their own places, and only where photos are asked for: the other lists follow the slabs
     const byStain = underStains();
-    const all = byStain
-      ? [...ofSlabs, ...photos.filter((x) => !ofSlabs.some((y) => y.id === x.id))]
-      : filters.stain === PHOTO
-        ? photos
-        : ofSlabs;
     const keep = new Set(shown);
     const kept = ofSlabs.filter((x) => keep.has(x.s));
     numbersAre = kept.length && kept.every((x) => x.slab.entry) ? 'Section' : BY_TEXT.section;
@@ -1028,23 +1104,11 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       const inner = g.groups.length ? g.groups.flatMap((x) => walk(x, depth + 1, st)) : leaf(g, st);
       if (!g.key) return inner;
       const n = new Set(g.items.map((x) => x.s)).size;
-      const twice = g.key === 'subject' && new Set(samples.filter((x) => x.sub === g.value).map((x) => x.dataset)).size > 1;
-      const name = twice
-        ? `${g.value} (${nameOfSet(g.items[0]!.s.dataset)})`
-        : g.key === 'dataset' && g.value !== undefined
-          ? nameOfSet(g.value)
-          : g.value === undefined
-            ? NO_REGION
-            : g.key === 'contrast' && STAIN_NOTES[g.value]
-              ? `${g.value} (${STAIN_NOTES[g.value]})`
-              : g.key === 'date'
-                ? monthOf(g.value)
-                : g.value;
       return [
         h(
           'li',
           { className: 'hw-ex-group', dataset: { depth: String(depth) } },
-          h('b', {}, name),
+          h('b', {}, headingOf(g)),
           h('span', { className: 'note' }, ` ${n} sample${n === 1 ? '' : 's'}`),
         ),
         ...inner,
@@ -1052,6 +1116,100 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     };
     return arrange(items, arrangement.by, COMPARE).flatMap((g) => walk(g, 0));
   }
+
+  // ------------------------------------------------------------ the gallery: one tile for each image, in the order of the list
+  interface Image {
+    s: Sample;
+    x: CatalogSlab;
+  }
+  const images = new Map<string, Image>();
+  const idOf = (s: Sample, x: CatalogSlab) => JSON.stringify([s.dataset, x.sub, x.sample, x.stain, x.entry?.path ?? '']);
+  function tilesOf(keep: ReadonlySet<Sample>, only: string | undefined): GalleryItem[] {
+    const byStain = underStains();
+    const items = rowsFor(only).all.filter((x) => keep.has(x.s) && (!byStain || !only || x.slab.stain === only));
+    const out = new Map<string, GalleryItem>();
+    const walk = (g: Group<Row>, path: string[], stain?: string): void => {
+      const st = g.key === 'contrast' ? g.value : stain;
+      const under = g.key ? [...path, headingOf(g)] : path;
+      if (g.groups.length) return g.groups.forEach((x) => walk(x, under, st));
+      for (const s of new Set(g.items.map((x) => x.s)))
+        for (const x of s.stains) {
+          if (byStain && st !== undefined ? x.stain !== st : only && x.stain !== only) continue;
+          const id = idOf(s, x);
+          if (!out.has(id)) out.set(id, tileOf(id, s, x, under.join(' · ')));
+        }
+    };
+    arrange(items, arrangement.by, COMPARE).forEach((g) => walk(g, []));
+    return [...out.values()];
+  }
+  function tileOf(id: string, s: Sample, x: CatalogSlab, group: string): GalleryItem {
+    images.set(id, { s, x });
+    const e = x.entry;
+    return {
+      id,
+      name: e?.name || nameOf(s),
+      caption: named(s, x),
+      group,
+      picture: (signal, tile) => pictureFor(x, signal, tile),
+      open: () => void openNow(s, x),
+      link: e && 'neuroglancer' in e.open ? { url: e.open.neuroglancer, title: e.open.why } : undefined,
+    };
+  }
+  const sitePicture = (x: CatalogSlab) => new URL(`${BUILT_IN.id}/slabs/${encodeURIComponent(pictureName(x))}.webp`, collectionsUrl).href;
+  /** the pictures of the list, as far as they can be had now */
+  function pictureFor(x: CatalogSlab, signal: AbortSignal, tile: HTMLElement): Promise<string | null> | string | null {
+    if (x.entry) return x.entry.thumb ? new URL(x.entry.thumb, collectionsUrl).href : null;
+    if (withPicture.has(pictureName(x))) return sitePicture(x);
+    const hit = kept.get<Thumb>(`thumb:${x.sub}/${x.sample}/${x.stain}`);
+    if (hit?.url.startsWith('data:image/')) return hit.url;
+    // nothing is read from the archive while no image is open, and the gallery does not wait for that
+    if (document.body.dataset.hwStart === '1') return null;
+    return thumbnail(x, tile, signal).then((t) => t?.url ?? null);
+  }
+
+  // what can be done with the chosen images
+  const ways = waysBar({ id: 'hw-ex-gal', open: (how) => openChosen(how) });
+  const away = h('a', { target: '_blank', rel: 'noopener noreferrer', hidden: true }, 'Opens in Neuroglancer ↗');
+  const alone = h('p', { className: 'note hw-ex-warn' });
+  const acts = h('div', { className: 'hw-gal-acts' }, ways.element, away, alone);
+  const gal_ = gallery({ id: 'hw-ex-gallery', word: { one: 'image', many: 'images' }, actions: acts });
+  gal_.element.hidden = true;
+  const chosenImages = (): Image[] => gal_.chosen().flatMap((i) => images.get(i.id) ?? []);
+  /** several chosen: those that can be open with others; one chosen: that one, if this page opens it */
+  const together = (l: readonly Image[]) => l.filter(({ x }) => (l.length > 1 ? canJoin(x) : canOpen(x)));
+  const describe = ({ s, x }: Image) => [x.entry?.name || nameOf(s), named(s, x)].filter(Boolean).join(', ');
+  gal_.onChange(() => {
+    const l = chosenImages();
+    const can = together(l);
+    ways.element.hidden = !can.length;
+    ways.show(
+      can.map((i) => ({
+        zarr: !!i.x.entry && isZarrPath(i.x.entry.path),
+        section: i.x.entry?.facts.section,
+        name: describe(i),
+      })),
+    );
+    const e = l.length === 1 ? l[0]!.x.entry : undefined;
+    away.hidden = !(e && 'neuroglancer' in e.open);
+    if (e && 'neuroglancer' in e.open) away.href = e.open.neuroglancer;
+    const rest = l.length > 1 ? l.filter((i) => !can.includes(i)) : [];
+    alone.hidden = !rest.length;
+    const named_ = rest.slice(0, 3).map(describe).join('; ') + (rest.length > 3 ? `; and ${rest.length - 3} more` : '');
+    alone.textContent = !rest.length
+      ? ''
+      : can.length
+        ? `${rest.length} of the chosen ${rest.length === 1 ? 'opens' : 'open'} alone and ${rest.length === 1 ? 'is' : 'are'} left out here: ${named_}.`
+        : `The chosen images open alone: choose one of them to open it.`;
+  });
+  function openChosen(how: How) {
+    const can = together(chosenImages());
+    if (can.length === 1) void openNow(can[0]!.s, can[0]!.x);
+    else if (can.length) void openSeveral(can, how);
+  }
+  function drawGallery() {
+    gal_.show(tilesOf(new Set(shown), filters.stain), tilesOf(new Set(samples), undefined));
+  }
+
   // ------------------------------------------------------------ next and previous
   // Steps go from the sample last asked for: the one on screen can be on its way, or it could not be shown. Several quick presses
   // move on at once and open only where they end. The stain stays the one the person chose, also past samples without it.
@@ -1300,6 +1458,41 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     }
     return n;
   }
+  /** the images of the gallery together, opened as "Open" opens them; the filters of the list stay */
+  async function openSeveral(l: readonly Image[], how: How) {
+    const openers = d.shell.openers;
+    if (!openers) return d.log('this page cannot open several images (an older shell)', 'error');
+    clearTimeout(timer);
+    stepping = 0;
+    const said_ = `Opening ${l.length} images…`;
+    tell(said_, true);
+    let n = 0;
+    try {
+      await openers.image({
+        dataset: l[0]!.s.dataset,
+        assets: l.flatMap(({ x }) => (x.entry && 'assets' in x.entry.open ? x.entry.open.assets : [])),
+        facts: l.map(({ x }) => x.entry!.facts),
+        how,
+        keep: true,
+        opening: () => {
+          n = ++openings;
+          failedAt = '';
+          asked = null;
+          tell('');
+          document.body.dataset.hwExploreOpening = '1';
+          forget();
+          show('view');
+        },
+      });
+      if (!n && said.textContent === said_) tell('');
+    } catch (err) {
+      const why = `These images could not be opened: ${err instanceof Error ? err.message : String(err)}`;
+      d.log(why, 'error');
+      tell(why);
+    } finally {
+      if (n && n === openings) delete document.body.dataset.hwExploreOpening;
+    }
+  }
   function stripsText(p: CatalogSlab): string {
     if (!openedPart) return String(p.strips);
     const { session, strip } = openedPart;
@@ -1379,14 +1572,15 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     if (state !== 'view') return;
     // another slab was chosen elsewhere (the pickers, a project file): what is written here is not about it any more
     const at = here();
-    if (opened && at && at.key !== opened.key) {
-      opened = null;
-      vMeta.replaceChildren();
-      vSide.replaceChildren();
-      vImages.replaceChildren();
-      vNote.hidden = true;
-      nameOpened();
-    }
+    if (opened && at && at.key !== opened.key) forget();
+  }
+  function forget() {
+    opened = null;
+    vMeta.replaceChildren();
+    vSide.replaceChildren();
+    vImages.replaceChildren();
+    vNote.hidden = true;
+    nameOpened();
   }
 
   // ------------------------------------------------------------ load
@@ -1502,6 +1696,10 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
 
   return {
     browse,
+    gallery: gal_.element,
+    get galleryShown() {
+      return galleryShown;
+    },
     view,
     noteSlot,
     infoSlot,
