@@ -5,6 +5,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 ## Next deploy
 
+### A gallery in Explore (issue #703)
+
+The list of Explore can be shown as a **Gallery**: a matrix of pictures, one for each image that the filters leave. Choose several by clicks,
+Shift-click, or a lasso, and open them together. A slab still opens alone. See [the guide](user/GUIDE.md#2-find-and-open-a-sample-explore).
+
 ### Align two images automatically (issue #654)
 
 **Align two images** lays one open image on another, for example two neighboring sections, whether they are on each other, one after the other, or
