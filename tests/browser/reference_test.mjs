@@ -10,13 +10,18 @@
 // - from a card with a saved view, what it does not show has Auto when a person puts it there;
 // - all sections in the template (stack-sections.json for the real ones): the bar names the section under the pointer, only in the series on screen; a click
 //   opens it beside the template at that point, and the button in the corner leads back to the same point;
+// - a person draws on the other image of the section, on the neighbor and on the template as on the open one: each shape has its image's own coordinates, is
+//   dashed in the other views, can be changed and undone, and comes back after a reload, from a link and from a project file; its labels also open on that image alone;
 // - a template that was replaced in the archive is not shown; on a narrow page the map does not cover the image.
 // Env: SITE, SHOT_DIR, PORT
+import fs from 'node:fs';
+import { readProject } from '../../packages/app/site/project.js';
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url'; import { gzipSync } from 'zlib';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { makeZarr } from './zarr_stores.mjs';
+import { filled } from './controls.mjs';
 import { viewIn } from './link.mjs';
 const PORT = +(process.env.PORT || 8479), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
@@ -34,7 +39,7 @@ const place = (y, dx = 0) => { const s = Math.hypot(1, 0.2), a = [[1, 0, 0], [0,
 const P = { s1: place(-2000), s1b: place(-2000, 100), s2: place(500), s3: place(3000), n1: place(-900) }, file = (s, k) => `sub-01_sample-${s}_stain-${k}.ome.zarr`;
 const FROM = [[1, 0, 0, 600], [0, 1, 0, 400], [0, 0, 1, 0]];   // BF lies 600 um to the right and 400 um down
 const row = (s, k, p, off) => ({ image: file(s, k), ...(s === 's1' || s === 's2' ? { name: k, ...(k === 'BF' ? { from_first_um: FROM } : {}) } : {}), ...(typeof p === 'string' ? { no: p } : { slab_from_mri_um: p.back, off_mm: off }) }), BOX = [[0, 6400], [0, 4800], [0, 0]];
-const PLACES = { piece: 'section', mri: { name: 'Made up', called: 'template', url: `nifti://${BLOB}`, bytes: TEMPLATE.length, axes: 'xyz', origin_um: Object.fromEntries(FIRST.map((v, i) => ['xyz'[i], 1000 * (v - MM / 2)])), range: [0, 14400], words: 'Template, not of this brain', error: 'one flat plane about {off} mm off', trust: 'Placed automatically, {off} mm.' },
+const PLACES = { piece: 'section', mri: { name: 'Made up', called: 'template', url: `nifti://${BLOB}`, bytes: TEMPLATE.length, axes: 'xyz', shape: [...N].reverse(), voxel_um: [1000 * MM, 1000 * MM, 1000 * MM], origin_um: Object.fromEntries(FIRST.map((v, i) => ['xyz'[i], 1000 * (v - MM / 2)])), range: [0, 14400], words: 'Template, not of this brain', error: 'one flat plane about {off} mm off', trust: 'Placed automatically, {off} mm.' },
   map: { axis: 'x', at_um: 500, text: 'A cut from back to front', order: 'ordered by sample number', doubt: 'order in question' },
   slabs: { s1: { order: 1, series: 'one', stains: { DF: row('s1', 'DF', P.s1, 0.6), BF: row('s1', 'BF', P.s1b, 0.6) }, box_um: BOX }, s2: { order: 3, series: 'one', stains: { DF: row('s2', 'DF', P.s2, 0.7), BF: row('s2', 'BF', P.s2, 0.7) }, box_um: BOX, doubt: 'has an order in question. It may be <b>s3</b>' }, s3: { order: 4, series: 'one', stains: { DF: row('s3', 'DF', P.s3, 0.8) }, box_um: BOX },
     s4: { order: 5, series: 'one', stains: { DF: row('s4', 'DF', 'it has no place in the template') } }, s5: { order: 6, series: 'one', stains: { DF: row('s5', 'DF', 'it was left out, because of a test') } }, n1: { order: 2, series: 'two', stains: { BF: row('n1', 'BF', P.n1, 0.5) }, box_um: BOX } } };
@@ -43,6 +48,11 @@ const RAW = 'raw/sub-01/micr/', L = []; for (const [s, k] of [['s1', 'DF'], ['s1
 /** instead of these: tissue on its ground, as dark field and bright field have it, for Auto on opening */
 let tissue = null; const lit = (ground, color) => makeZarr({ version: '0.6', axes: [{ name: 'c', type: 'channel' }, um('y'), um('x')], shape: [3, 480, 640], chunk: [3, 128, 128], scale: [1, 10, 10], place: [0, 0, 0], levels: 2, value: ([c, y, x]) => (((x - 320) / 250) ** 2 + ((y - 240) / 180) ** 2 < 1 ? color[c] : ground) + ((x * 7 + y * 3) >> 4) % 5 });
 const LIST = { v: 1, dataset: '001999', version: 'draft', entries: L.map(({ row: r }) => ({ id: r.asset_id, path: r.path, props: { subject: '01', sample: /sample-(\w+)_/.exec(r.path)[1] }, facts: { section: /sample-(\w+)_/.exec(r.path)[1] }, open: { assets: [{ asset: r.asset_id }] } })) };
+/** an image with 16 times finer pixels over the same ground: its levels 4 and 5 are the two of `o`, and the finer ones have no chunks (zeros) */
+let big = null; const huge = (o) => { const out = new Map(), json = (k) => JSON.parse(o.get(k)), put = (k, x) => out.set(k, Buffer.from(JSON.stringify(x))), root = json('zarr.json'), m = root.attributes.ome.multiscales[0], first = JSON.stringify(m.datasets[0]);
+  for (const [k, v] of o) if (/^[01]\/c\//.test(k)) out.set(`${+k[0] + 4}${k.slice(1)}`, v);
+  m.datasets = [0, 1, 2, 3, 4, 5].map((l) => { const d = JSON.parse(first), [c, t] = d.coordinateTransformations[0].transformations, sp = 0.625 * 2 ** l; d.path = d.coordinateTransformations[0].input.path = String(l); c.scale = [1, sp, sp]; t.translation = [0, (sp - 0.625) / 2, (sp - 0.625) / 2];
+    put(`${l}/zarr.json`, { ...json(`${l < 4 ? 0 : l - 4}/zarr.json`), shape: [3, 7680 >> l, 10240 >> l] }); return d; }); put('zarr.json', root); return out; };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }; let asked = [], replaced = false, down = false, stackView = null, entries = []; const STACK_ROW = (...on) => ['Template (MRI)', 'DF (dark field)', 'BF (bright field)'].map((t, i) => `${t} ${!!on[i]}`).join();
 // ---- all sections in the template: it as an OME-Zarr, and a volume of each series.
 const [Y0, Y1, Y2] = [-2000, 3000, -900], MIDDLES = FIRST.map((v) => 1000 * v), full = (value) => makeZarr({ version: '0.6', dtype: 'uint16', axes: ['z', 'y', 'x'].map(um), shape: [...N].reverse(), chunk: [10, 15, 12], scale: [500, 500, 500], place: [...MIDDLES].reverse(), value }), STACK = ['raw2/template.ome.zarr', 'raw2/all_stain-DF.ome.zarr', 'raw2/all_stain-BF.ome.zarr'];
@@ -51,7 +61,7 @@ const lies = (p, stain) => ({ stains: [stain], mri_to_slab_um: p.back, box_um: [
 const inStack = (p, at) => p.to(at).map((c, i) => (c - MIDDLES[i]) / 500 + 0.5);
 async function archive(ctx) {
   const json = (r, v, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(v) });
-  await ctx.route('**/collections/index.json', async (r) => { const j = await r.fetch().then((q) => q.json()).catch((e) => { if (/disposed|closed/.test(e.message)) return null; throw e; }); if (!j) return;   /* its page was closed meanwhile: nobody waits for it */ if (stackView) j.datasets.push({ id: '001999-all', name: 'All sections', entries: '001999-all.json', license: 'CC-BY-4.0', citation: 'x', features: { slabs: { file: 'stack-made.json' } }, front: { hidden: true, view: stackView } }); j.datasets.push({ id: '001999', name: 'Made up', contrasts: [{ id: 'BF', meaning: 'bright field' }, { id: 'DF', meaning: 'dark field' }], entries: '001999.json', license: 'CC-BY-4.0', citation: 'x', features: { reference: { name: 'Template', piece: 'section', images: 'raw/', places: { file: 'made-places.json' } } }, front: { hidden: 'a test' } }); j.datasets.push({ ...j.datasets.at(-1), id: '001998', features: { reference: { name: 'Atlas', piece: 'section', images: 'raw/', places: { file: 'other-places.json' } } } }); return json(r, j); });
+  await ctx.route('**/collections/index.json', async (r) => { const j = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'collections', 'index.json'), 'utf8')); if (stackView) j.datasets.push({ id: '001999-all', name: 'All sections', entries: '001999-all.json', license: 'CC-BY-4.0', citation: 'x', features: { slabs: { file: 'stack-made.json' } }, front: { hidden: true, view: stackView } }); j.datasets.push({ id: '001999', name: 'Made up', contrasts: [{ id: 'BF', meaning: 'bright field' }, { id: 'DF', meaning: 'dark field' }], entries: '001999.json', license: 'CC-BY-4.0', citation: 'x', features: { reference: { name: 'Template', piece: 'section', images: 'raw/', places: { file: 'made-places.json' } } }, front: { hidden: 'a test' } }); j.datasets.push({ ...j.datasets.at(-1), id: '001998', features: { reference: { name: 'Atlas', piece: 'section', images: 'raw/', places: { file: 'other-places.json' } } } }); return json(r, j); });
   await ctx.route('**/stack-made.json', (r) => json(r, ALL)); await ctx.route('**/collections/001999-all.json', (r) => json(r, { v: 1, dataset: '001999-all', version: 'draft', entries }));
   await ctx.route('**/collections/001999.json', (r) => json(r, LIST)); await ctx.route('**/made-places.json', (r) => { asked.push('places'); return down ? r.fulfill({ status: 503, body: '' }) : json(r, PLACES); }); await ctx.route('**/other-places.json', (r) => json(r, PLACES));
   await ctx.route('**/piece-map.js', (r) => { asked.push('map'); return r.continue(); });
@@ -66,7 +76,7 @@ async function archive(ctx) {
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', async (r) => {
     if (r.request().url().includes('/dandisets/')) return r.fallback();   // the manifest (manifest_stub.mjs)
     const u = r.request().url(), z = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(u).pathname), method = r.request().method(); if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
-    let b = null; if (u === BLOB) { asked.push(`template ${method}`); b = replaced ? TEMPLATE.subarray(9) : TEMPLATE; } else if (z) { const f = L.find(({ row: q }) => q.zarr === z[1]); b = f && (tissue ? tissue[/_stain-(\w+)/.exec(f.row.path)[1]] : f.o).get(z[2]); } else return r.fallback();
+    let b = null; if (u === BLOB) { asked.push(`template ${method}`); b = replaced ? TEMPLATE.subarray(9) : TEMPLATE; } else if (z) { const f = L.find(({ row: q }) => q.zarr === z[1]); b = f && (big?.[z[1]] || (tissue ? tissue[/_stain-(\w+)/.exec(f.row.path)[1]] : f.o)).get(z[2]); } else return r.fallback();
     if (!b) return r.fulfill({ status: 404, headers: cors, body: '' }); if (method === 'HEAD') return r.fulfill({ status: 200, headers: { ...cors, 'content-length': String(b.length) } });
     const part = /^bytes=(\d+)-(\d*)$/.exec(r.request().headers().range || ''), tail = /^bytes=-(\d+)$/.exec(r.request().headers().range || ''); if (!part && !tail) return r.fulfill({ status: 200, headers: cors, body: b });
     const from = tail ? Math.max(0, b.length - +tail[1]) : +part[1], to = tail || !part[2] ? b.length : Math.min(b.length, +part[2] + 1); return r.fulfill({ status: 206, headers: { ...cors, 'content-range': `bytes ${from}-${to - 1}/${b.length}` }, body: b.subarray(from, to) });
@@ -184,6 +194,153 @@ try {
     await X.waitForFunction(() => /^Open section/.test(document.querySelector('#hw-stackchip button')?.textContent || '') || /at the cross/.test(document.getElementById('hw-stackchip')?.textContent || ''), null, { timeout: 30000 }).catch(() => 0); await X.evaluate(([x, y, z]) => window.__shell.hook().core.moveTo({ x, y, z }), inStack(P.s1, [2000, 1500])); await X.waitForFunction(() => /^Section s1 at the cross/.test(document.getElementById('hw-stackchip')?.textContent || ''), null, { timeout: 30000 }).catch(() => 0); await X.click('#hw-stackchip button');
     check('a section opens from it, beside the template', await on(X, 's1', 'DF') && await mapHas(X, 's1')); await X.waitForFunction(() => document.querySelectorAll('#hw-stainbtns button').length === 4, null, { timeout: 30000 }).catch(() => 0); const q0 = await row(), q1 = await push(/^BF$/), q2 = await push(/^BF$/); check('with the template, both images, and the neighbor, on or off', q0 === 'Template (MRI) true,DF true,BF true,two false' && q1 === 'Template (MRI) true,DF true,BF false,two false' && q2 === q0, [q0, q1, q2].join(' / ')); await ctx.close(); }
   // ---- the file in the archive is another one
+  // ---- drawing on every view: the open image (DF), the other image of the section (BF), the neighbor (two) and the template, side by side
+  { const ROLES = ['mri', 'image-BF', 'image-two'], NAMES = ['DF', 'BF', 'two', 'Template'];
+    const draw = async (url) => { const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } }); await archive(ctx);
+      await ctx.addInitScript(() => { try { if (window.top === window) sessionStorage.setItem('hw-annotator', 'Ana'); sessionStorage.setItem('hw-thick-planes', '9999'); localStorage.setItem('allineate.display.auto', '0'); } catch { /* a frame without storage */ } });
+      const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => d.accept()); await p.goto(url); return p; };
+    const AT = (k) => `${URL0}?app=annotate&data=001999/draft/${RAW}${file('s1', k)}&views=mri`, ng = (p) => p.frames().find((f) => /\/ng\/index\.html/.test(f.url()));
+    const T = (p, g, a) => p.evaluate(([code, x]) => new Function('t', 'x', `return ${code}`)(window.__shell.hook().trace, x), [g, a]);
+    const until = (p, f, a, timeout = 90000) => p.waitForFunction(f, a, { timeout, polling: 200 }).then(() => true, () => false);
+    /** the four views are there and the three pictures can be drawn on: their ids by role */
+    const all = async (p) => { await until(p, () => { const h = window.__shell && window.__shell.hook(); return !!(h && h.ready && h.sets && h.sets.on); }, null); await p.waitForTimeout(1500);
+      if (await p.$('#hw-stainbtns button') && (await p.locator('#hw-stainbtns button', { hasText: /^two$/ }).getAttribute('aria-pressed')) !== 'true') await p.locator('#hw-stainbtns button', { hasText: /^two$/ }).click();
+      await until(p, () => { const h = window.__shell.hook(), i = h && h.ready && h.trace && h.trace.info(); return !!i && i.beside.length === 3 && i.beside.every((b) => h.trace.sideLayers(b.asset)); }, null); await p.waitForTimeout(3000);
+      return Object.fromEntries((await p.evaluate(() => window.__shell.hook().trace.info().beside)).map((b) => [b.role, b.asset])); };
+    /** the panel under the head with this name: its place among the panels, and its box on the page */
+    const view = async (p, name) => { const f = await p.locator('#ng').boundingBox(), r = await ng(p).evaluate((name) => { const v = [...window.__hwNg.core.viewer.display.panels].filter((s) => s.sliceView).map((s) => s.element.getBoundingClientRect()).sort((a, b) => a.left - b.left || a.top - b.top), h = [...document.querySelectorAll('.hwv-head')].find((e) => e.style.display !== 'none' && e.textContent.startsWith(name)).getBoundingClientRect(), mid = h.left + h.width / 2;
+        const far = v.map((q) => (mid > q.left && mid < q.right ? Math.abs(q.top - h.bottom) : 1e9)), i = far.indexOf(Math.min(...far)); return { i, x: v[i].left, y: v[i].top, width: v[i].width, height: v[i].height }; }, name);
+      return { ...r, x: r.x + f.x, y: r.y + f.y, cx: r.x + f.x + r.width / 2, cy: r.y + f.y + r.height / 2 }; };
+    const Q = await draw(AT('DF')), ids = await all(Q);
+    check('the other image, the neighbor and the template can be drawn on', ROLES.every((r) => ids[r]), JSON.stringify(ids));
+    await filled(Q); await Q.click('#hw-rail button[data-tool="polygon"]');
+    const CORNERS = [[-40, -30], [40, -30], [40, 30], [-40, 30]], OFF = { DF: [-50, -20], BF: [0, -20], two: [50, -20], Template: [0, 40] }, where = {}, screen = {};
+    const count = (p) => T(p, '[t.shapes().length, ...x.map((a) => t.shapes(a).length)].join()', ROLES.map((r) => ids[r]));
+    for (const [n, name] of NAMES.entries()) { const v = await view(Q, name); where[name] = v; screen[name] = CORNERS.map(([x, y]) => [Math.round(v.cx + x + OFF[name][0]), Math.round(v.cy + y + OFF[name][1])]);
+      for (const q of screen[name]) { await Q.mouse.click(...q); await Q.waitForTimeout(150); } await Q.keyboard.press('Enter');
+      const want = [1, Number(n === 3), Number(n >= 1), Number(n >= 2)].join(); await until(Q, ([w, a]) => { const t = window.__shell.hook().trace; return !t.busy && [t.shapes().length, ...a.map((x) => t.shapes(x).length)].join() === w; }, [want, ROLES.map((r) => ids[r])], 90000);
+      check(`a shape drawn in the view of ${name} is on that image and no other`, await count(Q) === want, `${await count(Q)} / ${want} ${await Q.evaluate(() => document.getElementById('told')?.textContent)}`); }
+    const shape = async (p, role) => (await T(p, 't.shapes(x)', role ? ids[role] : null))[0];
+    /** the camera, from the corners of the shape on the open image: a place on screen from the middle of its view -> x, y of the view */
+    const d = await shape(Q), rel = screen.DF.map(([x, y]) => [x - where.DF.cx, y - where.DF.cy]), vx = d.vertices.map((q) => q[1]), vy = d.vertices.map((q) => q[0]);
+    const k = (vx[1] - vx[0]) / (rel[1][0] - rel[0][0]), x0 = vx[0] - k * rel[0][0], y0 = vy[0] - k * rel[0][1], seen = (name) => screen[name].map(([x, y]) => [x0 + k * (x - where[name].cx), y0 + k * (y - where[name].cy)]);
+    const worst = (a, b) => Math.max(...a.map((q, i) => Math.hypot(...q.map((v, j) => v - b[i][j])))), px = Math.abs(k);
+    check('the corners on DF are where the mouse was, in its pixels', worst(d.vertices.map(([y, x]) => [x, y]), seen('DF')) < 1.5 * px, `${d.vertices} / ${seen('DF')}`);
+    // BF lies 600 um right and 400 um down: the same tissue is 60 pixels further right and 40 further down
+    const bf = await shape(Q, 'image-BF'), bfWant = seen('BF').map(([x, y]) => [x + FROM[0][3] / 10, y + FROM[1][3] / 10]);
+    check('the corners on BF are in its own pixels, where the matrix of its file puts them', worst(bf.vertices.map(([y, x]) => [x, y]), bfWant) < 1.5 * px, `${bf.vertices} / ${bfWant} (${px} px of the image for one of the screen)`);
+    // the neighbor: through the template, by both sections' planes; um = (x - 0.5) * 10
+    const um2 = ([x, y]) => [(x - 0.5) * 10, (y - 0.5) * 10], two = await shape(Q, 'image-two'), twoWant = seen('two').map((q) => { const at = P.s1.to(um2(q)); return P.n1.back.slice(0, 2).map((r) => (r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3]) / 10 + 0.5); });
+    check('the corners on the neighbor are in its own pixels, by the places of both sections', worst(two.vertices.map(([y, x]) => [x, y]), twoWant) < 1.5 * px, `${two.vertices} / ${twoWant}`);
+    const t = await shape(Q, 'mri'), inT = t.plane && t.vertices.map(([u, v]) => [2, 1, 0].map((i) => t.plane.point_um[i] + u * t.plane.a[i] + v * t.plane.b[i])), tWant = seen('Template').map((q) => P.s1.to(um2(q)));
+    check('the corners on the template are places in it, on the plane of the section', !!inT && worst(inT, tWant) < 15 * px, JSON.stringify([inT, tWant]));
+    check('... and it says how the template was shown, not as exact', !!t.params?.beside?.x_y_z_from_um && t.params.beside.from === 'section-places.json, DF', JSON.stringify(t.params?.beside));
+    check('... and what says where each picture lies', bf.params?.beside?.from === 'the matrices in the files' && two.params?.beside?.from === 'section-places.json, both sections fitted to the template', JSON.stringify([bf.params?.beside?.from, two.params?.beside?.from]));
+    // the documents: each image with its own voxels
+    const docs = async (p) => (await p.evaluate(() => window.__shell.hook().trace.exportAll({}))).map((d) => { const v = JSON.parse(d.text).volume; return `${d.role || 'first'} ${v.shape} ${v.voxel_size_um} ${v.pixel_axes || '-'} ${JSON.parse(d.text).annotations.length}`; }).sort().join('; ');
+    check('a label document for each, with the grid and the voxel sizes of its image', await docs(Q) === 'first 1,480,640 1,10,10 z 1; image-BF 1,480,640 1,10,10 z 1; image-two 1,480,640 1,10,10 z 1; mri 20,30,24 500,500,500 - 1', await docs(Q));
+    // fill and dashed lines
+    await Q.waitForTimeout(3000);
+    const fills = async (p) => { const out = []; for (const name of NAMES) { const v = where[name], f = await p.locator('#ng').boundingBox(), role = { BF: 'image-BF', two: 'image-two', Template: 'mri' }[name];
+        out.push(await ng(p).evaluate(([l, i, X, Y]) => { const w = window.__hwNg.core.viewer, q = [...w.display.panels].filter((s) => s.sliceView).sort((a, b) => a.element.getBoundingClientRect().left - b.element.getBoundingClientRect().left || a.element.getBoundingClientRect().top - b.element.getBoundingClientRect().top)[i], r = q.element.getBoundingClientRect(), c = [...w.navigationState.position.value], z = w.navigationState.zoomFactor.value; c[0] += (X - r.left - r.width / 2) * z; c[1] += (Y - r.top - r.height / 2) * z;
+          const m = w.layerManager.managedLayers.find((s) => (l ? s.name.startsWith(l) : /^trace: /.test(s.name))), g = m?.layer?.renderLayers.find((s) => s.getValueAt), got = g && g.getValueAt(Float32Array.from(c)); return got === null || got === undefined ? '' : String(got.value ?? got); }, [role ? `view: fill on ${role}, ` : '', v.i, v.cx + OFF[name][0] - f.x, v.cy + OFF[name][1] - f.y])); } return out.join(); };
+    const filledNow = await fills(Q); check('each shape is filled over its own image', /^(\d+)(,\1){3}$/.test(filledNow), filledNow);
+    const names = await ng(Q).evaluate(() => [...document.querySelectorAll('.neuroglancer-rendered-data-panel')].flatMap((v) => [...v.querySelectorAll('*')].filter((e) => !e.children.length && /^Region \d+ · /.test(e.textContent)).map((e) => e.textContent.split(' · ')[1])));
+    check('the dashed shapes are named by their images', ['DF', 'BF', 'two', 'template'].every((n) => names.includes(n)) && !names.includes('stain'), names.join());
+    const dashed = (p, name) => ng(p).evaluate((i) => { const f = window.frameElement.getBoundingClientRect(), v = [...window.__hwNg.core.viewer.display.panels].filter((s) => s.sliceView).map((s) => s.element).sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left || a.getBoundingClientRect().top - b.getBoundingClientRect().top)[i]; return [...v.querySelectorAll('[data-trace-dashed] path')].filter((_, k) => k % 2).map((l) => { const m = l.getScreenCTM(); return { fill: getComputedStyle(l).fill, at: l.getAttribute('d').slice(1).split(/[MLZ]/).filter(Boolean).map((c) => { const u = new DOMPoint(...c.split(' ').map(Number)).matrixTransform(m); return [u.x + f.left, u.y + f.top]; }) }; }); }, where[name].i);
+    { const lines = []; let off = 0; for (const name of NAMES) { const got = await dashed(Q, name); lines.push(got.length);
+        for (const other of NAMES.filter((o) => o !== name)) { const at = screen[other].map(([x, y]) => [x - where[other].cx + where[name].cx, y - where[other].cy + where[name].cy]); off = Math.max(off, Math.min(1e9, ...got.map((l) => (l.fill === 'none' && l.at.length === 4 ? worst(l.at, at) : 1e9)))); } }
+      check('in each view the shapes of the three other images are dashed, at the places that the alignment gives', lines.join() === '3,3,3,3' && off < 4, `${lines} ${off}`); }
+    await Q.screenshot({ path: path.join(SHOTS, 'reference_draw.png') });
+    // change and undo on an image beside the open one
+    const had = async (p) => JSON.stringify([(await shape(p))?.vertices, ...(await Promise.all(ROLES.map(async (r) => (await shape(p, r))?.vertices)))]), before = await had(Q);
+    await T(Q, "t.edit(x, { op: 'translate', d: [5, 5] })", bf.id); await Q.waitForTimeout(1000); const moved = (await shape(Q, 'image-BF')).vertices[0];
+    await Q.keyboard.press('Control+z'); await Q.waitForTimeout(1000); check('a shape on BF can be changed, and Undo takes the change back', Math.abs(moved[0] - bf.vertices[0][0] - 5) < 1e-6 && (await had(Q)) === before, `${moved} ${bf.vertices[0]}`);
+    // a link, a reload, a project file
+    const same = async (p, how) => { await until(p, ([a]) => { const t = window.__shell.hook().trace; return !t.busy && a.every((x) => t.shapes(x).length === 1) && t.shapes().length === 1; }, [ROLES.map((r) => ids[r])], 90000);
+      const now = await had(p), a = JSON.parse(before).flat(2), b = JSON.parse(now).flat(2); check(how, a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.2), `${await count(p)} ${now}`); };
+    const link = await Q.evaluate(() => window.__shell.shareUrl());
+    { const R = await draw(link); await all(R); await same(R, 'a link brings all four back, each on its image'); await R.context().close(); }
+    const zip = path.join(SHOTS, 'reference_draw.zip'), down = Q.waitForEvent('download', { timeout: 90000 }); await Q.click('#hw-save-project');
+    await until(Q, () => !!document.querySelector('#names-dialog[open]') || !window.__project.busy, null, 60000); if (await Q.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await Q.click('#names-dialog-save'); await (await down).saveAs(zip);
+    const saved = await readProject(new Uint8Array(fs.readFileSync(zip)));
+    for (const [role, section, contrast] of [['image-BF', 's1', 'BF'], ['image-two', 'n1', 'BF']]) {
+      const source = saved.manifest.sources.find((s) => s.image_id === ids[role]);
+      const row = L.find((x) => x.row.path === RAW + file(section, contrast)).row;
+      check('the project records the source of ' + role, source?.asset === row.path && source.asset_id === row.asset_id && source.dandiset === '001999' && !!source.digest, JSON.stringify(source));
+    }
+    await Q.reload(); await all(Q); await same(Q, 'after the save, a reload brings all four back');
+    const R = await draw(AT('DF')); await all(R); await R.setInputFiles('#proj-load', zip); await until(R, () => !window.__project.busy, null, 120000); await all(R); await same(R, 'a project file brings all four back');
+    check('... with the same documents', await docs(R) === await docs(Q), await docs(R));
+    const notices = await R.evaluate(async () => {
+      const t = window.__shell.hook().trace, d = (await t.exportAll({})).find((x) => x.role === 'image-BF'), lab = JSON.parse(d.text), messages = [];
+      for (const content of [lab.volume.content === '111111' ? '222222' : '111111', '......']) {
+        lab.volume.content = content;
+        await t.loadBeside(d.asset, JSON.stringify(lab)); messages.push(t.told.text);
+      }
+      return messages;
+    });
+    check('BF labels warn about changed or unknown content on the same grid', /changed on DANDI/.test(notices[0]) && /cannot tell/.test(notices[1]), notices);
+    await R.context().close();
+    // BF opened alone: its label document (as Export labels writes it, one file for each image) is that of this image, pixel for pixel
+    const its = (await Q.evaluate(() => window.__shell.hook().trace.exportAll({}))).find((d) => d.role === 'image-BF').text;
+    const S = await draw(`${URL0}?app=annotate&data=001999/draft/${RAW}${file('s1', 'BF')}`); await on(S, 's1', 'BF'); await S.waitForTimeout(3000);
+    await S.setInputFiles('#trace-load', { name: 'bf.json', mimeType: 'application/json', buffer: Buffer.from(its) }); await until(S, () => window.__shell.hook().trace.shapes().length === 1, null, 90000); const alone = await shape(S);
+    check('BF opened alone takes the labels drawn on it beside DF, at the same pixels', !!alone && worst(alone.vertices, bf.vertices) < 1e-6 && !alone.on, `${JSON.stringify(alone?.vertices)} ${await S.evaluate(() => document.getElementById('told')?.textContent)}`);
+    await S.context().close();
+    // a shape in the list opens the view of its image again
+    const rowOf = (id) => `#regions-list li[data-id="${id}"] .region-go`, button = (p, n) => p.locator('#hw-stainbtns button', { hasText: n }), pressed = (p, n) => button(p, n).getAttribute('aria-pressed');
+    for (const [name, role, n] of [['the template', 'mri', /^Template/], ['BF', 'image-BF', /^BF$/], ['the neighbor', 'image-two', /^two$/]]) {
+      const id = (await shape(Q, role)).id; await button(Q, n).click(); await Q.waitForTimeout(2000); const closed = await pressed(Q, n);
+      await Q.click(rowOf(id)); await Q.waitForTimeout(3000); check(`a shape on ${name}, picked in the list, opens its view again`, closed === 'false' && await pressed(Q, n) === 'true', `${closed} ${await pressed(Q, n)}`); if (await pressed(Q, n) !== 'true') await button(Q, n).click(); await Q.waitForTimeout(2000); }
+    const called = (await Q.evaluate(() => window.__shell.hook().trace.exportAll({}))).map((d) => d.called || 'first').sort().join();
+    check('the export names each image, the template too', called === 'BF,first,template,two', called);
+    await Q.context().close();
+    // ---- BF and the neighbor with 16 times finer pixels: a large outline takes the level that fits the zoom, as on the open image
+    big = Object.fromEntries([1, 7].map((i) => [L[i].row.zarr, huge(L[i].o)]));
+    const B = await draw(AT('DF')), bids = await all(B); await filled(B); await B.click('#hw-rail button[data-tool="polygon"]');
+    const onBF = (p) => T(p, 't.shapes(x)', bids['image-BF']), onTwo = (p) => T(p, 't.shapes(x)', bids['image-two']);
+    const polygon = async (p, v, hw, hh) => { const at = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => [Math.round(v.cx + x), Math.round(v.cy + y)]); for (const q of at) { await p.mouse.click(...q); await p.waitForTimeout(150); } await p.keyboard.press('Enter'); await p.waitForTimeout(1000); await until(p, () => !window.__shell.hook().trace.busy, null); return at.map(([x, y]) => [x - v.cx, y - v.cy]); };
+    const volume = async (p, role) => { const d = (await p.evaluate(() => window.__shell.hook().trace.exportAll({}).catch(() => []))).find((q) => q.role === role); return d ? JSON.parse(d.text).volume : null; };
+    /** the corners of a shape in um of its image (its pixels of level l begin at -0.3125 um), against the um that the mouse was at */
+    const off = (s, sp, want) => worst(s.vertices.map(([y, x]) => [x * sp - 0.3125, y * sp - 0.3125]), want), um = 10 * px, mid = um2([x0, y0]), shift = [FROM[0][3], FROM[1][3]];
+    for (const [name, role, got] of [['BF', 'image-BF', onBF], ['two', 'image-two', onTwo]]) {
+      const v = await view(B, name), rel2 = await polygon(B, v, Math.min(0.42 * v.width, 1700 / um), Math.min(0.42 * v.height, 1500 / um)), [s] = await got(B), vol = await volume(B, role);
+      check(`a large outline on ${name} is taken`, !!s && !!vol, `${await B.evaluate(() => document.getElementById('told')?.textContent)}`); if (!s || !vol) continue;
+      const sp = vol.voxel_size_um[2], l = vol.level, want = rel2.map(([x, y]) => { const q = [mid[0] + x * um, mid[1] + y * um]; if (name === 'BF') return q.map((u, i) => u + shift[i]); const at = P.s1.to(q); return P.n1.back.slice(0, 2).map((r) => r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3]); });
+      const box = (k) => (Math.max(...s.vertices.map((q) => q[k])) - Math.min(...s.vertices.map((q) => q[k]))) * sp / 0.625;
+      check(`... on the level that fits the zoom, which its document states (${name})`, l > 0 && sp === 0.625 * 2 ** l && sp <= um * 1.05 && String(vol.shape) === `1,${7680 >> l},${10240 >> l}` && s.level === l && box(0) * box(1) > 16e6, `${l} ${vol.voxel_size_um} ${vol.shape} ${box(0) * box(1)}`);
+      check(`... with its corners where the mouse was (${name})`, off(s, sp, want) < 1.5 * um + 5, `${off(s, sp, want)} um`);
+      // its fill reaches into each corner, and not past it: the screen there, with the fill and without
+      const spots = [0.85, 1.12].map((k) => rel2.map(([x, y]) => [v.cx + x * k, v.cy + y * k])).flat(), box6 = (q) => ({ x: Math.round(q[0]) - 3, y: Math.round(q[1]) - 3, width: 6, height: 6 });
+      const once = async () => { const out = []; for (const q of spots) { const png = (await B.screenshot({ clip: box6(q) })).toString('base64'); out.push(await B.evaluate(async (b) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(m.width, m.height).getContext('2d'); c.drawImage(m, 0, 0); const d = c.getImageData(0, 0, m.width, m.height).data; return [0, 1, 2].map((k) => d.reduce((t, x, i) => t + (i % 4 === k ? x : 0), 0) / (d.length / 4)); }, png)); } return out; };
+      const apart = (a, b) => a.map((q, i) => Math.max(...q.map((x, k) => Math.abs(x - b[i][k]))));
+      const look = async () => { await B.waitForTimeout(2000); let was = await once(); for (let t = 0; t < 30; t++) { await B.waitForTimeout(1000); const now = await once(); if (Math.max(...apart(was, now)) < 0.5) return now; was = now; } return was; };   // the picture is still: a slow machine is loading finer parts for a while
+      await B.mouse.move(5, 5); const on = await look(); await B.evaluate(() => window.__shell.toggleFill()); const without = await look(); await B.evaluate(() => window.__shell.toggleFill()); await B.waitForTimeout(1000);
+      const by = apart(on, without); check(`... and its fill lies in it (${name})`, Math.min(...by.slice(0, 4)) > 3 * Math.max(1, ...by.slice(4)), by.map((x) => x.toFixed(1)).join()); }
+    if ((await onBF(B)).length) {
+      const [large] = await onBF(B), l = large.level;
+      await ng(B).evaluate(() => { window.__hwNg.core.viewer.navigationState.zoomFactor.value /= 4; }); await B.waitForTimeout(2000);
+      await polygon(B, await view(B, 'BF'), 40, 30); const both = await onBF(B), small = both.find((s) => s.id !== large.id), vol = await volume(B, 'image-BF');
+      check('a shape drawn zoomed in keeps the level of the first, which stays as it was', !!small && small.level === l && vol.level === l && JSON.stringify(both.find((s) => s.id === large.id).vertices) === JSON.stringify(large.vertices), `${small?.level} ${vol?.level}`);
+      if (small) {
+        await B.click(rowOf(small.id)); await B.click('#hw-comment-new textarea'); await B.keyboard.type('Look here'); await B.click('#hw-comment-new [data-talk="send"]'); await B.waitForTimeout(1000);
+        const talk = async (p) => JSON.stringify((await T(p, 't.records(x)', small.id)).map((r) => r.text));
+        check('a comment on a shape on BF', await talk(B) === '["Look here"]', await talk(B));
+        const state = async (p) => JSON.stringify([(await onBF(p)).map((s) => [s.level, s.vertices.flat().map((v) => +v.toFixed(1))]).sort(), (await onTwo(p)).map((s) => [s.level, s.vertices.flat().map((v) => +v.toFixed(1))])]);
+        const as = await state(B), there = async (p, how) => { await until(p, ([a, b]) => { const t = window.__shell.hook().trace; return !t.busy && t.shapes(a).length === 2 && t.shapes(b).length === 1; }, [bids['image-BF'], bids['image-two']]); check(how, await state(p) === as, `${await state(p)} / ${as}`); };
+        const lnk = await B.evaluate(() => window.__shell.shareUrl());
+        { const R = await draw(lnk); await all(R); await there(R, 'a link brings the large ones back at their level'); check('... with the level and voxel size in the document', JSON.stringify(await volume(R, 'image-BF')) === JSON.stringify(await volume(B, 'image-BF')), JSON.stringify(await volume(R, 'image-BF'))); await R.context().close(); }
+        const zip2 = path.join(SHOTS, 'reference_draw_big.zip'), dl = B.waitForEvent('download', { timeout: 90000 }); await B.click('#hw-save-project');
+        await until(B, () => !!document.querySelector('#names-dialog[open]') || !window.__project.busy, null, 60000); if (await B.evaluate(() => !!document.querySelector('#names-dialog[open]'))) await B.click('#names-dialog-save'); await (await dl).saveAs(zip2);
+        await B.reload(); await all(B); await there(B, 'after the save, a reload brings them back at their level');
+        const R = await draw(AT('DF')); await all(R); await R.setInputFiles('#proj-load', zip2); await until(R, () => !window.__project.busy, null, 120000); await all(R); await there(R, 'a project file brings them back at their level');
+        check('... with the comment', await talk(R) === '["Look here"]', await talk(R));
+        await T(R, "t.edit(x, { op: 'remove' })", small.id); await R.waitForTimeout(1000); const left = (await onBF(R)).length;
+        await R.keyboard.press('Control+z'); await R.waitForTimeout(1000); check('a shape on BF can be deleted, and Undo brings it back', left === 1 && (await onBF(R)).length === 2, `${left} ${(await onBF(R)).length}`); await R.context().close();
+      }
+    }
+    await B.context().close(); big = null; }
   replaced = true; asked = []; const D = await fresh('s1', 'DF', '&views=mri'); const no = await D.waitForFunction(() => /another file for the template/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false);
   check('a template that was replaced is not shown', no && !asked.includes('template GET'), `${await D.textContent('#set-note')} ${asked}`); await D.context().close();
   replaced = false; down = true; const E = await fresh('s1', 'DF', '&views=mri'); check('a list of places that does not come: it says what to do', await E.waitForFunction(() => /could not read where the template lies\. Reload the page/.test(document.getElementById('set-note')?.textContent || ''), null, { timeout: 30000 }).then(() => true, () => false), await E.textContent('#set-note'));

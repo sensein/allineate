@@ -232,6 +232,10 @@ def main():
             "url": f"nifti://{image}",
             "bytes": len(raw),  # the page asks for the size before it shows the file
             "axes": "xyz",
+            # its grid, z, y and x, for the shapes that a person draws on it
+            "shape": list(v.shape[::-1]),
+            "voxel_um": [float(m[i, i]) for i in (2, 1, 0)],
+            "dandiset": s["image"]["dandiset"],
             # the edge of the first voxel: Neuroglancer counts a NIfTI from there
             "origin_um": {k: float(m[i, 3] - m[i, i] / 2) for i, k in enumerate("xyz")},
             "range": s["range"],

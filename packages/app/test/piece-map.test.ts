@@ -106,7 +106,16 @@ describe('a section beside its template', () => {
     const b = mriFor(sections, grid(image)) as Beside;
     expect(b.role).toBe('mri');
     expect(b.called).toBe('template');
-    expect(b.drawOn).toBeUndefined(); // no shape can be drawn on the template
+    // a person can draw on it: its grid, with the middle of the first voxel (the list has the edge, as the viewer counts a NIfTI)
+    const { volume, dims } = b.drawOn!.cut!;
+    expect([volume.shape, volume.voxel_size_um]).toEqual([
+      [192, 320, 256],
+      [250, 250, 250],
+    ]);
+    expect(volume.origin_um).toEqual([-7500, -30000, -31875]);
+    expect(volume.asset).toBe(b.drawOn!.src.ids[0]);
+    expect(dims.z).toEqual([1, '']); // as the layer counts: planes, not meters
+    expect(b.drawOn!.from).toMatch(/^section-places\.json, /);
     expect(b.text).toMatch(
       /^Template, not of this brain, cut in this plane\. Approximate: fitted by software, one flat plane about [\d.]+ mm off .*, not checked\./,
     );

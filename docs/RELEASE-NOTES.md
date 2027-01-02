@@ -9,6 +9,11 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 The list of Explore can be shown as a **Gallery**: a matrix of pictures, one for each image that the filters leave. Choose several by clicks,
 Shift-click, or a lasso, and open them together. A slab still opens alone. See [the guide](user/GUIDE.md#2-find-and-open-a-sample-explore).
+### Draw on every view of a section
+
+Beside the open image of a section you can now draw on its other images, such as bright field or Nissl, on the section next to it, and on the
+template, as on the photo and the MRI beside a slab. A shape belongs to the image you drew it on, in that image's own pixels, and shows dashed on
+the others. Saving, links and project files keep it there. The place in the template is approximate.
 
 ### Align two images automatically (issue #654)
 
