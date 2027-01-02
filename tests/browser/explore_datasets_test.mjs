@@ -13,7 +13,7 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 import { arrangeBy, arranged, openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
 import { ROWS } from './manifest_stub.mjs';
-import { galleryOpensSeveral } from './gallery_checks.mjs';
+import { galleryOpensSeveral, galleryOpensShownOrder, galleryRefusesMixed } from './gallery_checks.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -33,6 +33,9 @@ const files = [[1, '000001', 'sub-M1/micr/sub-M1_sample-s1_stain-Nissl_BF.png', 
 { const w = 600, h = 400, data = Buffer.alloc(w * h * 4, 255); for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) { data[i] = x < 300 ? 220 : 40; data[i + 1] = y < 200 ? 200 : 60; data[i + 2] = 90; }
   const j = jpeg.encode({ width: w, height: h, data }, 95).data, exif = Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000' + '00000000', 'hex'), body = Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]);
   files.push({ n: 7, set: '000108', row: { asset_id: id(7), blob: id(7), zarr: null, path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', size: body.length, modified: '2026-01-02T00:00:00Z' }, body }); }
+// the photos of slabs 150 and 151 are files of their own, each with the picture of that of slab 90
+const photoPath = (s) => `sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-${s}_photo.jpg`;
+for (const [n, s] of [[5, '150'], [6, '151']]) { const f = files.find((q) => q.n === 7); files.push({ n, set: '000108', row: { ...f.row, asset_id: id(n), blob: id(n), path: photoPath(s) }, body: f.body }); }
 const NG = 'https://neuroglancer-demo.appspot.com/#!%7B%7D';
 const entry = (n, section, contrast, open, position) => ({ id: `e${n}`, path: `sub-M1/${n}`, props: { subject: 'M1', region: 'V1' }, facts: { section, contrast, position, from: 'stated' }, open });
 const asset = (n) => ({ assets: [{ asset: id(n) }] });
@@ -45,7 +48,7 @@ const sets = {
   '000003.json': { v: 7 },
   '000108.json': { v: 1, dataset: '000108', version: 'draft', entries: [{ id: id(7), path: 'sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-90_photo.jpg', props: { subject: 'MITU01', sample: '90' }, facts: { section: '90', contrast: 'photo' }, note: 'A note about slab and photo.', open: asset(7) },
     // slab 151 lies before slab 150, photo 150 before photo 151
-    ...[['150', 137102], ['151', 138054]].map(([s, position]) => ({ id: `made-up-${s}`, path: `sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-${s}_photo.jpg`, props: { subject: 'MITU01', sample: s }, facts: { section: s, contrast: 'photo', position, from: 'assumed' }, open: asset(7) }))] },
+    ...[['150', 137102], ['151', 138054]].map(([s, position]) => ({ id: `made-up-${s}`, path: `sub-MITU01/ses-1/micr/sub-MITU01_ses-1_sample-${s}_photo.jpg`, props: { subject: 'MITU01', sample: s }, facts: { section: s, contrast: 'photo', position, from: 'assumed' }, open: asset(s === '150' ? 5 : 6) }))] },
 };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 let slow = 0, silent = false;                                                      // ms before an image is answered; the lists never answer
@@ -141,7 +144,9 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
   if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
 
 // 4b. the gallery (#703): several images chosen and opened together
-{ const g = await fresh(listLink({ filter: { dataset: '000001' } })); await shows(g, 1); await galleryOpensSeveral(g, { check }); await g.context().close(); }
+{ const g = await fresh(listLink({ filter: { dataset: '000001' } })); await shows(g, 1); await galleryOpensSeveral(g, { check, files: Object.fromEntries([1, 3].map((n) => [`sub-M1/${n}`, files.find((f) => f.n === n).row.path])) }); await g.context().close(); }
+{ const g = await fresh(listLink({ filter: { text: 'M1 1' } })); await until(g, () => document.querySelectorAll('#hw-ex-list .hw-ex-card').length === 2); await galleryRefusesMixed(g, { check }); await g.context().close(); }
+{ const g = await fresh(listLink({ filter: { dataset: '000108', contrast: 'photo' } })); await until(g, () => document.querySelectorAll('#hw-ex-list .hw-ex-stain[data-stain="photo"]').length === 3); await galleryOpensShownOrder(g, { check, samples: ['150', '151'], files: ['150', '151'].map(photoPath) }); await g.context().close(); }
 
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
 const link = await p.evaluate(() => window.__shell.shareUrl()), carried = viewIn(link).ui.explore;

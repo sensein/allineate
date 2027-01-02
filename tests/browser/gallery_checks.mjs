@@ -14,6 +14,18 @@ const until = (p, f, a, timeout = 60000) => p.waitForFunction(f, a, { timeout })
 const shown = (p) => p.isVisible('#hw-ex-gallery');
 const press = (p, name) => p.click(`#hw-ex-gallery-${name}`);
 const tile = (p, i) => p.locator(tiles).nth(i);
+/** the paths of the files of the image on screen, in their order */
+const opened = (p) => p.evaluate(() => window.__shell.current?.image?.files.map((f) => f.dandi.path) ?? []);
+/** "Open" of several chosen, and what the page then asks about their size */
+async function openChosen(p, n) {
+  await p.click('#hw-ex-gal-open');
+  await until(p, (k) => !!document.querySelector('dialog[open] #od-ok') || window.__shell.current?.image?.files.length === k, n);
+  if (await p.isVisible('#od-ok')) {
+    for (const f of await p.$$('dialog[open] input[type=text], dialog[open] input[type=number]')) if ((await f.isVisible()) && !(await f.inputValue())) await f.fill('1');
+    await p.click('#od-ok');
+  }
+  return until(p, (k) => window.__shell.current?.image?.files.length === k && document.body.dataset.hwExplore === 'view', n);
+}
 const firstPage = async (p) => {
   while (!(await p.isDisabled('#hw-ex-gallery-prev'))) await press(p, 'prev');
 };
@@ -244,7 +256,7 @@ export async function twoGalleries(p, { check }) {
 }
 
 /** `p`: Explore on a dataset whose images can be opened together (two sections) and one that only opens elsewhere, one of them open */
-export async function galleryOpensSeveral(p, { check }) {
+export async function galleryOpensSeveral(p, { check, files }) {
   const filter = () => p.evaluate(() => document.getElementById('hw-ex-set').value);
   const set = await filter();
   await p.click('#hw-ex-as-gallery');
@@ -259,15 +271,40 @@ export async function galleryOpensSeveral(p, { check }) {
   check('gallery: several chosen: the ways to see them, without what opens alone',
     (await p.isVisible('#hw-ex-gal-open')) && (await p.textContent('#hw-ex-gal-open')) === 'One after the other, as a stack' && /1 of the chosen opens alone/.test(await p.textContent('.hw-gal-acts p')),
     await p.textContent('.hw-gal-acts'));
-  await p.click('#hw-ex-gal-open');
-  const asked = await until(p, () => { const c = window.__shell.current; return !!document.querySelector('dialog[open] #od-ok') || (!!c?.image && c.image.files.length === 2); });
-  if (await p.isVisible('#od-ok')) {
-    for (const f of await p.$$('dialog[open] input[type=text], dialog[open] input[type=number]')) if ((await f.isVisible()) && !(await f.inputValue())) await f.fill('1');
-    await p.click('#od-ok');
-  }
-  const there = await until(p, () => window.__shell.current?.image?.files.length === 2 && document.body.dataset.hwExplore === 'view');
-  check('gallery: they open together, the viewer is back, and the filters stay', asked && there && !(await shown(p)) && (await filter()) === set, `${asked} ${there} ${await filter()}`);
+  const there = await openChosen(p, 2);
+  const names = await opened(p);
+  const want = [l[one][4], l[three][4]].map((x) => files[x]);
+  check('gallery: they open together, in the order shown, the viewer is back, and the filters stay',
+    there && names.join() === want.join() && !(await shown(p)) && (await filter()) === set, `${names} | ${await filter()}`);
   await p.click('#hw-ex-back');
   await p.click('#hw-ex-as-gallery');
   check('gallery: and the choice is kept', (await count(p)) === '3 images chosen', await count(p));
+}
+
+/** `p`: Explore with one image of each of two datasets in its list, and nothing chosen */
+export async function galleryRefusesMixed(p, { check }) {
+  const onScreen = () => p.evaluate(() => JSON.stringify(window.__shell.current?.image?.files.map((f) => f.dandi.path) ?? null));
+  await p.click('#hw-ex-as-gallery');
+  const l = await ids(p);
+  await press(p, 'all');
+  const before = await onScreen();
+  const ways = (await p.isVisible('#hw-ex-gal-open')) || (await p.isVisible('#hw-ex-gal-beside'));
+  const said = await p.textContent('.hw-gal-acts p');
+  check('gallery: images of two datasets do not open together, and the bar says so',
+    new Set(l.map((i) => i[0])).size === 2 && (await count(p)) === '3 images chosen' && !ways && said === 'Images of different datasets cannot be open together yet.' && (await onScreen()) === before,
+    await p.textContent('.hw-gal-acts'));
+  await press(p, 'none');
+  await tile(p, l.findIndex((i) => i[3] === 'Nissl')).click();
+  check('gallery: ... and one of them alone still opens', (await p.isVisible('#hw-ex-gal-open')) && !(await p.isVisible('.hw-gal-acts p')));
+}
+
+/** `p`: the photos of a dataset, which stand in another order than their slabs. `samples`, `files`: the two to choose, in the order shown */
+export async function galleryOpensShownOrder(p, { check, samples, files }) {
+  await p.click('#hw-ex-as-gallery');
+  const l = await ids(p);
+  const at = samples.map((s) => l.findIndex((i) => i[2] === s));
+  for (const i of at) await tile(p, i).click();
+  const there = at[0] >= 0 && at[0] < at[1] && (await openChosen(p, 2));
+  const names = await opened(p);
+  check('gallery: filtered photos open in the order shown, not in that of their slabs', there && names.join() === files.join(), `${l.map((i) => i[2])} | ${names}`);
 }
