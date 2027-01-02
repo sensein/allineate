@@ -9,6 +9,7 @@ are in [docs/dev/ARCHITECTURE.md](dev/ARCHITECTURE.md).
 
 The list of Explore can be shown as a **Gallery**: a matrix of pictures, one for each image that the filters leave. Choose several by clicks,
 Shift-click, or a lasso, and open them together. A slab still opens alone. See [the guide](user/GUIDE.md#2-find-and-open-a-sample-explore).
+
 ### Draw on every view of a section
 
 Beside the open image of a section you can now draw on its other images, such as bright field or Nissl, on the section next to it, and on the
