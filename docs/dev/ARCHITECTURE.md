@@ -337,7 +337,7 @@ of 300 KB.
 A link, a project file and (later) a peer message carry a Neuroglancer state that someone else wrote. Before any of it
 loads, `sanitizeState(state, ctx)` (`packages/core/src/sanitize.ts`, pure) decides, layer by layer:
 
-- **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs this site lists (`assets.json`); our
+- **Loads as is**: layer types image, segmentation and annotation; DANDI S3 zarrs of the manifests of this site's datasets (`dandi-files.ts`); our
   virtual volumes (`virtual/slab/<uuid>+<uuid>[~s|~j|~p]` of listed zarrs, `~j` being even illumination with joined strips, `~p` the stored counts of joined strips, #236, #295, #374; `virtual/seg/<id>` whose run parameters pass
   `checkRunParams`), pointed at this site whatever host the link names (a page token in the path, `virtual/<token>/...`, is
   kept for the page that opens the state to point at itself, #73); `local://annotations`; the app's own shaders
@@ -384,7 +384,7 @@ Where it runs:
   A view of opened images (#269, #242) goes the same way: `ui.image` names files on DANDI only (`readSpec`), `ownImage` first leaves
   out every image layer that is not one of them, and what remains is checked once, here (`open_together_test.mjs`).
 - **At request time, in the hook** (`ng-hook.js`): every segmentation request is checked again against the schema and
-  the pyramid of its image source (422), and every slab id against `assets.json` (400), so a layer added later (for
+  the pyramid of its image source (422), and every slab id against the Zarrs of the datasets' manifests (400), so a layer added later (for
   example in Neuroglancer's state editor) gets the same rules. Zarr ids must be UUIDs (`zarr.js`).
 - **A link opened directly in Neuroglancer** (`ng/index.html#!...`, #120): Neuroglancer would restore the state as it starts,
   or fetch it from a URL (`#!https://...`). `packages/app/site/ng-early.js` (`hash-gate.ts`), which runs before Neuroglancer's scripts, keeps

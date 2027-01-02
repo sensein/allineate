@@ -907,7 +907,7 @@ export function offsetTransform(
   };
 }
 
-/** An asset row (packages/app/site/assets.json): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
+/** A strip as the list of them has it (packages/app/src/dandi-files.ts): one zarr = one strip (chunk) of one stain of one acquisition (session) of a sample. */
 export interface AssetRow {
   zarr: string;
   sub: string;

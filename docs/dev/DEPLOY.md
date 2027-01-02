@@ -229,7 +229,7 @@ that is both a file and a directory. A malformed or failed artifact skips only i
   **Run workflow** (CI, branch `main`) makes a new one.
 
 **Base path.** The site uses relative URLs only (service worker, `ng/`, `virtual/`, `models/`, `vendor/`,
-`assets.json`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
+`collections/`), so it works under `/allineate/pr-<n>/`. The CSP names origins, not paths. Each preview registers its
 own service worker, with scope `/allineate/pr-<n>/`. The production worker's scope `/allineate/` also covers the
 previews, so it leaves `pr-<n>/` alone (`scopedPath` in `packages/core/src/volumes.ts`): no fetch handling, no claim
 requests to preview pages. Each worker routes virtual volumes only to Neuroglancer pages of its own site. A preview
@@ -253,7 +253,7 @@ had. A site served by itself, such as the artifact of a CI run, uses the plain n
 | --- | --- | --- |
 | `localStorage` | Python code, reviewer's name, recent labels, ontology terms, sizes of panels, notes of a review | its own entries, `pr-<n>/...` or `staging/...` |
 | `sessionStorage` (one tab) | annotator's name, the open review, the background, lists from DANDI | its own entries, likewise |
-| IndexedDB | review sets with their answers, folders opened before | its own databases, `staging/allineate-reviews` and so on |
+| IndexedDB | review sets with their answers, folders opened before, and a copy of the list of files from DANDI's manifest (`allineate-files`) | its own databases, `staging/allineate-reviews` and so on |
 | Messages between tabs (`BroadcastChannel`) | "this review is open in another tab" | its own channel |
 | Web Locks | the random id of a tab's unsaved work, while that tab is open | shared with the live site; as the ids are random, nothing is mixed up |
 | Service worker | nothing; it passes on the volumes that the page computes | its own, see "Base path" |

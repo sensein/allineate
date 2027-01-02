@@ -461,7 +461,7 @@ describe('sanitizeState: malformed or out-of-range run parameters', () => {
     // another source: not known here, checked by the page when it opens the volume
     expect(sanitizeState(state(seg('h', { ...P.onnx, src: stripSrc, box: [0, 10, 900000, 900010] })), known).refused).toEqual([]);
   });
-  it('image sources outside assets.json (any kind, including a traced layer)', () => {
+  it('image sources outside the datasets (any kind, including a traced layer)', () => {
     expect(refusedRun({ ...P.trace, src: { ids: [OTHER], virtual: false, seams: false } })).toMatch(
       /src\.ids: .* is not a DANDI zarr this site lists/,
     );

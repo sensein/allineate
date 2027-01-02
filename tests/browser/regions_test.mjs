@@ -87,6 +87,7 @@ async function archive(ctx) {
     return json(r, { count: hit.length, next: null, results: hit.map((f) => f.row) });
   });
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', async (r) => {
+    if (r.request().url().includes('/dandisets/')) return r.fallback();   // the manifest (manifest_stub.mjs)
     const u = new URL(r.request().url()), z = /^\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(u.pathname), id = z ? z[1] : u.pathname.split('/').pop(), f = L.find(({ row }) => row.zarr === id || row.blob === id); if (!f) return r.fallback();
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
     if (slow && z?.[2].includes(slow[0])) await new Promise((g) => setTimeout(g, slow[1])); const b = z ? f.o.get(z[2]) : Buffer.from(typeof f.o === 'string' ? f.o : JSON.stringify(f.o)); if (!b) return r.fulfill({ status: 404, headers: cors, body: '' });

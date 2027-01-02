@@ -229,7 +229,7 @@ const short = (s: string, n = 120) => (s.length > n ? s.slice(0, n) + '...' : s)
 /** What the run parameters are checked against. */
 export interface RunContext {
   origin?: StateOrigin;
-  /** DANDI zarr ids this site lists (assets.json) */
+  /** every Zarr of the manifests of this site's datasets (packages/app/src/dandi-files.ts) */
   zarrIds: ReadonlySet<string>;
   /** ids of the images this page has opened from files (source.ts, FILE_VOLUME_ID): no other file image may be named (#269) */
   fileIds?: ReadonlySet<string>;
@@ -289,7 +289,7 @@ function checkSrc(e: Errs, v: unknown, where: string, ctx: RunContext): v is Ima
         else if (v.ids.length !== 1 || v.virtual !== true || v.seams !== false)
           e.push(`${where}: an image from a file is read alone, as stored`);
       } else if (typeof id !== 'string' || !UUID.test(id)) e.push(`${where}.ids: ${short(json(id) ?? '', 60)} is not a zarr id`);
-      else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists (assets.json)`);
+      else if (!ctx.zarrIds.has(id)) e.push(`${where}.ids: ${id} is not a DANDI zarr this site lists`);
   if (typeof v.virtual !== 'boolean') e.push(`${where}.virtual: true or false required`);
   if (typeof v.seams !== 'boolean') e.push(`${where}.seams: true or false required`);
   if (v.joined !== undefined && (v.joined !== true || v.virtual !== true || v.seams !== false))
@@ -695,7 +695,7 @@ function annotationOk(a: unknown, limits: StateLimits): boolean {
  * state that may load and what was refused, what needs consent and which segmentation runs it carries. Call it again with
  * `ctx.consent` once the person has answered (by item, so that one layer's answer allows no other layer). Rules (docs/dev/ARCHITECTURE.md, "Shared state"):
  * - layer types image, segmentation and annotation only; caps on layers, names, annotations, segments and the state size;
- * - sources: DANDI zarrs in assets.json, our virtual slab and segmentation volumes (run parameters checked by
+ * - sources: DANDI zarrs of this site's datasets, our virtual slab and segmentation volumes (run parameters checked by
  *   checkRunParams, the URL pointed at this site), `local://annotations`; any other host needs consent; login-flow schemes,
  *   python://, other schemes and local-network addresses are refused;
  * - shaders: the app's own presets with numeric controls; any other shader (layer, skeleton or segment-color shader) needs

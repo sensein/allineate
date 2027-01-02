@@ -27,7 +27,7 @@ A reader gives `VolumeInfo` and `read(level, box)` in the stored data type.
 | `packages/app/site/zarr.js` | one bucket, OME-Zarr 0.4 in Zarr v2 or 0.6 in Zarr v3 (shards, blosc; #242), `Uint16Array`, `log(I + 1)` |
 | `volumes.ts` `slabInfo`, `parseSlabId`, `countsFromLog`; `host.ts` `slabProvider` | strip ids joined by `+`, `uint16`, one channel |
 | `volumes.ts`, `host.ts`, `sanitize.ts`, `project.ts` | `slab` or `seg` written into each URL pattern |
-| `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of `assets.json` |
+| `layers.ts` `imageSource`; `sanitize.ts` `checkSrc`, `checkSlabId` | the image is a list of zarr ids of the datasets' manifests |
 | `ng-state.ts`, `channels.ts` | shaders for 16-bit counts; channels are stains of one acquisition |
 | `trace.ts`, `trace-ui.js`, `plan.ts`, `geometry.ts`, `ng-hook.js` | level `l` is `2 ** l` times coarser on **all** axes |
 | `trace-ui.js` `volumeDict`; `allineate.labels` | sizes in µm always known; `dandiset: '000108'` |

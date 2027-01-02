@@ -209,7 +209,7 @@ same kind of state.
 **Required fix (F4, #69).** Add one validator in `core`, `sanitizeState()`, for links, project files and peer messages:
 
 - Allow by default: layer types image, segmentation and annotation; sources that are DANDI S3 zarrs listed in
-  `assets.json`, our own `virtual/slab` and `virtual/seg` URLs, and `local://annotations`.
+  the list of strips, our own `virtual/slab` and `virtual/seg` URLs, and `local://annotations`.
 - Show any other host and ask before loading. Reject login-flow schemes and `python://`.
 - Accept only known shaders, or ask.
 - Cap the number and size of annotations.
@@ -383,7 +383,7 @@ every visit, M4). A link can start only built-in work: models from the registry 
 fill (`ng.trace.fill`, never code from the link; `packages/app/site/trace-ui.js:159-163`). No code from the link runs on this path.
 
 **Required fix (in F4, #69).** Validate the schema of every parameter object: kind in the registry or a built-in kind (`py`,
-`hregions`, `trace`), levels, boxes and z ranges inside the volume, `src.ids` among the UUIDs in `assets.json`, and code
+`hregions`, `trace`), levels, boxes and z ranges inside the volume, `src.ids` among the Zarr ids of the datasets' manifests (data from outside: size, number of items, and the form of paths and ids are limited, `packages/app/src/dandi-files.ts`), and code
 length capped. Regenerate at most a few layers per link automatically and ask for more. Ask before downloading reference
 weights or Pyodide for a link (for traced labels: "This link carries N traced outlines: draw them"). Cap rebuild retries.
 Use one memory budget across caches.
@@ -585,7 +585,7 @@ These are design requirements, not bugs. They are posted on the issues (links in
 
 - No silent path from a link to Python (H1).
 - The page's own data access is pinned to the DANDI bucket host (`packages/app/site/zarr.js:4,12`). The image URLs it builds come only
-  from `assets.json` or from validated hex ids (`packages/app/site/ng-hook.js:154-159`, `packages/app/site/shell.js:130`).
+  from the datasets' manifests or from validated hex ids (`packages/app/site/ng-hook.js:154-159`, `packages/app/site/shell.js:130`).
 - Reference weights are pinned by revision and checked by size and SHA-256 (`demo/nd/nd-seg.js:22-24,77-79`). Links can name
   only registered models (`isRef`, `demo/nd/nd-seg.js:54`).
 - Strings from links reach the DOM as text: banner log and line (`packages/app/site/banner.js:27,34`), and options built with

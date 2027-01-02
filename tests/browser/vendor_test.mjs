@@ -8,6 +8,7 @@
 import { chromium } from 'playwright';
 import http from 'http'; import fs from 'fs'; import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, PORT = +(process.env.PORT || 8431);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -82,7 +83,7 @@ const py = (page, code) => page.evaluate((c) => window.__hwNg.runPython(c), code
       return { name, ok: b.length === bytes && h === sha }; }));
   });
   check('onnxruntime-web 1.31.1 (exported networks) is served with its pinned JS/WASM pair', unet.length === 2 && unet.every((u) => u.ok), JSON.stringify(unet));
-  const fz = await page.evaluate(async () => { const { Zarr } = await import('/zarr.js'); const a = await (await fetch('/assets.json')).json(), z = new Zarr(a[0].zarr); await z.init(); const L = z.levels[z.top], v = await z.crop(z.top, 0, 1, 0, Math.min(64, L.shape[1]), 0, Math.min(64, L.shape[2])); let s = 0; for (const x of v) s += x; return { n: v.length, s }; });
+  const fz = await page.evaluate(async (id) => { const { Zarr } = await import('/zarr.js'); const z = new Zarr(id); await z.init(); const L = z.levels[z.top], v = await z.crop(z.top, 0, 1, 0, Math.min(64, L.shape[1]), 0, Math.min(64, L.shape[2])); let s = 0; for (const x of v) s += x; return { n: v.length, s }; }, ROWS[0].zarr);
   check('zarr chunks decode with the bundled fzstd', fz.n > 0 && fz.s > 0, JSON.stringify(fz));
   const hosts = [...new Set(requests.map((u) => new URL(u).host))], foreign = hosts.filter((h) => h !== `localhost:${PORT}` && !DATA_HOSTS.includes(h));
   check('no request leaves the site except for image data', foreign.length === 0, 'hosts: ' + hosts.join(', '));

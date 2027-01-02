@@ -13,6 +13,7 @@ Positions, layers and repeated strips are handled by ``load`` in illumination_ev
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -23,13 +24,14 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 
+import build_asset_index
 import illumination_eval as EV
 import numpy as np
 
 from allineate import illumination as IL
 
 S3 = "https://dandiarchive.s3.amazonaws.com/zarr/"
-ASSETS = os.path.join(os.path.dirname(__file__), "..", "packages", "app", "site", "assets.json")
+ASSETS = None   # the strips (--strips, a list that build_asset_index.py wrote); else DANDI's manifest, read once
 FINE, PLANES, CROPS, MIN_CROPS = 2, 6, 8, 3
 # Accepted by the estimate, but the pictures show false patches that none of its measures separates from good slabs: where the
 # faces are wrong the depth gain is too, by less than the measures can tell from tissue (docs/models/ILLUMINATION.md).
@@ -39,10 +41,14 @@ SEEN = "checked by eye: the correction creates false patches"
 HELD = "held out: this slab is kept for tests, so no correction was computed"
 
 
+@functools.cache
+def strips():
+    return build_asset_index.strips(ASSETS)
+
+
 def acquisitions():
     """(subject, session, sample, stain) of every acquisition the app lists."""
-    with open(ASSETS) as h:
-        return sorted({(r["sub"], r["session"], r["sample"], r["stain"]) for r in json.load(h)})
+    return sorted({(r["sub"], r["session"], r["sample"], r["stain"]) for r in strips()})
 
 
 def held(k):
@@ -52,8 +58,7 @@ def held(k):
 def archive_name(cache, k):
     """(sample, stain) of an acquisition in the archive now: some were renamed after the app's list was made, so it is
     looked up by the zarr id of a strip."""
-    with open(ASSETS) as h:
-        ids = {r["zarr"] for r in json.load(h) if (r["sub"], r["session"], r["sample"], r["stain"]) == tuple(k)}
+    ids = {r["zarr"] for r in strips() if (r["sub"], r["session"], r["sample"], r["stain"]) == tuple(k)}
     for r in EV.asset_list(cache, "sub-" + k[0]):
         if r.get("zarr") in ids:
             return re.search(r"_sample-(.+?)_stain-(.+?)_run-", r["path"]).groups()
@@ -180,8 +185,7 @@ def is_empty(ident):
 
 def empty(a):
     """Add `empty` to the files of the acquisitions with strips that hold no image data."""
-    with open(ASSETS) as h:
-        assets = json.load(h)
+    assets = strips()
     with open(os.path.join(a.out, "index.json")) as h:
         index = json.load(h)["acquisitions"]
     for k in acquisitions():
@@ -238,9 +242,12 @@ def main():
     p.add_argument("slabs", nargs="*", help="sub-X:sample:stain[:session]; default all")
     p.add_argument("--work", help="directory of fit and write")
     p.add_argument("--out", default="datasets/000108/illumination")
+    p.add_argument("--strips", help="a list that build_asset_index.py wrote; default: read DANDI's manifest")
     p.add_argument("--step", type=float, default=1000.0, help="grid of the two faces, um")
     p.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     a = p.parse_args()
+    global ASSETS
+    ASSETS = a.strips
     if a.what == "empty":
         return empty(a)
     if not a.work:

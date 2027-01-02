@@ -13,15 +13,15 @@ const named = (list) => list.map((n) => `"${displayName(n)}"`).join(', ');
 const layersOf = (state) => (Array.isArray(state && state.layers) ? state.layers : []);
 
 /**
- * The validator with this site's context: the DANDI zarrs of assets.json, and the registry
+ * The validator with this site's context: the Zarrs of the datasets' manifests (`files`, dandi-files.js), and the registry
  * entries run parameters are checked against. `admit(ng, { what, levelsOf })` returns
  * the state that may load now; `entries()` and `decide(allow, leave)` serve the review panel; `clear()` forgets the view when another
  * one opens. `hook()`: the viewer's hook (packages/app/site/ng-hook.js), or null while there is none.
  */
-export async function createStateGuard({ assets, registry, banner, hook = () => null, site = new URL('.', location.href).href }) {
+export async function createStateGuard({ files, registry, banner, hook = () => null, site = new URL('.', location.href).href }) {
   const models = registry ? registry.models : [];
   const ctx = {
-    site, zarrIds: new Set(assets.map((a) => a.zarr)), stains: new Set(assets.map((a) => a.stain)),
+    site, zarrIds: files.zarrs, stains: files.stains,   // filled in place when the list is read
     registry: registryMap(models),                                                // backend, precision and tiling of each model (runschema.ts, #133)
   };
   let view = null, views = 0;                                                    // the view on screen that came from outside: { what, ng, base, record }; how many there were

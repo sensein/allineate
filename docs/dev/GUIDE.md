@@ -98,7 +98,6 @@ the checkout. The recipe is "Dev loop" in [ARCHITECTURE.md](ARCHITECTURE.md#dev-
 | `packages/app/site/catalog.json` | the DANDI API and the sidecars | `python3 scripts/build_catalog.py packages/app/site/catalog.json --built YYYY-MM-DD` |
 | `terms/*.json` (in the assembled site only) | the ontologies in `scripts/terms.lock.json` | `scripts/build_terms.py` (`assemble_pages.sh` runs it) |
 | `packages/app/site/positions.json`, `packages/app/site/slab-frames.json` | `docs/models/runs/stack/slabs.json` | `python3 scripts/build_positions.py packages/app/site/positions.json packages/app/site/slab-frames.json` |
-| `packages/app/site/assets.json` | the DANDI API (metadata only) | `python scripts/build_asset_index.py packages/app/site/assets.json` |
 
 The modules, the list of datasets, and `packages/app/site/py/allineate/` are built and not in the repository (`.gitignore`): `assemble_pages.sh` makes them for
 the site. Run `npm run build` after `npm ci`, and again after a change, before the unit tests, the lint, or a single browser test. The other files of
@@ -239,6 +238,15 @@ A dataset is one file, `datasets/<number of the dandiset>.json`, and no code. Wh
    | `first` | the image to start with: its subject, sample and contrast, or its path |
    | `features` | data that only some datasets have, and where they are: a path in a dandiset. A file of the site is a stopgap, until the dataset holds them itself (#412) |
    | `front` | its card on the front page, with where each fact was looked up; or `hidden`, which says why it has none |
+
+   **Strips of slabs.** The page keeps no list of files. For a dataset with `features.tiles`, it reads DANDI's manifest of the dandiset
+   (`dandisets/<id>/<version>/assets.jsonld` on the archive's storage) and finds the strips by their paths
+   (`packages/app/src/dandi-files.ts`). `features.tiles.path` says how a path reads: `{sub}`, `{session}`, `{sample}`, `{stain}`, and
+   `{chunk}` are the parts of a strip's name, and `*` is any text within a folder or file name. Only files that also match
+   `listing.files` and are not under `sourcedata/` or `derivatives/` are shown and opened. A link may name any Zarr of the manifest, so a
+   link to a strip that was replaced still opens. The API is asked once per page when the dataset last changed; if the manifest is older,
+   the API is also asked for the paths of the slab that is opened. A script that needs the list of strips runs
+   `python3 scripts/build_asset_index.py strips.json`.
 
 3. **The order.** Add the number to `order` in `datasets/index.json`.
 4. **Build and check.** Run `npm run format`, `npm run build` and `npm test`. A field that the schema does not know is an error, and
