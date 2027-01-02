@@ -4,11 +4,13 @@
 import { chromium } from 'playwright';
 import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import * as D from './display.mjs'; import { viewIn, withView } from './link.mjs';
+import { recordedLists } from './archive_lists.mjs';   // no list of files is asked of the archive (#414)
 const PORT = +(process.env.PORT || 8469), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]); await new Promise((res) => srv.stdout.once('data', res));
 let fails = 0; const check = (name, ok, detail = '') => { if (!ok) fails++; console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail === '' ? '' : ' | ' + String(detail).slice(0, 900))); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), { still, sets, changed, ng } = D, pictures = (p) => D.pictures(p, process.env.EACH && SHOTS);
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+recordedLists(browser);
 async function start(url, n, screen = {}) {
   const p = await (await browser.newContext({ viewport: { width: 1900, height: 900 }, ...screen })).newPage(); p.on('pageerror', (e) => check('no page error', false, e.message));
   await p.goto(url); if (n) await still(p, n); else { await p.waitForFunction(() => { const h = window.__shell && window.__shell.hook(); return h && h.ready && window.__shell.current; }, null, { timeout: 180000 }); await sleep(3000); } await D.open(p); if (!n) await D.line(p, 'NN').waitFor(); await sleep(900); return p;

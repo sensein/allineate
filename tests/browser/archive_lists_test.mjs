@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import { Zarr } from '../../packages/app/site/zarr.js';
 import { LISTS, listOf, pieces, recordedFiles, strips, wanted } from './archive_lists.mjs';
+import { ROWS } from './manifest_stub.mjs';
 
 const RECORD = new URL('./archive_lists.json', import.meta.url), AT_ONCE = 4, WAITS = [0, 10000, 30000], MOST = 300000;   // ms before each round (the later ones only for strips without an answer), and for all of it
 const COARSE = ['4', '5', '6'], FINER = ['0', '1', '2', '3'];                       // every strip of the catalog has seven levels; held() looks at the last three
@@ -43,7 +44,7 @@ async function ask(ids) {
 const at = process.argv.indexOf('--write');
 if (at > 0) {
   const ids = [...Object.keys(strips), ...process.argv.slice(at + 1)], out = {}, slab = (a) => [a.sub, a.session, a.sample, a.stain].join();
-  const catalog = JSON.parse(fs.readFileSync(new URL('../../packages/app/site/assets.json', import.meta.url), 'utf8')), slabs = new Set(catalog.filter((a) => ids.includes(a.zarr)).map(slab));
+  const catalog = ROWS, slabs = new Set(catalog.filter((a) => ids.includes(a.zarr)).map(slab));
   ids.push(...catalog.filter((a) => slabs.has(slab(a))).map((a) => a.zarr)); ids.splice(0, ids.length, ...[...new Set(ids)].sort());
   await ask(ids);
   const none = ids.filter((id) => !said.has(id)); if (none.length) { console.error(`no answer for ${none.length} strips, nothing is written: ${none.join(' ')}`); process.exit(1); }

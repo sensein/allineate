@@ -8,6 +8,7 @@ import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { knownAssets } from './dandi_assets.mjs';
 import { packedHash } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8471), BASE = `http://localhost:${PORT}/`;
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.webp': 'image/webp' };
 const srv = http.createServer((q, r) => { if (q.url.length > 8000) { r.writeHead(414); return r.end(); }   // as the live site
@@ -102,7 +103,7 @@ check('an address with a view, put in on the front page, opens the view', await 
 await p.context().close();
 
 // 3b. a pasted link with a # in it, or a long text: the app reads it as it reads ?data=, and no server gets it (#532)
-{ const q = await open(BASE), rows = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'), S3 = 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/';
+{ const q = await open(BASE), rows = ROWS.filter((a) => a.sub === 'MITU01' && a.sample === '90' && a.stain === 'NN'), S3 = 'zarr://https://dandiarchive.s3.amazonaws.com/zarr/';
   const paste = async (t) => { await front(q); q.asked = []; await q.fill('#f-dandi', t); await q.click('#front form button[type=submit]'); };
   const slab = () => q.waitForFunction(() => { const c = window.__shell && window.__shell.current; return c && `${c.at.sample} ${c.at.stain} ${c.at.mode}`; }, null, { timeout: 90000 }).then((h) => h.jsonValue(), () => 'nothing');
   const said = (re) => q.waitForFunction((r) => { const e = document.getElementById('od-say'); return e && e.closest('dialog').open && new RegExp(r).test(e.textContent) && e.textContent; }, re, { timeout: 90000 }).then((h) => h.jsonValue(), () => '');
@@ -156,7 +157,7 @@ for (const u of ['?sub=MITU01h3&stain=NN&sample=4', '?app=annotate', 'index.html
     check(`the picture "${step.text}" opens its own place and size`, up && s.mode === 'explore' && !s.asks && s.at.sample === view.ui.sample && step.position.every((v, i) => Math.abs(v - s.state.position[i]) < 1) && Math.abs(wide / step.um - 1) < 0.02 && colors(s.state.layers) === colors(view.ng.layers), JSON.stringify([s.state.position, wide, colors(s.state.layers)]));
     await q.screenshot({ path: path.join(OUT, `front-zoom-${n + 1}.png`) }); await q.context().close(); } }
 
-const SLABS = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8')).map((a) => a.zarr));
+const SLABS = new Set(ROWS.map((a) => a.zarr));
 // 5a. a card with a short address opens that: a slab beside the MRI and its photo, each with its words
 const PHOTO = { asset_id: 'be169ea2-0889-458c-a585-029f7d76169a', blob: 'df6eb39a-5df4-4e87-9a57-49925410532f', zarr: null, path: 'sub-MITU01/ses-20211005h21m12s47/micr/sub-MITU01_ses-20211005h21m12s47_sample-33_photo.jpg', size: 2627417, metadata: { digest: { 'dandi:dandi-etag': '20fa71dd60145ea97a966a8ccaeb7a9c-1' } } };
 for (const d of f.datasets.filter((x) => x.front.open && !x.front.hidden)) { const q = await open(BASE), at = new URLSearchParams(d.front.open);

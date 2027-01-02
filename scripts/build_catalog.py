@@ -1,6 +1,6 @@
 """Catalog of DANDI 000108 slabs for Explore mode (issue #150): metadata only, no image data.
 
-One row per (subject, sample, stain) of packages/app/site/assets.json, from the DANDI API listing (asset paths and sizes) and each slab's
+One row per (subject, sample, stain) of the strips of DANDI's manifest (build_asset_index.py), from the DANDI API listing (asset paths and sizes) and each slab's
 BIDS sidecar (the *_SPIM.json next to its first strip): sessions, strips, bytes, voxel size, the body part the sidecar
 states, the sidecar's blob id, and the strips whose zarr has no metadata on S3: neither `.zattrs` nor `zarr.json` (a few uploads are incomplete: the page
 leaves them out of thumbnails and of the slab it opens). The page lists the dandiset live from the DANDI API and uses this
@@ -11,7 +11,7 @@ Deterministic for the same DANDI state: the listing is sorted, rows and lists ar
 is --built (or $CATALOG_BUILT, or the date of $SOURCE_DATE_EPOCH), today's only if none is given. The listing follows
 `next` links only on the DANDI API host, for at most MAX_PAGES pages; ids are checked before they go into a URL.
 
-    python3 scripts/build_catalog.py packages/app/site/catalog.json [--assets packages/app/site/assets.json] [--built YYYY-MM-DD]
+    python3 scripts/build_catalog.py packages/app/site/catalog.json [--assets strips.json] [--built YYYY-MM-DD]
 """
 
 import argparse
@@ -24,6 +24,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import build_asset_index  # noqa: E402
 
 API = "https://api.dandiarchive.org/api/dandisets/000108/versions/draft"
 API_HOST = "api.dandiarchive.org"
@@ -106,7 +108,7 @@ def summarize(sidecar):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
-    ap.add_argument("--assets", default="packages/app/site/assets.json")
+    ap.add_argument("--assets", help="a list that build_asset_index.py wrote; default: read DANDI's manifest")
     ap.add_argument("--built", default=None, help="the catalog's date (YYYY-MM-DD); default $CATALOG_BUILT, $SOURCE_DATE_EPOCH, today")
     a = ap.parse_args()
     built = a.built or os.environ.get("CATALOG_BUILT")
@@ -115,8 +117,7 @@ def main():
     built = built or dt.date.today().isoformat()
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", built):
         ap.error(f"--built: not a date: {built!r}")
-    with open(a.assets) as f:
-        assets = [x for x in json.load(f) if isinstance(x.get("zarr"), str) and UUID.match(x["zarr"])]  # ids go into URLs
+    assets = [x for x in build_asset_index.strips(a.assets) if isinstance(x.get("zarr"), str) and UUID.match(x["zarr"])]  # ids go into URLs
     zarrs = {r["zarr"]: r for r in listing("*.ome.zarr") if r.get("zarr")}
     sidecars = {r["path"]: r for r in listing("*_SPIM.json") if r.get("blob")}
     groups = {}

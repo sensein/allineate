@@ -258,7 +258,7 @@ describe('one opening plane for the stains of an acquisition', () => {
     expect(commonPlane([])).toBeNull();
   });
   it('is the same whichever stain is opened (MITU01 128), and each has its own where the stated places are far apart (MITU01 8)', async () => {
-    const assets = read('../../../packages/app/site/assets.json') as {
+    const assets = read('../../../tests/fixtures/strips-000108.json') as {
       zarr: string;
       sub: string;
       session: string;
@@ -292,7 +292,7 @@ describe('one opening plane for the stains of an acquisition', () => {
     vi.unstubAllGlobals();
   });
   it('is found also where only the finest and the coarsest level of the strips were read, as for a slab in a view beside another', async () => {
-    const assets = read('../../../packages/app/site/assets.json') as {
+    const assets = read('../../../tests/fixtures/strips-000108.json') as {
       zarr: string;
       sub: string;
       session: string;

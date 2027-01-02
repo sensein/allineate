@@ -8,7 +8,7 @@ import stated from './fixtures/stated-places.json' with { type: 'json' };
 
 const read = (f: string): unknown => JSON.parse(fs.readFileSync(new URL(`../../../packages/app/site/${f}`, import.meta.url), 'utf8'));
 const table = checkJoins(read('joins.json'));
-const assets = read('assets.json') as JoinAsset[];
+const assets = read('../../../tests/fixtures/strips-000108.json') as JoinAsset[];
 const known = new Set(assets.map((a) => a.zarr));
 const key = (a: JoinAsset) => [a.sub, a.session, a.sample, a.stain].join('/');
 const places = new Map(Object.entries(stated.images).map(([k, v]) => [k, new Map(v.map((r) => [r[0]!, r]))]));

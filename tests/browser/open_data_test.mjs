@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import jpeg from 'jpeg-js';
 import fs from 'fs'; import path from 'path'; import zlib from 'zlib'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { TILED } from './manifest_stub.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
 import { readProject } from '../../packages/app/site/project.js';
 import { freehand, openData } from './controls.mjs';
@@ -174,7 +175,7 @@ await odd('a link with a slab in place of the image', (s) => { image(s).source =
 check('a dandiset that does not hold the files is left out, and so is a name', (await odd('a link with a false dandiset and name', (s) => { s.ui.image.name = 'another brain'; image(s).name = 'another brain'; long(s.ui.image); for (const f of s.ui.image.files) f.dandiset = '000999'; }, null)) === '');
 // ---- a dandiset with a list of the site (datasets/collections): its sections in order, named as the list says; the other images on request
 { const G = await fresh(URL0 + '?app=explore&sub=MITU01'), D1 = '000001', one = (n, facts, more) => ({ ...more, id: id(n), path: files.find((f) => f.asset_id === id(n)).path, props: { subject: 'A' }, facts, open: { assets: [{ asset: id(n) }] } });
-  const list = { 'index.json': { v: 1, datasets: [{ id: D1, name: 'Made up', entries: 'a.json', license: 'CC-BY-4.0', citation: 'Nobody.', contrasts: [{ id: 'DF', meaning: 'dark field' }] }] }, 'a.json': { v: 1, dataset: D1, version: '0.1.2', entries: [one(1, { section: 'c2s1', contrast: 'DF', position: 700, from: 'assumed' }, { thumb: 'small.png' }), one(2, { section: 'c1s2', contrast: 'BF', position: -300, from: 'assumed' }), one(3, { section: 'c1s9', contrast: 'Nissl' })] } };
+  const list = { 'index.json': { v: 1, datasets: [TILED, { id: D1, name: 'Made up', entries: 'a.json', license: 'CC-BY-4.0', citation: 'Nobody.', contrasts: [{ id: 'DF', meaning: 'dark field' }] }] }, 'a.json': { v: 1, dataset: D1, version: '0.1.2', entries: [one(1, { section: 'c2s1', contrast: 'DF', position: 700, from: 'assumed' }, { thumb: 'small.png' }), one(2, { section: 'c1s2', contrast: 'BF', position: -300, from: 'assumed' }), one(3, { section: 'c1s9', contrast: 'Nissl' })] } };
   await G.context().route('**/collections/**', (r) => { const j = list[r.request().url().split('/collections/')[1]]; if (r.request().url().endsWith('/collections/small.png')) return r.fulfill({ contentType: 'image/png', body: png16(200, 100, () => 65535) }); return j ? r.fulfill({ json: j }) : r.fulfill({ status: 404, body: '' }); });
   await G.goto(`${URL0}?data=${D1}`); await G.waitForFunction(() => /License/.test(document.getElementById('od-say')?.textContent || ''), null, { timeout: 60000 }); const rows = () => G.$$eval('#od-rows small', (l) => l.map((e) => e.textContent.split(' · ').slice(0, 3).join(' · ')));
   check('the list of the site: its images in the order of the cut, with its names', (await rows()).slice(0, 2).join(' | ') === 'section c1s2 · BF · at -300 µm (assumed) | section c2s1 · DF · at 700 µm (assumed)' && (await rows()).length === 3 && /section c1s9 · Nissl/.test((await rows())[2]), (await rows()).join(' | '));

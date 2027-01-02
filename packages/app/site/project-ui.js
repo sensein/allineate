@@ -27,7 +27,7 @@ export function modeAfterLoad(savedUi) {
 
 /**
  * Wire the "Project file" controls. `restore({ ui, ng }, source)` opens a saved view in a new Neuroglancer frame (shell.js); `hook()` is
- * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (assets.json) the sources are described with;
+ * that frame's window.__hwNg, `onScreen()` the slab on screen (restore resolves to the one it opened); `assets` the DANDI zarr rows (dandi-files.js) the sources are described with;
  * `askAway(also)` asks about what the last file has and this page does not since a reload, and about `also`, false: do not save;
  * `shapesHere()` waits until the shapes are in a viewer that was loaded again alone, and throws when they do not come (#568);
  * `sayNames(texts)` says that names typed for the shapes of these label documents go into the file, false: do not save;

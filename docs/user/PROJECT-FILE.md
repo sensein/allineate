@@ -127,7 +127,7 @@ use until they land:
 - A label file dropped on the page goes to the same loader as **Load labels**, which does not yet cap its size, chunk
   count and decompression (issue #77, pull request #89). A project file's own labels are capped.
 - The run parameters and the Neuroglancer state in a file are not validated yet: zarr ids are not checked against
-  `assets.json`, and the state does not go through `sanitizeState()` (issue #69, pull request #88).
+  the Zarrs of the datasets' manifests, and the state does not go through `sanitizeState()` (issue #69, pull request #88).
 
 Also not done:
 

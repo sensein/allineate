@@ -5,7 +5,8 @@
   python scripts/slab_places.py --moves    only lays the later moves on the file that is there; needs no archive
   python scripts/slab_places.py --map      only makes the map again: the order and the box of each slab, and packages/app/site/slab-map.webp
 
-Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and packages/app/site/assets.json. When the fit is repeated, run it again: the file says
+Reads docs/models/runs/stack/slabs.json (docs/models/STACK.md) and the strips of DANDI's manifest (build_asset_index.py;
+--strips FILE for a list that it wrote, as for the ids that the fit was made with). When the fit is repeated, run it again: the file says
 from which data it was made and on which day. A matrix takes um in the space of the MRI (its x, y, z) to the um that the files of a stain
 state for its strips. So it belongs to the places stated there. `page` says which stain's matrix holds for all stains at the corrected
 places, and how far the slab is moved down there.
@@ -30,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from allineate import strip_meta  # noqa: E402
 from allineate.places import StripPlaces  # noqa: E402
+
+import build_asset_index  # noqa: E402
 
 FIT = "docs/models/runs/stack/slabs.json"
 MOVES = "docs/models/runs/stack/moves.json"  # later places of 49 slabs, the ones that the labels and the stacked overview use
@@ -223,7 +226,8 @@ def main():
     if "--map" in sys.argv[1:]:
         return write(with_map(json.loads(OUT.read_text())))
     fit = json.loads((ROOT / FIT).read_text())
-    assets = {a["zarr"]: a for a in json.loads((ROOT / "packages" / "app" / "site" / "assets.json").read_text())}
+    listed = sys.argv[sys.argv.index("--strips") + 1] if "--strips" in sys.argv else None
+    assets = {a["zarr"]: a for a in build_asset_index.strips(listed)}
     sessions = {}
     for a in assets.values():
         if a["sub"] == "MITU01":

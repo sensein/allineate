@@ -6,7 +6,8 @@ import { presetShader } from '@allineate/core';
 import { schemaErrors } from '../../annotate/test/jsonschema-lite.js';
 import { joinDatasets, LIST, readDatasets } from '../../../scripts/datasets.mjs';
 import { parseEntries, parseIndex } from '../src/entries.js';
-import { BUILT_IN, LISTING, parseCatalog, STAIN_NOTES, STAIN_WORDS, stainOrder, subjectOrder } from '../src/modes/catalog.js';
+import { BUILT_IN, parseCatalog, STAIN_NOTES, STAIN_WORDS, stainOrder, subjectOrder } from '../src/modes/catalog.js';
+import { tiledDatasets } from '../src/dandi-files.js';
 
 interface DatasetFile {
   entries?: string;
@@ -60,7 +61,7 @@ describe('the form of a dataset file', () => {
     const bad = (o: Record<string, unknown>) => expect(errors(o).length, JSON.stringify(o)).toBeGreaterThan(0);
     for (const f of ['../a.json', '/a.json', 'https://example.org/a.json', '//example.org/a.json', 'a/../b.json', '.git/a.json', '']) {
       bad({ entries: f });
-      bad({ features: { tiles: { file: f } } });
+      bad({ features: { slabs: { file: f } } });
       bad({ listing: { ...(slabs.listing as object), snapshot: f } });
     }
     const paths = [
@@ -80,7 +81,8 @@ describe('the form of a dataset file', () => {
       'javascript:alert(1)',
     ];
     for (const p of paths) {
-      bad({ features: { tiles: { dandiset: '000108', version: 'draft', path: p } } });
+      bad({ features: { slabs: { dandiset: '000108', version: 'draft', path: p } } });
+      bad({ features: { tiles: { path: p } } });
       bad({ first: { path: p } });
     }
     for (const g of ['..', '../*.ome.zarr', 'a/../*', '/etc/*', '//evil.test/*', 'https://example.org/*', '']) {
@@ -93,7 +95,7 @@ describe('the form of a dataset file', () => {
       bad({ front: { ...(slabs.front as object), license_url: u } });
     for (const src of ['https://example.org/a.webp', '../a.webp', 'featured/a.svg'])
       bad({ front: { ...(slabs.front as object), picture: { ...(slabs.front as { picture: object }).picture, src } } });
-    expect(errors({ features: { tiles: { dandiset: '000108', version: 'draft', path: 'derivatives/a+b/x.json' } } })).toEqual([]);
+    expect(errors({ features: { slabs: { dandiset: '000108', version: 'draft', path: 'derivatives/a+b/x.json' } } })).toEqual([]);
     expect(errors({ listing: { ...(slabs.listing as object), files: 'rawdata/sub-*/micr/*_a..b.ome.zarr' } })).toEqual([]);
   });
   it('a color is a color', () => {
@@ -102,6 +104,10 @@ describe('the form of a dataset file', () => {
 });
 
 describe('what the dataset files name', () => {
+  it('a path of strips has all parts of a name, and a list of files to look in', () => {
+    const tiled = tiledDatasets({ datasets: Object.values(files.datasets) });
+    expect(tiled.map((d) => d.dandiset)).toEqual(all.filter(([, d]) => d.features?.tiles).map(([id]) => id));
+  });
   it('files are there', () => {
     for (const [id, d] of all) {
       if (d.entries) expect([id, there(`datasets/collections/${d.entries}`)]).toEqual([id, true]);
@@ -216,9 +222,8 @@ describe('DANDI:000108, as Explore has it built in', () => {
       expect([c.meaning!, ...(c.also ?? [])].sort()).toEqual([...STAIN_WORDS[id]!].sort());
     }
   });
-  it('the live list, the license and the id are the same', () => {
-    const { dandiset, version } = d.listing!;
-    expect(LISTING.endsWith(`/dandisets/${dandiset}/versions/${version}/assets/`)).toBe(true);
+  it('the license and the id are the same', () => {
+    const { dandiset } = d.listing!;
     expect([dandiset, slabs.license]).toEqual([BUILT_IN.id, BUILT_IN.license]);
   });
 });

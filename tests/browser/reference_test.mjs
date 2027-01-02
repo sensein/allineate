@@ -74,6 +74,7 @@ async function archive(ctx) {
     const hit = want ? L.filter(({ row: q }) => q.path === want) : []; return json(r, { count: hit.length, next: null, results: hit.map((f) => f.row) });
   });
   await ctx.route('https://dandiarchive.s3.amazonaws.com/**', async (r) => {
+    if (r.request().url().includes('/dandisets/')) return r.fallback();   // the manifest (manifest_stub.mjs)
     const u = r.request().url(), z = /\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(new URL(u).pathname), method = r.request().method(); if (method === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
     let b = null; if (u === BLOB) { asked.push(`template ${method}`); b = replaced ? TEMPLATE.subarray(9) : TEMPLATE; } else if (z) { const f = L.find(({ row: q }) => q.zarr === z[1]); b = f && (big?.[z[1]] || (tissue ? tissue[/_stain-(\w+)/.exec(f.row.path)[1]] : f.o)).get(z[2]); } else return r.fallback();
     if (!b) return r.fulfill({ status: 404, headers: cors, body: '' }); if (method === 'HEAD') return r.fulfill({ status: 200, headers: { ...cors, 'content-length': String(b.length) } });

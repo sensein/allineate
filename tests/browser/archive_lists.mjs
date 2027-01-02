@@ -1,11 +1,13 @@
 // The lists of files that the page asks the data archive for, answered from a record (#414). For the note on missing parts, the page asks
 // for one list of the three coarsest levels of each strip it opens (`held` in packages/app/site/zarr.js), some 3,500 lists in a run of all tests. An
 // archive that is busy then failed tests that are about something else.
-//   recordedLists(browser);     on every context the browser opens. watchCsp (csp_watch.mjs) does it too, so most tests have it already
+//   recordedLists(browser);     on every context the browser opens. watchCsp (csp_watch.mjs) does the same for the lists, so most tests have it
+// recordedLists also answers for the list of the strips (manifest_stub.mjs), which watchCsp has from stubDandiApi (dandi_api_stub.mjs).
 // The record is archive_lists.json. A strip that is not in it is asked for in the archive, as before, and the last lines of the test name it
 // (LISTS ...): no failure, but write it into the record. archive_lists_test.mjs does that, and compares the record with the archive once a day.
 // With LIVE (the nightly check of the deployed site) nothing is answered here: that page asks the archive itself.
 import fs from 'node:fs';
+import { CHANGED, stubManifest } from './manifest_stub.mjs';
 
 /** strip -> level -> the grid of its pieces [z, y, x], when all are there, or the names of those that are ('z/y/x'). A finer level that is not named has pieces */
 export const strips = JSON.parse(fs.readFileSync(new URL('./archive_lists.json', import.meta.url), 'utf8')).strips;
@@ -48,7 +50,15 @@ export async function listsOf(ctx) {
 }
 export function recordedLists(browser) {
   const newContext = browser.newContext.bind(browser);
-  browser.newContext = async (o) => listsOf(await newContext(o));
+  browser.newContext = async (o) => {
+    const ctx = await listsOf(await newContext(o));
+    if (!process.env.LIVE) {                                                        // neither the manifest nor the API is asked
+      await stubManifest(ctx);
+      await ctx.route('https://api.dandiarchive.org/api/dandisets/000108/', (r) => r.fulfill({ contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ draft_version: { modified: CHANGED } }) }));
+    }
+    return ctx;
+  };
   browser.newPage = async (o) => {                                                  // as Playwright's own: the page owns its context
     const ctx = await browser.newContext(o), page = await ctx.newPage();
     page.once('close', () => { ctx.close().catch(() => {}); });

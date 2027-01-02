@@ -23,10 +23,14 @@ import { RunCodes } from './python-run.js';
 import { installReviewPanel, foreignAncestors, sha256Hex } from './review.js';
 import { askChoice, copyInClick, SavedShapes, talkWithSets, withoutTalk, describeKeptNames, describeLabelExport, commentsLine, describeLink, hasPython, linkContents, linkLayers, namesLine, typedNames, Drafts, draftTime, forgetDeleted, keepStart, keepLost, keptHash, withMode, drawnAsSaved, notesAsSaved, otherAddress } from './share.js';
 import { createStateGuard } from './state-guard.js';
+import { siteFiles } from './dandi-files.js';
 import { fitTo, imageBeside, imagesOf, neighborBeside, neighborOf, inColors, installSetBar, installStackChip, mriFor, photoFor, pieceOf, readLooks, readViewSet, slabBeside, isNear, isResultLayer, onImages, resultOver, resultsAgain, sameTissue } from './view-sets.js';
 
 const $ = (id) => document.getElementById(id);
-const assets = await (await fetch('assets.json')).json();
+// the strips of the slabs (packages/app/src/dandi-files.ts): empty until a slab or a link of one needs them
+const files = siteFiles(new URL('./', location.href).href), assets = files.strips;
+{ const at = window.__hwStart || location, q_ = new URLSearchParams(at.search);   // an address that names a slab: read early, beside the rest of the start
+  if (['stain', 'sub', 'sample', 'channels'].some((k) => q_.get(k)) || /(^|[#&])id=/.test(at.hash)) files.load().catch(() => {}); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 banner.init(); banner.setStream(() => null);
 // framed by a page of another origin (issue #71): that page can overlay and click this one, so warn, and run no code from a link
@@ -39,12 +43,32 @@ try { if ('serviceWorker' in navigator) { await navigator.serviceWorker.register
 
 // ---- sample selection
 const PRIMARY = ['YO', 'NN', 'LEC'];
-const stains = [...new Set(assets.map((a) => a.stain))].sort((a, b) => (PRIMARY.indexOf(b) + 1) - (PRIMARY.indexOf(a) + 1) || a.localeCompare(b));
-stains.forEach((s) => $('stain').add(new Option(s + ({ YO: ' (nuclei)', NN: ' (neurons)', LEC: ' (vessels)' }[s] || ''), s)));
-const subjects = [...new Set(assets.map((a) => a.sub))].sort((a, b) => (a === 'MITU01' ? -1 : b === 'MITU01' ? 1 : a.localeCompare(b)));   // the BICCN dashboard's subject first
-subjects.forEach((s_) => $('sub').add(new Option(s_, s_)));
+let subjects = [], saidNote = '';
+/** the list of strips, once, and with it what the pickers offer; said when it is not the archive's latest */
+async function needStrips() {
+  await files.load();
+  if (files.note && files.note !== saidNote) { saidNote = files.note; banner.log(files.note, 'error'); }
+  if (subjects.length) return;
+  const stains = [...new Set(assets.map((a) => a.stain))].sort((a, b) => (PRIMARY.indexOf(b) + 1) - (PRIMARY.indexOf(a) + 1) || a.localeCompare(b));
+  stains.forEach((s) => $('stain').add(new Option(s + ({ YO: ' (nuclei)', NN: ' (neurons)', LEC: ' (vessels)' }[s] || ''), s)));
+  subjects = [...new Set(assets.map((a) => a.sub))].sort((a, b) => (a === 'MITU01' ? -1 : b === 'MITU01' ? 1 : a.localeCompare(b)));   // the BICCN dashboard's subject first
+  subjects.forEach((s_) => $('sub').add(new Option(s_, s_)));
+}
+/** the same at the start of the page; a list that cannot be read is said over the view, with a way to try again */
+async function wantStrips() {
+  const n = opens;
+  try { await needStrips(); return true; } catch (e) {
+    banner.log(e.message, 'error'); if (n !== opens) return false; clearView(''); $('openfail').textContent = `No slab can be shown. ${e.message}. `; $('openfail').hidden = false;
+    const b = Object.assign(document.createElement('button'), { type: 'button', id: 'strips-again', textContent: 'Try again' }); b.onclick = () => location.reload(); $('openfail').append(b);
+    return false;
+  }
+}
 const inSub = (a) => a.stain === $('stain').value && a.sub === $('sub').value;                      // slab numbers repeat across subjects: always select by (subject, stain, sample)
-const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk);
+// A link or project file of one strip whose file was replaced on DANDI since opens the earlier file, which it was made on: it stands for the strip of the same name
+let oldStrip = null, linkStrip = null;                                          // linkStrip: the strip that a link or project file names, until it is opened
+const sameStrip = (a, b) => ['sub', 'session', 'sample', 'stain', 'chunk'].every((k) => a[k] === b[k]);
+const asLinked = (a) => (oldStrip && $('mode').value === 'strip' && sameStrip(a, oldStrip) ? oldStrip : a);
+const sel = () => assets.filter((a) => inSub(a) && a.sample === $('sample').value && (!$('session').value || a.session === $('session').value)).sort((a, b) => a.chunk - b.chunk).map(asLinked);
 function fillSubjects() { const have = new Set(assets.filter((a) => a.stain === $('stain').value).map((a) => a.sub)), cur = $('sub').value; [...$('sub').options].forEach((o) => { o.disabled = !have.has(o.value); }); if (!have.has(cur)) $('sub').value = subjects.find((x) => have.has(x)); }
 function fillSamples() { fillSubjects(); const ss = [...new Set(assets.filter(inSub).map((a) => a.sample))].sort((a, b) => +a - +b); $('sample').replaceChildren(); ss.forEach((v) => $('sample').add(new Option('sample ' + v, v))); fillSessions(); }
 function fillSessions() {
@@ -57,7 +81,7 @@ function fillStrips() { $('strip').replaceChildren(); sel().forEach((a) => $('st
 // "show experimental models" toggle (and a warning); retired ones never (issue #6, docs/models/STATUS.md).
 let registry = null;
 try { registry = await loadRegistry(new URL('models/', location.href).href); } catch (e) { banner.log('model registry unavailable: ' + e.message, 'error'); }
-const guard = await createStateGuard({ assets, registry, banner, hook: () => hook() });   // shared state is checked before it loads (issue #69, state-guard.js)
+const guard = await createStateGuard({ files, registry, banner, hook: () => hook() });   // shared state is checked before it loads (issue #69, state-guard.js)
 const NONE = { key: '', label: 'None (image only)', stains: null, note: '' };
 let MODELS = [NONE];
 function buildModels() { MODELS = [...(registry ? menuEntries(registry, { experimental: true }) : []), NONE]; }
@@ -86,7 +110,7 @@ const filesPlaces = () => $('strips-files').checked, slabValues = () => (filesPl
 let current = null, polled = 0, wasBusy = false, runTask = null, infoHook = null, viewStain = null;
 // ---- channels (issue #18): the other stains of this acquisition as channels of the view, and the channel manager (channels-ui.js)
 const channels = installChannels({
-  root: $('chanpanel'), measuring: (on) => { $('hw-measuring').textContent = on ? 'Setting brightness…' : ''; }, assets, hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY,
+  root: $('chanpanel'), measuring: (on) => { $('hw-measuring').textContent = on ? 'Setting brightness…' : ''; }, assets, find: (id) => files.find(id), hook: () => hook(), log: (m, k) => banner.log(m, k), order: PRIMARY,
   at: () => ({ ...(current ? current.at : { sub: $('sub').value, sample: $('sample').value, session: $('session').value, stain: $('stain').value, mode: $('mode').value }),
     swOk, values: slabValues() }),
   geometry: () => current && { sp: current.sp, origin: current.off, ids: current.ids } });
@@ -105,8 +129,8 @@ function regionsOn() {
     : !even ? 'The regions are off: they fit the strips at their corrected places. Switch “Strips where the files put them” off, under More in Display.' : '';
   return { key: [sub, session, sample, mode, even, !!c.joins].join('/'), slab: { sub, session, sample, sp: c.sp, off: c.off }, ...(no ? { no } : {}) };
 }
-const joins = new Joins(new URL('./', location.href).href, async () => assets);   // where the strips fit together (#295); the viewer's page reads it itself
-const evenFiles = new EvenFields(new URL('./', location.href).href, async () => assets);
+const joins = new Joins(new URL('./', location.href).href, async () => (await files.load()).rows());   // where the strips fit together (#295); the viewer's page reads it itself
+const evenFiles = new EvenFields(new URL('./', location.href).href, async () => (await files.load()).rows());
 function setPrimary(st) {                                                        // another stain of this acquisition becomes the first channel (model input)
   const was = $('stain').value, keep = { sample: $('sample').value, session: $('session').value, chunk: (assets.find((a) => a.zarr === $('strip').value) || {}).chunk };
   const has = (id, v) => [...$(id).options].some((x) => x.value === v);
@@ -120,7 +144,7 @@ function setPrimary(st) {                                                       
 const pickers = () => ({ sub: $('sub').value, stain: $('stain').value, sample: $('sample').value, session: $('session').value, mode: $('mode').value, strip: $('strip').value });
 const nameOf = (at) => at.name || `${at.sub} ${at.stain} sample ${at.sample}`;
 /** the name of the image that labels belong to (its id); null: this page does not know it */
-const imageName = (asset) => { const id = String(asset || '').split('+')[0], a = assets.find((q) => q.zarr === id || (anew.get(q.zarr) || { was: [] }).was.includes(id)); return a ? nameOf(a) : null; };
+const imageName = (asset) => { const id = String(asset || '').split('+')[0], a = files.find(id) || assets.find((q) => (anew.get(q.zarr) || { was: [] }).was.includes(id)); return a ? nameOf(a) : null; };
 /** An image of the dandiset can be stored anew under another id (#242). Shapes and labels made on the one before hold, unless it got room for missing camera images (zarr.js, madeOn) */
 const madeHere = (kept, now) => { const m = kept && now && madeOn(kept, now); return !!m && !m.filled.length; };
 /** the strips that got such room, for a text */
@@ -341,8 +365,24 @@ async function wholeSlabs(ng, ids, rows, skip) {
  */
 async function open(ngOverride = null, stains = [], skip = [], what = 'link') {   // what: 'link' or 'project file' (the state guard's prompts)
   annotateGeneric(false);
-  const at = pickers(), rows = sel().filter((a) => !skip.includes(a.zarr)), note = nameNote, n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens; heldRoles = ngOverride ? rolesIn(viewSet) : [];
-  const bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
+  const at = pickers(); let note = nameNote; const n = clearView(`Opening ${nameOf(at)}…`), latest = () => n === opens; if (!ngOverride) plainView = opens; heldRoles = ngOverride ? rolesIn(viewSet) : [];
+  if (files.stale) {                                                            // the list is older than the dataset: this slab is asked for anew
+    await files.piece(at.sub, at.sample); if (!latest()) return null; if (files.note !== saidNote) { saidNote = files.note; banner.log(files.note, 'error'); }
+    const keep = { session: $('session').value, strip: $('strip').value }; fillSessions(); if ([...$('session').options].some((o) => o.value === keep.session)) { $('session').value = keep.session; fillStrips(); }
+    if ([...$('strip').options].some((o) => o.value === keep.strip)) $('strip').value = keep.strip;
+  }
+  // One strip: by its name, since its file may have been replaced on DANDI. A link to the earlier file opens that; a choice of the person, the file of today
+  if (at.mode === 'strip') {
+    // (some strips have two files of one name: a file of today is taken itself); one of another slab than the pickers name is not this strip
+    const want = linkStrip || at.strip, f = want ? files.find(want) : null, s = f && ['sub', 'sample', 'stain'].every((k) => f[k] === at[k]) && (!at.session || f.session === at.session) ? f : null, now = s ? assets.find((a) => a.zarr === want) || assets.find((a) => sameStrip(a, s)) : null, linked = !!linkStrip || want === oldStrip?.zarr;
+    oldStrip = s && now && now.zarr !== want && linked ? s : null;
+    at.strip = oldStrip ? want : now ? now.zarr : s ? want : '';
+    const t = oldStrip ? `The file of strip ${s.chunk} was replaced on DANDI after this link or file was made. The earlier file is shown.` : want && !s ? `The strip that was asked for (${String(want).slice(0, 40)}) is ${f ? 'of another slab' : 'in no list of this site'}. Another strip is shown.` : '';
+    if (t) { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }
+    fillStrips(); if (at.strip) $('strip').value = at.strip;
+  }
+  linkStrip = null;
+  const rows = sel().filter((a) => !skip.includes(a.zarr)), bt = banner.start('open', `Opening ${at.mode === 'slab' ? `the stitched slab (${rows.length} strips)` : 'one strip'} · ${nameOf(at)}`);
   try {
     if (!rows.length) throw new Error('the list of the app has no strips for it');
     if (at.mode !== 'slab') at.strip ||= rows[0].zarr; else evenFiles.prefetch(rows[0].zarr);   // for the opening plane, and the correction is there with the first chunks
@@ -371,7 +411,7 @@ async function open(ngOverride = null, stains = [], skip = [], what = 'link') { 
     openFrame(f, 'ng/index.html?embedded=1', JSON.stringify(state)); $('ng').replaceWith(f);
     current = { at, joins: !!join, opening: ngOverride ? opening : () => z0, ...(ngOverride && state.layout ? { layout: state.layout } : {}), skip, ids, sp, off, dropped: src.dropped || [], lacks: src.lacks || [], members: [...src.members || [], ...src.spare || []], shape: extent, channels: [{ stain: at.stain, layer: state.layers[0].name }, ...extra] }; seen = current; polled = 0; wasBusy = false; refreshSets(); photoAhead(current);
     banner.finish(bt, true, `${ids.length} strip${ids.length > 1 ? 's' : ''}${current.dropped.length ? `, the archive states ${current.dropped.length} of them on top of others` : ''}${current.lacks.length ? `, ${current.lacks.length} not complete in the archive` : ''}, level-0 grid ${L0.shape.join(' x ')}`);
-    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note);
+    if (nameNote) { $('missnote').textContent = nameNote; $('missnote').hidden = false; } sayOver(note); sayOver(files.over);   // a list that may be old is said over the image
     updateInfo(); return current;
   } catch (e) {
     if (!latest()) return replaced(bt);
@@ -550,6 +590,7 @@ async function openList({ dataset, all }, note) {
 /** an image as a link or project file names it (packages/app/src/image-spec.ts) */
 async function openSpec(spec, ng, what, arrangement = null, note = '') {      // note: what the page says about the link or file (nameNote)
   const n = clearView('Opening the image…', 'Opening the image…'); imageEven();
+  if (!subjects.length && ng && /virtual\/(?:[0-9a-f]{32}\/)?slab\//.test(JSON.stringify(ng))) await needStrips().catch((e) => banner.log(e.message, 'error'));
   try { const p = await dataPanel(), im = await p.fromSpec(spec, what, ng); if (!im) throw new Error('its folder was not chosen. Load the project again to choose it'); if (ng && im.info.id !== spec.id) ng = JSON.parse(JSON.stringify(ng).replaceAll(spec.id, im.info.id));   // a view from before the ids were lasting
     return n === opens ? await showImage({ ...im, say: [note, im.say].filter(Boolean).join(' ') }, ng ? rebase(ng) : null, what, arrangement) : null; } catch (e) {
     if (n !== opens) return null; banner.log(`the image could not be opened: ${e.message}`, 'error');
@@ -992,7 +1033,7 @@ $('sub').onchange = () => { fillSamples(); choose(); };
 $('sample').onchange = () => { fillSessions(); choose(); };
 $('session').onchange = () => { fillStrips(); choose(); };
 $('mode').onchange = () => { $('strip').hidden = $('striplab').hidden = $('mode').value !== 'strip'; choose(); };
-$('strip').onchange = () => choose();
+$('strip').onchange = () => { linkStrip = null; choose(); };
 $('model').onchange = showModelNote;
 $('segalpha').oninput = () => { $('segalpha-v').textContent = $('segalpha').value + '%'; const h = hook(); if (h && h.setSegAlpha) h.setSegAlpha($('segalpha').value / 100); };
 $('depth').onchange = () => { const h = hook(); if (h) h.setDepth($('depth').value); };
@@ -1237,6 +1278,7 @@ $('copy').onclick = async () => {
 $('regen').onclick = async () => { const h = hook(); if (!h) return; const n = await h.regenSeg(); banner.log(n ? `regenerating ${n} segmentation layer(s) from their parameters` : 'no segmentation layers to regenerate', n ? 'info' : 'error'); };
 /** the slab that a pasted link names (packages/app/src/pasted-link.ts), whole or the one strip of the link; false when the list has none of its images. What stays out is said with the view. */
 async function slabOf({ zarrs, others }) {
+  if (!subjects.length) await needStrips();
   const hit = zarrs.map((id) => assets.find((a) => a.zarr === id)).filter(Boolean), a = hit[0]; if (!a) return false;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session, ...(zarrs.length > 1 ? { mode: 'slab' } : { mode: 'strip', strip: a.zarr }) };
   const left = zarrs.length + others - hit.filter((x) => x.sub === a.sub && x.stain === a.stain && x.sample === a.sample && x.session === a.session).length, { leftText, ONLY_IMAGES } = await import('./open-data.js');
@@ -1697,9 +1739,11 @@ async function sayDeleted(d) {
 }
 /** the same work while no image is open: what waits, and how its image opens. Annotate then asks about it, as above */
 async function keptWork() {
-  return (await drafts.waiting()).map(({ id, name, at, count, asset, open: how }) => {
+  const waiting = await drafts.waiting();
+  if (waiting.some((d) => !d.open)) await needStrips().catch(() => {});           // only work without its own way to open needs the list of strips
+  return waiting.map(({ id, name, at, count, asset, open: how }) => {
     const slab = how ? how.at : assets.find((a) => a.zarr === asset.split('+')[0]), image = how && how.image;
-    return { id, name, at, count, ...(image || slab ? { open: () => { window.__modes.setMode('annotate'); if (image) return openSpec(image, null, 'link'); setPickers({ mode: 'slab', ...slab }); choose(); } } : {}) };
+    return { id, name, at, count, ...(image || slab ? { open: async () => { window.__modes.setMode('annotate'); if (image) return openSpec(image, null, 'link'); if (!subjects.length) await needStrips(); setPickers({ mode: 'slab', ...slab }); choose(); } } : {}) };
   });
 }
 /** a new Neuroglancer frame (another sample, a link): push the controls into it */
@@ -1771,11 +1815,13 @@ const sayUnread = (read, what) => { const t = problemsText(read, what); if (t) {
 /** set the sidebar from a link's (or project's) `ui`; returns the notice about its model, if any */
 function applyUi(ui, pick = {}) {
   numbersBack = ui.numbers ? { of: ui.numbers, at: opens + 1 } : null;
-  const start = assets.find((a) => a.zarr === pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
+  const start = files.find(pick.id) || assets.find((a) => a.stain === (ui.stain || pick.stain || 'YO') && a.sub === (ui.sub || pick.sub || 'MITU01') && a.sample === (ui.sample || pick.sample || '98')) || assets.find((a) => a.stain === 'YO' && a.sub === 'MITU01') || assets[0];
   // a link may name a model that is now experimental or retired (issue #6): show it, never switch silently
   const linkModel = ui.model && registry ? registry.models.find((m) => m.id === ui.model) : null;
-  $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); fillModels();
+  if (start && subjects.length) { $('stain').value = start.stain; $('sub').value = start.sub; fillSamples(); $('sample').value = start.sample; fillSessions(); $('session').value = ui.session && [...$('session').options].some((o) => o.value === ui.session) ? ui.session : start.session; fillStrips(); }
+  fillModels();
   if (ui.mode && ui.mode !== 'image') { $('mode').value = ui.mode; $('strip').hidden = $('striplab').hidden = ui.mode !== 'strip'; }
+  oldStrip = null; linkStrip = ui.mode === 'strip' && typeof ui.strip === 'string' && ui.strip ? ui.strip : null;   // open() finds it, also after the list is renewed
   if (ui.strip && [...$('strip').options].some((o) => o.value === ui.strip)) $('strip').value = ui.strip;
   { const even = pick.even ?? !!ui.even, files = pick.even === undefined && (ui.strips === 'files' || ui.strips === 'page') ? ui.strips === 'files' : !even; showPlaces(files, even); }   // a link of before has `even` alone: off meant the places in the files, too
   linkPlaces = typeof ui.places === 'string' ? ui.places.slice(0, 20) : ''; evenAsked = false; askedSeams = !!ui.seams && !ui.even;           // a link with ui.seams and a view still shows it
@@ -1802,6 +1848,7 @@ function applyUi(ui, pick = {}) {
  */
 async function restore(saved, source = 'This view (a link or a project file)') {
   const read = readableView(saved); saved = read.view || { ui: {} };
+  if (!(saved.ui && saved.ui.image) && !subjects.length) await needStrips();
   viewSource = source; nameNote = ''; editorOffers.clear(); applyUi(named(saved)); sayUnread(read, 'view'); viewSet = readViewSet(saved.ui && saved.ui.views); viewLooks = viewSet ? viewSet.looks : readLooks(saved.ui && saved.ui.looks); seenRef = null; if (saved.ui && saved.ui.image) return openSpec(saved.ui.image, saved.ng, 'project file', saved.ui.views, nameNote);
   return open(saved.ng ? rebase(saved.ng) : null, [], [], 'project file');
 }
@@ -1811,26 +1858,39 @@ async function restore(saved, source = 'This view (a link or a project file)') {
  */
 function named(saved) {
   const u = saved.ui || {}, im = saved.ng && (saved.ng.layers || []).find((l) => l.type === 'image'); if (!im) return u;
-  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = assets.find((q) => q.zarr === id);
+  const id = ((JSON.stringify(im.source) || '').match(/(?:virtual\/(?:[0-9a-f]{32}\/)?slab|dandiarchive\.s3\.amazonaws\.com\/zarr)\/([0-9a-f-]{36})/) || [])[1], a = files.find(id);
   if (!a) return u;
   const at = { sub: a.sub, stain: a.stain, sample: a.sample, session: a.session };
   if (u.mode === 'strip') at.strip = a.zarr;                                    // one strip: which one is part of its name
-  const off = Object.keys(at).filter((k) => u[k] !== undefined && u[k] !== '' && String(u[k]) !== at[k]), named_ = assets.find((q) => q.zarr === u.strip), strip = (q) => (off.includes('strip') && q ? `, strip ${q.chunk}` : ''), cut = (v) => String(v).replace(/^(.{40}).+$/su, '$1…');
+  const off = Object.keys(at).filter((k) => u[k] !== undefined && u[k] !== '' && String(u[k]) !== at[k]), named_ = files.find(u.strip), strip = (q) => (off.includes('strip') && q ? `, strip ${q.chunk}` : ''), cut = (v) => String(v).replace(/^(.{40}).+$/su, '$1…');
   if (off.length) { nameNote = `The link or file names ${cut(u.sub ?? at.sub)} ${cut(u.stain ?? at.stain)} sample ${cut(u.sample ?? at.sample)}${strip(named_)}${off.includes('session') ? ` (${cut(u.session)})` : ''}, but its image is ${nameOf(at)}${strip(a)} (${at.session}). The image is shown under its own name.`; banner.log(nameNote, 'error'); }
   return { ...u, ...at };
 }
 const ui = shared && shared.ui || {}; viewSet = readViewSet(ui.views) || (shared ? null : readViewSet({ v: 2, set: q.get('views'), views: [{ show: ['stains'] }] })); viewLooks = viewSet ? viewSet.looks : readLooks(ui.looks);   // ?views=mri: a set by its name, as it is for this slab
 if (ui.image) imageEven();                                                        // a link to an image says so from the start: the top bar keeps its rows (#426)
-channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
 // Even illumination is on, also for an address that names a sample, unless it says ?even=0 (#273, #306). A full link keeps what it says.
 const namesView = shared || hashId || ['stain', 'sub', 'sample', 'channels'].some((k) => q.get(k));
-const linkNotice = applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
+// What the address asks of the sidebar. A slab's names are set once more when the list of strips is read, at the end of the start: the page does not wait for it
+const picks = () => applyUi(named(shared || { ui: q.get('regions') ? { ...ui, regions: { on: true, set: q.get('regions') } } : ui }), { id: hashId, stain: q.get('stain'), sub: q.get('sub'), sample: q.get('sample'), even: shared ? undefined : q.get('even') !== '0' });
+// An address that names a slab: its list is read before the rest of the start, as long as it comes within this time. Later, the start goes on without it
+const STRIPS_WAIT = 8000;
+if (namesView && !ui.image && await Promise.race([files.load().then(() => true, () => true), sleep(STRIPS_WAIT).then(() => false)])) await wantStrips();
+const slabPicked = subjects.length > 0;
+channels.restore(ui.ch, q.get('channels'));                                     // channel state of a link; ?channels=NN,LEC adds stains as channels
+const linkNotice = picks();
 sayUnread(linked, 'link');
 if (from.lost) { const t = 'What was on screen was too large to come back after the reload. Open your project file again.'; banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); }   // #366
 if (shared && shared.ng) viewSource = from.again ? 'This view' : 'This link';
 // Explore (issue #150): select a slab by (subject, stain, sample[, session]) as the pickers would, then open it whole, with
 // the other stains of its acquisition as channels. One open, not one per picker change.
 async function openSample(o) {
+  // With no list of strips yet, the screen says at once that a slab is on its way: the first image of a list would take its place (#379)
+  const waits = !current && !assets.length, before = opens;
+  if (waits) { delete document.body.dataset.hwNone; $('openwait').textContent = 'Opening a slab…'; $('openwait').hidden = false; }
+  try { return await openNamed(o); } finally { if (waits && opens === before) $('openwait').hidden = true; }
+}
+async function openNamed(o) {
+  if (!subjects.length) await needStrips();                                      // no wait when the list is there: a question about unsaved work comes up at once
   // checked before any picker changes, so that a sample that is not there leaves the page as it is
   if (!assets.some((a) => a.stain === o.stain)) throw new Error(`unknown stain ${o.stain}`);
   if (!assets.some((a) => a.stain === o.stain && a.sub === o.sub)) throw new Error(`no ${o.stain} slabs for subject ${o.sub}`);
@@ -1901,5 +1961,15 @@ else if (ui.image) { const shown = openSpec(ui.image, shared.ng, 'link', ui.view
 }
 else if (window.__modes && window.__modes.startsEmpty(from.search, from.hash)) { noImage(null, true); sayOver(startNote); if (q.get('open') === 'image') (await dataPanel()).open(); }   // the address names nothing to open: no image data is read. ?open=image, from the front page: the dialog with the pictures
 else if (!namesView && window.__modes && window.__modes.listOf) await openList(window.__modes.listOf, startNote);
-else { const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown; }
+else {                                                                           // a slab: it needs the list of strips
+  const n = opens; if (!files.stripsRead) { $('openwait').textContent = 'Reading DANDI’s list of files…'; $('openwait').hidden = false; firstView = n; started(); }   // marked before a waiting file may open: a reload must not take the file's view for this one
+  if (await wantStrips() && n === opens && assets.length) {
+    if (!slabPicked) { channels.restore(ui.ch, q.get('channels')); picks(); }
+    // an address whose subject, stain, or sample no strip has: the pickers hold another slab, and the page says so (samples of U01hm15x were renamed, "X_STAIN" to "X")
+    const said = (t) => { banner.log(t, 'error'); nameNote = [t, nameNote].filter(Boolean).join(' '); };
+    if (!shared && !hashId && ['sub', 'stain', 'sample'].some((k) => q.get(k) && $(k).value !== q.get(k))) said(`The slab that the address names (${['sub', 'stain', 'sample'].map((k) => q.get(k)).filter(Boolean).join(' ').slice(0, 80)}) was not found. Another slab is shown.`);
+    if (hashId && !files.find(hashId)) said(`No list of this site holds the image that the address names (id=${hashId.slice(0, 40)}). Another image is shown.`);
+    const shown = open(shared && shared.ng ? rebase(shared.ng) : null); firstView = opens; started(); await shown;
+  }
+}
 } finally { firstView ??= opens; startOver = true; started(); }   // a review set, a list, ?data=: what is open at the end
