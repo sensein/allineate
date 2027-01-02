@@ -27,6 +27,8 @@ export interface FoundImage {
   view?: unknown;
   /** several images: how they are seen together */
   how?: How;
+  /** opened from Explore's list: the list stays as the person filtered it */
+  keep?: boolean;
 }
 export interface Openers {
   /** `opening`: called when the image on screen is about to go; not when the person stays with it */

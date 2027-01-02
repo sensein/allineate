@@ -18,6 +18,7 @@ import { packedHash, viewIn } from './link.mjs';
 import { arrangeBy, arranged, lookOf, turnAround, zoomThenFit } from './controls.mjs';
 import { failedRequests, listProblems } from './failed_requests.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';   // also routes the service worker's fetches
+import { galleryOfList, galleryWithoutImage, twoGalleries } from './gallery_checks.mjs';
 const ROOT = process.env.SITE, OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8441), t0 = Date.now();
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm', '.py': 'text/plain' };
 const srv = http.createServer((q, r) => { let f = path.join(ROOT, q.url.split('?')[0].split('#')[0]); if (f.endsWith('/')) f += 'index.html';
@@ -431,4 +432,26 @@ await newDataset.goto(`http://localhost:${PORT}/?app=explore&sub=Z9&stain=DAPI&s
 const made = await slabIds(newDataset, 'Z9');
 check('a second dataset with another path pattern opens its slab through its dataset file alone', made.join() === OTHER.join(), made.join(' '));
 await newDataset.close();
+
+// 11. the list as a gallery (issue #703): gallery_checks.mjs
+await stubManifest(ctx, { '000108': MANIFEST });
+const openList = async (at) => {
+  const p = await ctx.newPage();
+  await p.setViewportSize({ width: 1280, height: 800 });
+  p.on('pageerror', (e) => problems.push(`pageerror: ${e.message.slice(0, 200)}`));
+  await p.goto(`http://localhost:${PORT}/${at}`);
+  await p.waitForFunction((n) => document.querySelectorAll('#hw-ex-list .hw-ex-card').length === n, samples.size, { timeout: 150000 }).catch(() => {});
+  return p;
+};
+const unopened = await openList('?app=explore');
+await galleryWithoutImage(unopened, { check, reads: () => zarrHits.meta + zarrHits.chunks });
+await unopened.close();
+const gal = await openList('?app=explore&sub=MITU01');
+await gal.waitForFunction(() => { const c = window.__shell && window.__shell.current, h = window.__shell && window.__shell.hook(); return !!(c && h && h.ready); }, null, { timeout: 150000 }).catch(() => {});
+if (await gal.evaluate(() => document.body.dataset.hwExplore === 'view')) await gal.click('#hw-ex-back');
+await galleryOfList(gal, { check, shots: OUT });
+await gal.close();
+const bare = await ctx.newPage();
+await twoGalleries(bare, { check });
+await bare.close();
 await done();

@@ -97,6 +97,21 @@ on screen has a frame. The page remembers the width. In a small window the thumb
 acquisitions with their dates and strips, the whole ones first; click one to open it. Under **Strips** each number opens that strip
 alone.
 
+**Many images at once: the gallery.** The switch **List | Gallery** at the top of the list shows every image that the filters leave, one
+tile for each stain of each sample, over the viewer. The filters and **Arranged by** work as for the list, and its headings are the same. Pages hold
+12, 24, 48, or 96 images. Before an image is open, a picture that does not come with the site is replaced by the name of the image.
+
+- A click chooses an image, and a second click takes it off. **Shift**-click takes all from the last one you touched, also across pages.
+- **All** (with the number) takes what the filters leave, on every page. **This page**, **None**, **Invert**, and **Select all** on a heading do
+  what they say. What you chose stays when you change the page, the filters, or the order.
+- Drag with the mouse or a pen around tiles to choose those inside. With **Alt**, the drag takes them off. **Escape** cancels the drag.
+- **Show only chosen** and **Remove chosen from view** narrow the gallery; **Bring all back** undoes it.
+- **Open** on a tile, or a double click, opens that image alone. With several chosen, the page asks how to see them, as **Open** does. A slab
+  opens alone, and the page says so.
+- With the keyboard: **Tab** to a tile, the arrow keys move, and **Space** or **Enter** choose.
+
+Opening an image goes back to the viewer. Your choice is there when you come back to the gallery, until you reload the page.
+
 ### Open other images
 
 **A link of a dashboard or of Neuroglancer** goes into **Open**, **From a link or number**, too. A slab of this list opens as a slab, any other image as an
