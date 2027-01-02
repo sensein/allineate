@@ -42,12 +42,12 @@ describe('the choice of a gallery', () => {
     const s = made();
     s.add(['b', 'e']);
     s.setItems(['c', 'e'], ids);
-    expect(s.chosen()).toEqual(['b', 'e']);
+    expect(s.chosen()).toEqual(['e', 'b']); // what is shown first
     expect(s.outOfSight()).toBe(1);
     s.invert();
-    expect(s.chosen()).toEqual(['b', 'c']);
+    expect(s.chosen()).toEqual(['c', 'b']);
     s.all();
-    expect(s.chosen()).toEqual(['b', 'c', 'e']);
+    expect(s.chosen()).toEqual(['c', 'e', 'b']);
     const back = [...ids].reverse();
     s.setItems(back);
     expect(s.chosen()).toEqual(['e', 'c', 'b']);

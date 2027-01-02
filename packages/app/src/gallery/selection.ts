@@ -1,5 +1,6 @@
 // The choice of a gallery (issue #703): which items are shown, and which are chosen. Pure, no DOM.
-// The chosen set survives paging, filters (the host shows a shorter list) and re-ordering; it is always given in list order.
+// The chosen set survives paging, filters (the host shows a shorter list), and re-ordering. It is given in the order shown, and what the
+// filters hide follows in list order.
 
 export type SelectMode = 'many' | 'one' | 'none';
 export type Point = readonly [number, number];
@@ -31,11 +32,10 @@ export class Selection {
   has(id: string): boolean {
     return this.picked.has(id);
   }
-  /** in list order; one that the host no longer lists comes last */
+  /** in the order shown, then what the filters hide in list order; one that the host no longer lists comes last */
   chosen(): string[] {
-    const listed = this.order.filter((id) => this.picked.has(id));
-    const known = new Set(listed);
-    return [...listed, ...[...this.picked].filter((id) => !known.has(id))];
+    // a filtered list can have an order of its own
+    return [...new Set([...this.shown, ...this.order, ...this.picked])].filter((id) => this.picked.has(id));
   }
   /** chosen, and left out by the host's filters */
   outOfSight(): number {

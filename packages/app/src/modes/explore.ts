@@ -1177,10 +1177,16 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const chosenImages = (): Image[] => gal_.chosen().flatMap((i) => images.get(i.id) ?? []);
   /** several chosen: those that can be open with others; one chosen: that one, if this page opens it */
   const together = (l: readonly Image[]) => l.filter(({ x }) => (l.length > 1 ? canJoin(x) : canOpen(x)));
+  // what opens together is of one dandiset and version: the page names all of its files by those of the first
+  const setsOf = ({ x }: Image) =>
+    x.entry && 'assets' in x.entry.open ? x.entry.open.assets.map((a) => `${a.dandiset}/${a.version}`) : [];
+  const mixed = (l: readonly Image[]) => l.length > 1 && new Set(l.flatMap(setsOf)).size > 1;
   const describe = ({ s, x }: Image) => [x.entry?.name || nameOf(s), named(s, x)].filter(Boolean).join(', ');
   gal_.onChange(() => {
     const l = chosenImages();
-    const can = together(l);
+    const joinable = together(l);
+    const apart = mixed(joinable);
+    const can = apart ? [] : joinable;
     ways.element.hidden = !can.length;
     ways.show(
       can.map((i) => ({
@@ -1192,17 +1198,20 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const e = l.length === 1 ? l[0]!.x.entry : undefined;
     away.hidden = !(e && 'neuroglancer' in e.open);
     if (e && 'neuroglancer' in e.open) away.href = e.open.neuroglancer;
-    const rest = l.length > 1 ? l.filter((i) => !can.includes(i)) : [];
-    alone.hidden = !rest.length;
+    const rest = l.length > 1 ? l.filter((i) => !joinable.includes(i)) : [];
+    alone.hidden = !rest.length && !apart;
     const named_ = rest.slice(0, 3).map(describe).join('; ') + (rest.length > 3 ? `; and ${rest.length - 3} more` : '');
-    alone.textContent = !rest.length
-      ? ''
-      : can.length
-        ? `${rest.length} of the chosen ${rest.length === 1 ? 'opens' : 'open'} alone and ${rest.length === 1 ? 'is' : 'are'} left out here: ${named_}.`
-        : `The chosen images open alone: choose one of them to open it.`;
+    alone.textContent = apart
+      ? 'Images of different datasets cannot be open together yet.'
+      : !rest.length
+        ? ''
+        : can.length
+          ? `${rest.length} of the chosen ${rest.length === 1 ? 'opens' : 'open'} alone and ${rest.length === 1 ? 'is' : 'are'} left out here: ${named_}.`
+          : `The chosen images open alone: choose one of them to open it.`;
   });
   function openChosen(how: How) {
     const can = together(chosenImages());
+    if (mixed(can)) return;
     if (can.length === 1) void openNow(can[0]!.s, can[0]!.x);
     else if (can.length) void openSeveral(can, how);
   }
