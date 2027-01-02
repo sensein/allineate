@@ -26,6 +26,7 @@ import path from 'path';
 import { watchCsp } from './csp_watch.mjs';
 import { ctl, runNamed } from './controls.mjs';
 import { viewIn } from './link.mjs';
+import { ROWS } from './manifest_stub.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8451), DSF = +(process.env.DSF || 1);
 const mime = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.html': 'text/html', '.css': 'text/css',
@@ -178,7 +179,7 @@ check('both are additive, opacity 1, each in a color',
   im.every((l) => l.blend === 'additive' && l.opacity === 1) && im[0].shaderControls.color === '#ff5be0' && im[1].shaderControls.color === '#4be06b',
   JSON.stringify(im.map((l) => [l.blend, l.opacity, l.shaderControls.color])));
 const nnIds = JSON.stringify(im[1].source).match(/virtual\/(?:[0-9a-f]{32}\/)?slab\/([0-9a-f+-]+)/)?.[1] || '';
-const assets = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets.json'), 'utf8'));
+const assets = ROWS;
 check('the NN channel is the stitched slab of the NN strips of the same acquisition',
   nnIds && nnIds.split('+').every((id) => {
     const a = assets.find((x) => x.zarr === id); return a && a.stain === 'NN' && a.sample === '90' && a.sub === 'MITU01';

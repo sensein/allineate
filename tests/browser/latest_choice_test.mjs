@@ -5,10 +5,11 @@
 import { chromium } from 'playwright';
 import fs from 'fs'; import path from 'path'; import { spawn } from 'child_process'; import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
+import { ROWS } from './manifest_stub.mjs';
 const PORT = +(process.env.PORT || 8441), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url));
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
-const BASE = `http://127.0.0.1:${PORT}/`, assets = JSON.parse(fs.readFileSync(path.join(process.env.SITE, 'assets.json'), 'utf8')), byId = new Map(assets.map((a) => [a.zarr, a]));
+const BASE = `http://127.0.0.1:${PORT}/`, assets = ROWS, byId = new Map(assets.map((a) => [a.zarr, a]));
 const SUB = 'MITU01h3', SES = '20211209h18m42s25', AT = (stain) => ({ sub: SUB, stain, sample: '4', session: SES });
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const csp = watchCsp(browser), sleep = (ms) => new Promise((r) => setTimeout(r, ms));

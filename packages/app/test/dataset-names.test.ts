@@ -21,7 +21,7 @@ const read = (f: string): string => fs.readFileSync(path.join(ROOT, f), 'utf8');
  */
 const KNOWN: Record<string, Record<string, number>> = {
   // Explore has 000108 built in (#375, step 3)
-  'packages/app/src/modes/catalog.ts': { '000108': 6, MITU01: 1, YO: 2, NN: 2, LEC: 2 },
+  'packages/app/src/modes/catalog.ts': { '000108': 5, MITU01: 1, YO: 2, NN: 2, LEC: 2 },
   'packages/app/src/modes/explore.ts': { '000108': 1 },
   'packages/app/src/modes/state.ts': { '000108': 1 },
   // names and colors of stains (step 4)

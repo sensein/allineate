@@ -14,6 +14,7 @@ const answers = new Map(), count = { archive: 0, memory: 0, bytes: 0 }, asked = 
 export async function archiveOnce(ctx) {
   await ctx.route(ARCHIVE, async (route) => {
     if (LISTS.test(route.request().url())) return route.fallback();        // a list of files: from the record (archive_lists.mjs)
+    if (route.request().url().includes('/dandisets/')) return route.fallback();   // the manifest: the test's (manifest_stub.mjs)
     const q = route.request(), key = [q.method(), q.headers().range ?? '', q.url()].join(' ');
     asked.set(key, (asked.get(key) ?? 0) + 1);
     if (FINE.test(q.url())) { count.archive++; return route.continue().catch(() => {}); }

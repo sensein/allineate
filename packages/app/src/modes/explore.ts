@@ -1,6 +1,6 @@
 // Explore mode (issue #150): a browser for DANDI 000108. The list (subjects, samples, stains, key metadata, a thumbnail
-// each) is listed live from the DANDI API (paged and bounded, no credentials or referrer, checked in catalog.ts, kept for
-// the browser session), or from the snapshot packages/app/site/catalog.json when the API does not answer. A sample's zarr
+// each) comes from DANDI's manifest of the dataset (../dandi-files.ts), or from the snapshot packages/app/site/catalog.json
+// while the manifest is read and when it cannot be. A sample's zarr
 // metadata are fetched from DANDI's S3 bucket when its row scrolls into view, its sidecar when its details are opened, and
 // both are kept for the browser session
 // (sessionStorage), so nothing is downloaded wholesale and a metadata request is made once. The thumbnail comes with the site
@@ -9,7 +9,7 @@
 // Nothing is fetched until the list is on screen: the catalog loads the first time Explore shows its list (not when the page
 // opens from a link or in another mode), thumbnails are made one or two at a time when the page is idle, and they wait
 // while the list is hidden (another mode, or the viewing layout), so they never compete with the viewer or a model run.
-// The snapshot is listed at once; the live listing replaces it when it arrives.
+// The snapshot is listed at once; DANDI's list replaces it when it is read.
 // "Open" selects the slab in the shell's pickers and opens it with the other stains of its acquisition as channels; the
 // mode then shows the viewing layout (the sample's details and channels beside a large view).
 //
@@ -41,13 +41,10 @@ import {
   stainsOf,
   subjectOrder,
   tissueOf,
-  LISTING_MAX_PAGES,
   liveCatalog,
-  listingUrl,
-  parseListingPage,
   type Catalog,
+  type TableStrip,
   type CatalogSlab,
-  type ListedAsset,
   type Positions,
   type Filters,
   type Sample,
@@ -57,6 +54,7 @@ import { rowsOf, type Row } from './places.js';
 import { arrange, gapsOf, headingsOf, offeredFor, runningOf, sectionKey, sectionsOf, stepIn, type Gap, type Group } from '../arrange.js';
 import { arrangedBy } from '../arranged-by.js';
 import { tellApart } from '../compare/together.js';
+import { siteFiles } from '@legacy/dandi-files.js';
 import { dandisetOf, isOpen, parseEntries, parseIndex, type Dataset, type Entry } from '../entries.js';
 import type { Facts } from '../facts.js';
 import type { SpecAsset } from '../image-spec.js';
@@ -208,23 +206,10 @@ function sidecar(id: string | null): Promise<unknown> {
 interface Thumb {
   url: string;
 }
-/** every asset matching `glob`, paged from the DANDI API: at most LISTING_MAX_PAGES pages, each checked; `signal` ends it */
-async function listAll(glob: string, signal: AbortSignal): Promise<ListedAsset[]> {
-  const out: ListedAsset[] = [];
-  let url: string | null = listingUrl(glob);
-  for (let i = 0; i < LISTING_MAX_PAGES && url; i++) {
-    const r = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const page = parseListingPage(await r.json());
-    out.push(...page.results);
-    url = page.next;
-  }
-  if (url) throw new Error(`more than ${LISTING_MAX_PAGES} pages`);
-  return out;
-}
-
-type AssetRow = { zarr: string; sub: string; sample: string; stain: string; session: string; chunk: number };
-let assets: AssetRow[] | null = null;
+/** the strips of the built-in dataset, as far as they are read (packages/app/src/dandi-files.ts) */
+let builtInStrips: () => readonly TableStrip[] = () => [];
+/** reads them, once: the list of all datasets is drawn without, and asks the archive nothing */
+let readStrips: () => void = () => {};
 const thumbs = new Map<string, Promise<Thumb | null>>();
 // Thumbnails: at most THUMB_CONCURRENCY at a time, those in sight first, each started when the page is idle and only while the
 // list is on screen (listShown); a hidden list pauses the queue (jobs already running finish), showing it again resumes it.
@@ -304,7 +289,7 @@ const limited = <T>(key: string, f: () => Promise<T>): Promise<T> =>
 const pictures = new SlabPictures(new Reader(() => new Worker(new URL('reader-worker.js', import.meta.url), { type: 'module' })));
 /** the strips of a slab as the shell would open it (its first acquisition) that the archive holds, in their order */
 const stripsOf = (slab: CatalogSlab): string[] =>
-  (assets ?? [])
+  builtInStrips()
     .filter(
       (a) =>
         a.sub === slab.sub &&
@@ -685,7 +670,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     const parts = h('div', { className: 'hw-ex-parts' });
     /** which acquisition, when there are several, and single strips; read when one asks for the details */
     const sayParts = () => {
-      const all = acquisitionsOf(assets ?? [], primary, primary.broken);
+      const all = acquisitionsOf(builtInStrips(), primary, primary.broken);
       const first = all.find((a) => a.session === primary.sessions[0]) ?? all[0];
       const many = all.length > 1;
       const strips = all.flatMap((a) => [
@@ -939,6 +924,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     intro.hidden = !!filters.dataset && filters.dataset !== BUILT_IN.id; // it speaks of the built-in list
   }
   function renderList() {
+    if (filters.dataset === BUILT_IN.id) readStrips(); // that dataset is opened
     sayDataset();
     sayOrder();
     shown = filterSamples(samples, filters);
@@ -1317,7 +1303,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   function stripsText(p: CatalogSlab): string {
     if (!openedPart) return String(p.strips);
     const { session, strip } = openedPart;
-    const a = acquisitionsOf(assets ?? [], p, p.broken).find((x) => x.session === session);
+    const a = acquisitionsOf(builtInStrips(), p, p.broken).find((x) => x.session === session);
     return strip ? `strip ${a?.strips.find((r) => r.zarr === strip)?.chunk ?? ''} of ${a?.count ?? ''}` : String(a?.count ?? '');
   }
   /** the page starts on the list of one of the other datasets: its first image opens beside it, and says `say`. False when nothing is
@@ -1413,7 +1399,7 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
   const ready = new Promise<void>((r) => (settle = r));
   let loading = false;
   let builtIn = false;
-  function showCatalog(cat: Catalog & { extra?: number }, snapshot: Catalog, why: string) {
+  function showCatalog(cat: Catalog, snapshot: Catalog, why: string, reading = true) {
     intro.dataset.source = cat.live ? 'live' : why === '' ? 'snapshot-pending' : 'snapshot';
     slabs = cat.slabs;
     own = samplesOf(slabs);
@@ -1424,11 +1410,23 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
       `${own.length} samples (slabs) from ${o.subs.length} subjects, ${o.stains.length} stains, streamed from DANDI ` +
       `${cat.dandiset}. Pick one to open it in the viewer with its channels. ` +
       (cat.live
-        ? `Listed live from the DANDI API (${cat.built || 'today'})` +
-          (cat.extra ? `; ${cat.extra} more slabs on DANDI are not in this page's data table yet.` : '.')
+        ? [
+            `Listed from the list of files that DANDI wrote on ${cat.built || 'an unknown date'}.`,
+            siteFiles(new URL('./', d.catalogUrl).href).note,
+          ]
+            .filter(Boolean)
+            .join(' ')
         : why === ''
-          ? `The catalog snapshot of ${snapshot.built || 'unknown date'}; asking the DANDI API for the live listing…`
-          : `The DANDI API did not answer (${why}): this is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
+          ? `The catalog snapshot of ${snapshot.built || 'unknown date'}${reading ? "; reading DANDI's list of files…" : '.'}`
+          : `${why}. This is the catalog snapshot of ${snapshot.built || 'unknown date'}.`);
+    if (why) {
+      const again = h('button', { type: 'button', id: 'hw-ex-again' }, 'Try again');
+      again.onclick = () =>
+        void siteFiles(new URL('./', d.catalogUrl).href)
+          .load()
+          .catch(() => {});
+      intro.append(' ', again);
+    }
     // where the list is from stands with the filters; that DANDI did not answer stays in sight
     if (why) about.after(intro);
     else filterPanel.append(intro);
@@ -1447,9 +1445,9 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
     builtIn = true;
     void (async () => {
       try {
-        const [catJson, assetJson, placeJson, photos, small] = await Promise.all([
+        const files = siteFiles(new URL('./', d.catalogUrl).href);
+        const [catJson, placeJson, photos, small] = await Promise.all([
           fetch(d.catalogUrl).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`catalog: HTTP ${r.status}`)))),
-          fetch(new URL('assets.json', d.catalogUrl).href).then((r) => (r.ok ? r.json() : [])),
           fetch(new URL('positions.json', d.catalogUrl).href)
             .then((r) => (r.ok ? r.json() : null))
             .catch(() => null), // the order is then that of the numbers
@@ -1462,36 +1460,38 @@ export function buildExplore(d: ExploreDeps): ExploreApi {
         const names = (small as { slabs?: unknown } | null)?.slabs;
         withPicture = new Set(Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : []);
         positions = parsePositions(placeJson);
-        assets = Array.isArray(assetJson) ? (assetJson as AssetRow[]) : [];
+        builtInStrips = () => files.stripsOfDataset(BUILT_IN.id);
         const snapshot = parseCatalog(catJson);
-        const keptLive = kept.get<unknown>('catalog:live');
-        if (keptLive) {
-          const extra = (keptLive as { extra?: unknown }).extra;
-          const e = typeof extra === 'number' && extra >= 0 ? Math.round(extra) : 0;
-          return showCatalog({ ...parseCatalog(keptLive), live: true, extra: e }, snapshot, '');
-        }
-        showCatalog(snapshot, snapshot, ''); // the snapshot at once; the live listing replaces it when it arrives
-        let why = '';
-        const stop = new AbortController(); // either listing failing stops the other
-        const timer = setTimeout(() => stop.abort(new Error('timed out after 30 s')), 30000); // the whole listing: past it, the snapshot
-        try {
-          const one = (glob: string) =>
-            listAll(glob, stop.signal).catch((e: unknown) => {
-              stop.abort(e);
-              throw e;
-            });
-          const [zarrs, side] = await Promise.all([one('*.ome.zarr'), one('*_SPIM.json')]);
-          const live = liveCatalog(zarrs, side, snapshot, assets, new Date().toISOString().slice(0, 10));
-          if (!live.slabs.length) throw new Error('no slab this page can open');
-          kept.set('catalog:live', live);
-          return showCatalog(live, snapshot, '');
-        } catch (e) {
-          const r = stop.signal.aborted && stop.signal.reason instanceof Error ? stop.signal.reason : e;
-          why = (r instanceof Error ? r.message : String(r)) || 'unknown error';
-        } finally {
-          clearTimeout(timer);
-        }
-        showCatalog(snapshot, snapshot, why);
+        const list = async (reading: Promise<unknown>) => {
+          showCatalog(snapshot, snapshot, ''); // the snapshot at once; DANDI's list replaces it when it is read
+          try {
+            await reading;
+            const listed = files.files(BUILT_IN.id);
+            const written = files.written(BUILT_IN.id);
+            const live = liveCatalog(
+              listed.filter((a) => a.zarr),
+              listed.filter((a) => a.blob),
+              snapshot,
+              builtInStrips(),
+              written ? new Date(written).toISOString().slice(0, 10) : '',
+            );
+            if (!live.slabs.length) throw new Error('DANDI lists no slab that this page can open');
+            showCatalog(live, snapshot, '');
+          } catch (e) {
+            showCatalog(snapshot, snapshot, (e as Error).message || 'unknown error');
+          }
+        };
+        showCatalog(snapshot, snapshot, '', false);
+        let listing: Promise<void> | undefined;
+        files.whenRead((reading) => (listing = list(reading)));
+        let asked = false;
+        readStrips = () => {
+          if (asked) return;
+          asked = true;
+          files.load().catch(() => {}); // said by `list`
+        };
+        if (filters.dataset === BUILT_IN.id) readStrips();
+        await listing;
       } catch (e) {
         intro.textContent = `The catalog is unavailable (${e instanceof Error ? e.message : String(e)}); reload the page to try again.`;
       } finally {

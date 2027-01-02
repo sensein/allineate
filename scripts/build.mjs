@@ -38,6 +38,7 @@ const MODULES = {
   'packages/app/src/front/start.ts': { out: 'packages/app/site/start.js', format: 'iife' },
   'packages/app/src/front/index.ts': 'packages/app/site/front.js',
   'packages/app/src/channels.ts': 'packages/app/site/channels.js',
+  'packages/app/src/dandi-files.ts': 'packages/app/site/dandi-files.js',
   'packages/readers/src/index.ts': 'packages/app/site/readers.js',
   'packages/app/src/image.ts': 'packages/app/site/image.js',
   'packages/app/src/open-data.ts': 'packages/app/site/open-data.js',

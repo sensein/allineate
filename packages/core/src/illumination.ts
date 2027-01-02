@@ -40,6 +40,8 @@ interface PackedLayer {
   clamp: [number, number];
   strip_log: number[];
   rows: number[];
+  /** per strip: what its own rows add to `rows`, in 1/10000, over the width of a strip. Not in every file */
+  strip_rows?: number[][];
   rows_depth: number[];
   depth: number[];
   faces: { step_um: number; unit_um: number; shape: [number, number]; top: number[]; thickness: number[] };
@@ -69,6 +71,8 @@ interface Layer {
   /** exp(-d(f)) at the table depths */
   byDepth: Float64Array;
   rows: Map<string, Rows>;
+  /** by strip and height of a row */
+  own: Map<string, Float64Array>;
 }
 
 const at = (a: ArrayLike<number>, i: number): number => a[i] as number;
@@ -118,6 +122,7 @@ export class EvenField {
         thickness: d.error ? empty : face(d.faces.thickness, d.faces),
         byDepth: d.error ? empty : expDepth(d.depth),
         rows: new Map(),
+        own: new Map(),
       };
       d.strips.forEach((s, i) => this.where.set(s.zarr, { layer, i }));
       this.warnings.push(...(d.warnings ?? []));
@@ -199,22 +204,49 @@ export class EvenField {
     return Array.from(layer.top, (top, i): [number, number] => [o + top, o + top + at(layer.thickness, i)]).filter(([a, b]) => b > a);
   }
 
-  /** p and q at every row of a strip at a level with rows of `h` um (fine rows are averaged where the level is coarser) */
+  /** a profile over the width of a strip at every row of a level with rows of `h` um (fine rows are averaged where the level is coarser) */
+  private atRows(v: readonly number[], width: number, h: number): Float64Array {
+    let fine: ArrayLike<number> = v;
+    let hf = width / v.length;
+    const k = Math.round(h / hf);
+    if (k > 1 && v.length % k === 0) {
+      fine = Float64Array.from({ length: v.length / k }, (_, i) => v.slice(i * k, (i + 1) * k).reduce((a, b) => a + b, 0) / k);
+      hf *= k;
+    }
+    const n = Math.ceil(width / h) + 1; // one spare row: levels round their size up
+    return Float64Array.from({ length: n }, (_, y) => interp((y + 0.5) * h, fine, hf));
+  }
+
+  /** p and q at every row of a strip at a level with rows of `h` um */
   private rowsAt(layer: Layer, h: number): Rows {
     const key = h.toFixed(4);
     let r = layer.rows.get(key);
     if (!r) {
       const { rows, rows_depth, width_um } = layer.d;
-      let fine: ArrayLike<number> = rows;
-      let hf = width_um / rows.length;
-      const k = Math.round(h / hf);
-      if (k > 1 && rows.length % k === 0) {
-        fine = Float64Array.from({ length: rows.length / k }, (_, i) => rows.slice(i * k, (i + 1) * k).reduce((a, b) => a + b, 0) / k);
-        hf *= k;
-      }
-      const n = Math.ceil(width_um / h) + 1; // one spare row: levels round their size up
-      const row = (v: ArrayLike<number>, hv: number) => Float64Array.from({ length: n }, (_, y) => interp((y + 0.5) * h, v, hv));
-      layer.rows.set(key, (r = { p: row(fine, hf), q: row(rows_depth, width_um / rows_depth.length), gain: [] }));
+      const n = Math.ceil(width_um / h) + 1;
+      const hq = width_um / rows_depth.length;
+      const q = Float64Array.from({ length: n }, (_, y) => interp((y + 0.5) * h, rows_depth, hq));
+      layer.rows.set(key, (r = { p: this.atRows(rows, width_um, h), q, gain: [] }));
+    }
+    return r;
+  }
+
+  /** what the rows of strip `i` add to p, or null for a field without them */
+  private ownRows(layer: Layer, i: number, h: number): Float64Array | null {
+    const all = layer.d.strip_rows;
+    if (!all) return null;
+    const key = `${i}/${h.toFixed(4)}`;
+    let r = layer.own.get(key);
+    if (!r) {
+      const v = all[i]!;
+      layer.own.set(
+        key,
+        (r = this.atRows(
+          v.map((q) => q * 1e-4),
+          layer.d.width_um,
+          h,
+        )),
+      );
     }
     return r;
   }
@@ -262,6 +294,7 @@ export class EvenField {
     const nx = x1 - x0;
     const o = d.strips[i]!.origin_um.map((v, a) => v - at(layer.origin, a)) as Vec3;
     const rows = this.rowsAt(layer, sy);
+    const own = this.ownRows(layer, i, sy);
     const b = d.background;
     const step = d.faces.step_um;
     const [gy, gx] = d.faces.shape;
@@ -294,6 +327,7 @@ export class EvenField {
     const out = new Float32Array(nz * ny * nx);
     for (let y = 0; y < ny; y++) {
       const gain = this.gainOf(layer, rows, y0 + y);
+      const scale = own ? strip * Math.exp(-at(own, y0 + y)) : strip;
       for (let z = 0; z < nz; z++) {
         let v = (z * ny + y) * nx;
         for (let c = y * nx, end = c + nx; c < end; c++, v++) {
@@ -303,7 +337,7 @@ export class EvenField {
           const t = (f < lo ? lo : f > hi ? hi : f) * n;
           const k = t | 0;
           const g = gain[k]!;
-          const even = b + (r - b) * strip * (g + (t - k) * (gain[k + 1]! - g));
+          const even = b + (r - b) * scale * (g + (t - k) * (gain[k + 1]! - g));
           out[v] = even < 1 ? 1 : even;
         }
       }
@@ -312,7 +346,7 @@ export class EvenField {
   }
 }
 
-/** One row of packages/app/site/assets.json. */
+/** One row of the list of strips (packages/app/src/dandi-files.ts). */
 interface AssetRow {
   zarr: string;
   sub: string;

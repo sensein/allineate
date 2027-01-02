@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 300_000
 LARGER = {  # path: its own limit in bytes
     "uv.lock": 1_000_000,                                      # pinned Python packages, written by uv
-    "packages/app/site/assets.json": 800_000,                  # list of the files of DANDI:000108, written by a script
+    "tests/fixtures/strips-000108.json": 800_000,              # the strips of DANDI:000108 on one day: what the tests are written for
     "docs/models/runs/stack/measured_on.json": 510_000,        # measured places of the slabs
     "docs/models/runs/stack/slabs.json": 400_000,              # places of the slabs; public label files name it
     "docs/models/runs/alignment/transforms.json": 440_000,     # transforms from photo to slab

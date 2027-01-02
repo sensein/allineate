@@ -313,7 +313,7 @@ describe('the images of a scene', () => {
     }[];
     expect(a).toMatchObject({ name: 'image', opacity: 1, shaderControls: { value: { range: [100, 900] } } });
     expect(b).toMatchObject({ visible: false, opacity: 1, shaderControls: { value: { range: [5, 9] } } });
-    expect(b!.shader).toMatch(/discard/);
+    expect(b!.shader).toMatch(/emitTransparent/);
     expect(presetShader('image', b!.shader)).toBe(b!.shader);
     expect(p).toMatchObject({ name: PLACES, annotations: [{ type: 'point', description: 'first target' }] });
     expect((p!.annotations[0] as { point: number[] }).point.map((q) => +q.toFixed(6))).toEqual([50.5, 22.5, 7.5]);

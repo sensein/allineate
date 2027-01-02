@@ -94,7 +94,19 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "tiles": { "description": "the strips that make up a slab", "$ref": "#/$defs/data" },
+        "tiles": {
+          "description": "the strips that make up a slab, found by their paths among the files of `listing` (packages/app/src/dandi-files.ts)",
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "description": "the path of a strip: {sub}, {session}, {sample}, {stain}, and {chunk} are the parts of its name, and * is any text within a folder or file name",
+              "type": "string",
+              "pattern": "^(?!(.*/)?\\.{1,2}(/|$))[A-Za-z0-9_{}*.-]+(/[A-Za-z0-9_{}*.-]+)*$"
+            }
+          }
+        },
         "slabs": {
           "description": "where each slab lies in a stack of slabs (packages/app/src/compare/in-stack.ts)",
           "$ref": "#/$defs/data"

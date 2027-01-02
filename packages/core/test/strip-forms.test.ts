@@ -19,12 +19,12 @@ const table: JoinTable = { v: 2, places: 't', slabs: { 'a/b/1': JOIN } };
 const rows = ['old', 'new'].flatMap((f) =>
   [0, 1, 2].map((i) => ({ zarr: id(f, i), sub: 'a', session: 'b', sample: '1', stain: 'NN', chunk: i + 1 })),
 );
-let asked: { path: string; range: string }[] = [];
+let asked: { path: string; range: string; cache: string }[] = [];
 
 beforeEach(() => {
   asked = [];
   Zarr.retryDelays = [1, 1, 1];
-  vi.stubGlobal('fetch', async (url: string, how: { headers?: { range?: string } } = {}) => {
+  vi.stubGlobal('fetch', async (url: string, how: { headers?: { range?: string }; cache?: string } = {}) => {
     const u = new URL(url);
     if (u.pathname === '/') {
       const [, k] = /^zarr\/([^/]+)\//.exec(u.searchParams.get('prefix')!)!;
@@ -32,7 +32,7 @@ beforeEach(() => {
     }
     const [, k, path] = /^\/zarr\/([0-9a-f-]{36})\/(.*)$/.exec(u.pathname)!;
     const [range, b] = [how.headers?.range ?? '', stores.get(k!)?.get(path!)];
-    asked.push({ path: path!, range });
+    asked.push({ path: path!, range, cache: how.cache ?? '' });
     if (!b) return new Response('', { status: 404 });
     if (!range) return new Response(Uint8Array.from(b));
     const [, from, to] = /^bytes=(\d*)-(\d+)$/.exec(range)!;
@@ -73,6 +73,17 @@ describe('a strip in either form', () => {
     const shards = asked.filter((r) => r.path.includes('/c/'));
     expect(shards.length).toBeGreaterThan(0);
     expect(shards.every((r) => r.range)).toBe(true);
+  });
+  it('asks for a part of a file past the cache of the browser, which would let only one part of it load at a time', async () => {
+    for (const k of ['old', 'new'] as const) {
+      const z = new Zarr(id(k, 0));
+      await z.init();
+      await z.counts(0, 0, 16, 0, 192, 0, 96);
+    }
+    const parts = asked.filter((r) => r.range);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((r) => r.cache === 'no-store')).toBe(true);
+    expect(asked.filter((r) => !r.range).every((r) => r.cache === '')).toBe(true); // a whole file is kept
   });
   it('reads the index of a shard once, also when many chunks are asked for at the same time', async () => {
     const z = new Zarr(id('new', 0));

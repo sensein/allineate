@@ -7,7 +7,7 @@
     python scripts/stack_volume.py SETTINGS.json VOLUME pictures    some sections against the template, with a scale bar
 
 What goes in and out, how long it takes and what failed: docs/dev/STACK-VOLUME.md. The settings: part "stack" of settings/*.json.
-A piece is an .npz with i (voxel numbers in the grid, z y x), v (uint16, 0 = no data) and rim (bool: may only fill voxels that are empty).
+A piece is an .npz with i (voxel numbers in the grid, z y x), v (uint16, or uint8 with the three colors as rows; 0 = no data) and rim (bool: may only fill voxels that are empty).
 Any other program may write the pieces; `volume` is then the only step to run. Nothing is filled between the sections."""
 import hashlib
 import importlib
@@ -94,7 +94,8 @@ def fetched(base, path, folder):
 
 
 def image(s, row, z):
-    """(gray values, um of the middle of the first pixel, um per pixel) of one image at one level; the image has the axes c y x"""
+    """(gray values, or the colors c y x for the value "color", um of the middle of the first pixel, um per pixel) of one image at one level; the
+    image has the axes c y x"""
     import zarr
     q = s["image"]
     if q.get("codecs"):
@@ -112,13 +113,49 @@ def image(s, row, z):
     for i in range(-(-n[1] // c[1])):
         for j in range(-(-n[2] // c[2])):
             fetched(base, f"{lv}/c/0/{i}/{j}", folder)
-    v = np.asarray(zarr.open_array(folder / lv, mode="r")[:]).astype(np.float32).mean(0)
+    v = np.asarray(zarr.open_array(folder / lv, mode="r")[:]).astype(np.float32)
     # the levels are means of 2 x 2 pixels, and the middle of the first pixel of level 0 is at 0
-    return (255 - v if q["value"] == "dark" else v), (px - px0) / 2, px
+    if q["value"] != "color":
+        v = 255 - v.mean(0) if q["value"] == "dark" else v.mean(0)
+    return v, (px - px0) / 2, px
+
+
+def not_glass(im, below):
+    """1 where a color image in bright field has tissue. Outside of the scanned part such an image is filled with white; the glass is what lies along that
+    white, or else the most frequent bright color. Tissue is darker than the glass by `below` in one color at least."""
+    white = (im >= 250).all(0)
+    glass = im[:, ndi.binary_dilation(white, iterations=6) & ~ndi.binary_dilation(white, iterations=2)]
+    if glass.shape[1] >= 1000:
+        glass = np.median(glass, 1)
+    else:
+        glass = np.array([np.bincount(c.astype(int).ravel(), minlength=256)[150:].argmax() + 150 for c in im])
+    return (im < glass[:, None, None] - below).any(0).astype(np.float32)
+
+
+def in_plane(first, um, F):
+    """The field without what leads out of the plane of the section: the plane fitted to it by least squares, as scripts/section_places.py does, and each
+    point moved square to the plane until it lies in it. Also how far each point was moved, um, and the direction square to the plane."""
+    ok = np.isfinite(F).all(0)
+    y, x = np.nonzero(ok)
+    P = F[:, ok]
+    A = np.stack([first[0] + y * um[0], first[1] + x * um[1], np.ones(len(y))], 1)
+    m = np.linalg.lstsq(A, P.T, rcond=None)[0]
+    n = np.cross(m[0], m[1])
+    n /= np.linalg.norm(n)
+    off = n @ (P - m[2][:, None])
+    G = F.copy()
+    G[:, ok] = P - n[:, None] * off
+    return G, off, n
 
 
 def field(s, row):
-    """um in the section (y, x) of the points of its field, and um in the template (z, y, x) of each; NaN: no tissue"""
+    """um in the section (y, x) of the points of its field, and um in the template (z, y, x) of each; NaN: no tissue. With the setting `flat` the
+    section keeps its plane, and is bent only within it."""
+    first, um, F = stored_field(s, row)
+    return first, um, in_plane(first, um, F)[0] if s["sections"].get("flat") and np.isfinite(F).any() else F
+
+
+def stored_field(s, row):
     import zarr
     g = zarr.open_group(s["sections"]["store"], mode="r")[f"{row['path']}/{s['sections']['field']}"]
     m = g.attrs["ome"]["multiscales"][0]["datasets"][0]
@@ -146,16 +183,29 @@ def finer(F, n, jump):
     return np.concatenate(P, 1), np.concatenate(Q, 1)
 
 
+def to_image(own, space):
+    """the matrix from um in the section (y, x) to um in an image of it that has a space of its own; None: the file states none"""
+    if space == "section":
+        return np.eye(2, 3)
+    t = [t for t in own["ome"].get("scene", {}).get("coordinateTransformations", []) if t["type"] == "affine" and t["output"]["name"] == space]
+    return np.array(t[0]["affine"], float) if t else None
+
+
 def rows_of(s):
     """the sections in the order of their numbers, with their number in the volume, and those left out with the reason"""
     import zarr
     q, have, out = s["sections"], [], []
     root = zarr.open_group(q["store"], mode="r").attrs["allineate"]
     zarrs = {x["path"]: x["zarr"] for x in json.loads(Path(s["image"]["list"]).read_text()) if x.get("zarr")}
-    for r in sorted((r for r in root["samples"] if r["series"] == q["series"]), key=lambda r: (r["section"], r["path"])):
+    for r in sorted((r for r in root["samples"] if r["series"] == q["series"] and r["sample"] in q.get("only", [r["sample"]])), key=lambda r: (r["section"], r["path"])):
         own = zarr.open_group(q["store"], mode="r")[r["path"]]
         a = own.attrs["allineate"]
-        im = next((i["path"] for i in r["images"] if i["space"] == "section" and f"_stain-{q['stain']}" in i["path"]), None)
+        # an image in another space than the section needs the ending of its name, too: FS_BF has parts and repeats, FS_run-1_BF
+        stain, end = q.get("take", {}).get(r["sample"], q["stain"]), q.get("ending")
+        its = [i for i in r["images"] if f"_stain-{stain}" in i["path"] and (i["path"].endswith(end) if end else i["space"] == "section")]
+        its = [(i["path"], to_image(own.attrs, i["space"])) for i in its]
+        its = [(p, m.tolist()) for p, m in its if m is not None][: None if end else 1]
+        im = its[0][0] if its else None
         row = dict(sample=r["sample"], path=r["path"], section=r["section"], image=im)
         if a.get("warning"):
             row["warning"] = a["warning"]
@@ -164,28 +214,89 @@ def rows_of(s):
         if why:
             out.append(dict(row, left_out=why))
             continue
-        name = im.split(":")[-1]
-        z = [v for k, v in zarrs.items() if k.endswith("/" + name)]
-        if len(z) != 1:
-            raise SystemExit(f"{name}: {len(z)} files in the list")
-        have.append(dict(row, value=len(have) + 1, zarr=z[0]))
+        z = []
+        for p, m in its:
+            name = p.split(":")[-1]
+            its_zarr = [v for k, v in zarrs.items() if k.endswith("/" + name)]
+            if len(its_zarr) != 1:
+                raise SystemExit(f"{name}: {len(its_zarr)} files in the list")
+            z.append(dict(image=p, zarr=its_zarr[0], from_section=m))
+        have.append(dict(row, value=len(have) + 1, zarr=z[0]["zarr"], **({"images": z} if end else {})))
     return have, out
 
 
-def piece(s, row, folder):
+def images_of(row):
+    return row.get("images", [dict(zarr=row["zarr"], from_section=np.eye(2, 3))])
+
+
+def bent(s, row, p0, pum, F):
+    """The voxels of a section that is bent in 3-D: fine points of it are put into the grid, and a voxel gets the mean of its points."""
     step, first, shape = grid_of(s)
-    im, i0, ipx = image(s, row, row["zarr"])
-    p0, pum, F = field(s, row)
     P, Q = finer(F, int(np.ceil(np.max(pum) / (0.4 * step))), s["sections"]["jump_um"])
+    im, i0, ipx = image(s, row, row["zarr"])
     at = (p0[:, None] + Q * pum[:, None] - i0[:, None]) / ipx[:, None]
     v = ndi.map_coordinates(im, at, order=1, mode="nearest")
     k = np.floor((P - first[:, None]) / step + 0.5).astype(int)
+    i, inv, n = np.unique(np.ravel_multi_index(inside(row, k, shape), shape), return_inverse=True, return_counts=True)
+    return i, (np.bincount(inv.ravel(), v) / n)[None]
+
+
+def inside(row, k, shape):
     if (k < 0).any() or (k >= np.array(shape)[:, None]).any():
         raise SystemExit(f"{row['sample']} does not fit into the grid")
-    i, inv, n = np.unique(np.ravel_multi_index(tuple(k), shape), return_inverse=True, return_counts=True)
-    v = np.bincount(inv.ravel(), v) / n
-    v = np.clip(np.rint(v * s["image"]["times"]), 1, 65535).astype(np.uint16)
-    np.savez_compressed(folder / f"{row['value']:04d}_{row['sample']}.npz", i=i, v=v, rim=np.zeros(len(i), bool))
+    return tuple(k)
+
+
+def flat(s, row, p0, pum, F):
+    """The voxels of a section that keeps its plane: every voxel that the plane goes through, and from its middle back to the point of the section.
+    So no voxel between others is missed. The image is smoothed to the size of a voxel first."""
+    from scipy.spatial import cKDTree
+    step, first, shape = grid_of(s)
+    P, Q = finer(F, int(np.ceil(np.max(pum) / (0.4 * step))), s["sections"]["jump_um"])
+    _, _, n = in_plane(p0, pum, F)
+    here = np.unique(np.ravel_multi_index(inside(row, np.floor((P - first[:, None]) / step + 0.5).astype(int), shape), shape))
+    for size, jump in zip(shape, (shape[1] * shape[2], shape[2], 1)):         # and the voxels around them
+        at = here // jump % size
+        here = np.unique(np.concatenate([here, here[at > 0] - jump, here[at < size - 1] + jump]))
+    k = np.stack(np.unravel_index(here, shape))
+    X = first[:, None] + k * step
+    high = n @ (X - P[:, :1])
+    k, X = (q[:, np.abs(high) <= step / 2 * np.abs(n).sum()] for q in (k, X))
+    X = X - n[:, None] * (n @ (X - P[:, :1]))
+    far, j = cKDTree(P.T).query(X.T)
+    k, X, j = k[:, far <= 0.4 * step], X[:, far <= 0.4 * step], j[far <= 0.4 * step]
+    # from the nearest fine point a step within its cell of the field
+    y, x = np.clip(np.floor(Q[:, j]).astype(int), 0, np.array(F.shape[1:])[:, None] - 2)
+    a, b, d = F[:, y + 1, x] - F[:, y, x], F[:, y, x + 1] - F[:, y, x], X - P[:, j]
+    aa, ab, bb, da, db = (a * a).sum(0), (a * b).sum(0), (b * b).sum(0), (d * a).sum(0), (d * b).sum(0)
+    det = np.maximum(aa * bb - ab * ab, 1e-9)
+    um = p0[:, None] + (Q[:, j] + np.clip(np.stack([da * bb - db * ab, db * aa - da * ab]) / det, -0.5, 0.5)) * pum[:, None]
+    wide = 0.3 * step * pum / np.sqrt([np.median(aa), np.median(bb)])          # um in the section
+    color, v, seen = s["image"]["value"] == "color", 0, np.zeros(len(j), bool)
+    for one in images_of(row):
+        im, i0, ipx = image(s, row, one["zarr"])
+        m = np.array(one["from_section"])
+        at = (m[:, :2] @ um + m[:, 2:] - i0[:, None]) / ipx[:, None]
+        im = im if color else im[None]
+        put = lambda q, how: ndi.map_coordinates(ndi.gaussian_filter(q.astype(np.float32), wide / ipx), at, order=1, mode=how)
+        # glass is no data: a voxel needs tissue in half of what it covers. A later image only fills what those before it do not show
+        w = not_glass(im, s["image"]["glass_below"]) if color else np.ones(im.shape[1:], np.float32)
+        part = put(w, "constant" if color else "nearest")
+        new = ~seen & (part > 0.5)
+        v = v + np.where(new, np.stack([put(c * w, "nearest") for c in im]) / np.maximum(part, 0.5), 0)
+        seen |= new
+    return np.ravel_multi_index(tuple(k[:, seen]), shape), v[:, seen]
+
+
+def piece(s, row, folder):
+    p0, pum, F = field(s, row)
+    color = s["image"]["value"] == "color"
+    if color and not s["sections"].get("flat"):
+        raise SystemExit("a color volume needs sections that keep their plane (`flat`)")
+    i, v = (flat if s["sections"].get("flat") else bent)(s, row, p0, pum, F)
+    v = np.clip(np.rint(v * s["image"]["times"]), 1, 255 if color else 65535).astype(np.uint8 if color else np.uint16)
+    np.savez_compressed(folder / f"{row['value']:04d}_{row['sample']}.npz", i=i, v=v if color else v[0], rim=np.zeros(len(i), bool))
+    P = np.stack(np.unravel_index(i, grid_of(s)[2])) * grid_of(s)[0] + grid_of(s)[1][:, None]
     return dict(row, voxels=len(i), edge_um=[round(float(q), 1) for q in P.min(1)] + [round(float(q), 1) for q in P.max(1)])
 
 
@@ -211,8 +322,11 @@ def pieces(s):
 
 # -------------------------------------------------------------------------------------------------------------------- pieces -> volume
 def merge(files, shape, which=False):
-    """All pieces in one grid. Where two claim a voxel, the brighter one stays; a rim only fills voxels that are still empty. ``which``:
-    also the number of the piece in each voxel."""
+    """All pieces in one grid, with the colors first where they have some. Where two claim a voxel, the brighter one stays, and of colors the darker
+    one: more stain. A rim only fills voxels that are still empty. ``which``: also the number of the piece in each voxel."""
+    with np.load(files[0]) as d:
+        rows, kind = (len(d["v"]) if d["v"].ndim == 2 else 0), d["v"].dtype
+    C = np.zeros((rows, int(np.prod(shape))), kind) if rows else None
     V = np.zeros(shape, np.uint16).ravel()
     W = np.zeros(shape, np.uint16).ravel() if which else None
     for part in (False, True):
@@ -220,12 +334,15 @@ def merge(files, shape, which=False):
         for n, f in enumerate(files, 1):
             with np.load(f) as d:
                 w = d["rim"] == part
-                i, v = d["i"][w], d["v"][w]
-            k = (v > V[i]) & free[i]
-            V[i[k]] = v[k]
+                i, v = d["i"][w], d["v"][..., w]
+            own = v if not rows else (256 * 3 - v.astype(np.uint16).sum(0)).astype(np.uint16)
+            k = (own > V[i]) & free[i]
+            V[i[k]] = own[k]
+            if rows:
+                C[:, i[k]] = v[:, k]
             if which:
                 W[i[k]] = n
-    return V.reshape(shape), W.reshape(shape) if which else None
+    return C.reshape(rows, *shape) if rows else V.reshape(shape), W.reshape(shape) if which else None
 
 
 def blocks(v, mode):
@@ -259,30 +376,35 @@ def most(v):
     return out
 
 
-def write(g, v, levels, half, step, first, name, kind, about, lead=True):
-    """The levels of one volume in the group g, one file each, and their places"""
+def write(g, v, levels, half, step, first, name, kind, about, lead=True, empty=False):
+    """The levels of one volume in the group g, one file each, and their places; v: z y x, or c z y x"""
     import zarr.codecs
-    extra, ds, v = (1, 1) if lead else (), [], np.asarray(v)
+    v = np.asarray(v)
+    v = v if v.ndim == 4 else v[None]
+    extra, ds = (1, len(v)) if lead else (), []                               # the colors of a voxel are in one chunk
     names = (["t", "c"] if lead else []) + ["z", "y", "x"]
     for lv in range(levels):
-        up = tuple(-(-n // CHUNK) * CHUNK for n in v.shape)
-        a = g.create_array(str(lv), shape=(*extra, *v.shape), chunks=(*extra, *[CHUNK] * 3), shards=(*extra, *up), dtype=v.dtype, fill_value=0,
+        up = tuple(-(-n // CHUNK) * CHUNK for n in v.shape[1:])
+        a = g.create_array(str(lv), shape=(*extra, *v.shape[1:]), chunks=(*extra, *[CHUNK] * 3), shards=(*extra, *up), dtype=v.dtype, fill_value=0,
                            compressors=zarr.codecs.BloscCodec(cname="zstd", clevel=5, shuffle="shuffle", typesize=v.dtype.itemsize), dimension_names=names)
-        a[(0,) * len(extra)] = v
+        a[...] = v[None] if lead else v[0]
+        if empty:
+            a.attrs["_FillValue"] = 0                                          # the usual word for the value of a voxel without data
         f, one, none = 2 ** lv, [1.0] * len(extra), [0.0] * len(extra)
         ds.append(dict(path=str(lv), coordinateTransformations=[dict(type="sequence", input=dict(path=str(lv)), output=dict(name="physical"), transformations=[
             dict(type="scale", scale=one + [float(q * f) for q in np.broadcast_to(step, 3)]),
             dict(type="translation", translation=none + [float(q + p * (f - 1) / 2) for q, p in zip(first, np.broadcast_to(step, 3))])])]))
         if lv + 1 < levels:
             n = 128                                                            # in slices, to keep the memory small
-            v = np.concatenate([half(v[i:i + n]) for i in range(0, v.shape[0], n)])
+            v = np.stack([np.concatenate([half(c[i:i + n]) for i in range(0, len(c), n)]) for c in v])
     axes = ([dict(name="t", type="time", unit="second"), dict(name="c", type="channel")] if lead else []) + AXES
     return dict(name=name, type=kind, metadata=dict(description=about, method="scripts/stack_volume.py"), coordinateSystems=[dict(name="physical", axes=axes)], datasets=ds)
 
 
 def channel(c, top=65535):
     a, b = c["window"]
-    return dict(channels=[dict(label=c["label"], color=c["color"], active=True, window=dict(start=a, end=b, min=0, max=top))])
+    named = c.get("channels", [c])                                            # a color image: red, green, and blue
+    return dict(channels=[dict(label=q["label"], color=q["color"], active=True, window=dict(start=a, end=b, min=0, max=top)) for q in named])
 
 
 def colors(n):
@@ -307,10 +429,13 @@ def volume(s):
     part = fresh(out)
     g = zarr.open_group(part, mode="w", zarr_format=3)
     g.attrs["ome"] = dict(version="0.6", multiscales=[write(g, V, s["levels"], lambda v: mean_of_data(v, s["mean_needs"]), step, first, name, "mean of voxels with data",
-                                                            f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data")], omero=channel(s["channel"]))
+                                                            f"mean over 2 x 2 x 2 voxels; zeros are left out for the sections or slabs; at least {s['mean_needs']} of 8 voxels must have data", empty=True)], omero=channel(s["channel"], np.iinfo(V.dtype).max))
     if about:
+        for r in about["sections"]:                                           # what the store does not say about a section
+            if r["sample"] in s["sections"].get("warnings", {}):
+                r["warning"] = " ".join(filter(None, [r.get("warning"), s["sections"]["warnings"][r["sample"]]]))
         text = {k: s[k] for k in ("space", "description") if k in s}
-        g.attrs["allineate"] = dict(text, sections=len(files), left_out=about["left_out"])
+        g.attrs["allineate"] = dict(text, no_data=0, sections=len(files), left_out=about["left_out"])
         L = g.create_group("labels")
         L.attrs["ome"] = dict(version="0.6", labels=["sections"])
         q = L.create_group("sections")
@@ -318,9 +443,14 @@ def volume(s):
         q.attrs["ome"] = {"version": "0.6", "multiscales": [write(q, W, s["levels"], most, step, first, "sections", "most frequent label", "most frequent of 2 x 2 x 2 voxels; no data only where all have none", False)],
                           "image-label": {"source": {"image": "../../"}, "properties": named,
                                           "colors": [{"label-value": i + 1, "rgba": c} for i, c in enumerate(colors(len(named)))]}}
-        q.attrs["allineate"] = dict(store=s["sections"].get("store_name"), field=s["sections"]["field"])
+        used = dict(field_use="points moved square to the plane fitted to them, onto that plane") if s["sections"].get("flat") else {}
+        q.attrs["allineate"] = dict(store=s["sections"].get("store_name"), field=s["sections"]["field"], **used)
     swap(part, out)
-    print(name, "voxels with data:", int((V > 0).sum()), "of", V.size, "bytes:", sum(f.stat().st_size for f in out.rglob("*") if f.is_file()))
+    if s.get("spatial_reference"):                                            # the BIDS sidecar: a space that BIDS does not list has to be named
+        side = dict(Description=s["description"], SpatialReference=s["spatial_reference"])
+        (out.parent / f"{name}.json").write_text(json.dumps(side, indent=1) + "\n")
+    one = V[0] if V.ndim == 4 else V
+    print(name, "voxels with data:", int((one > 0).sum()), "of", one.size, "bytes:", sum(f.stat().st_size for f in out.rglob("*") if f.is_file()))
 
 
 # ---------------------------------------------------------------------------------------------------------------------- the template
@@ -454,6 +584,8 @@ def pictures(s):
     rows = {r["sample"]: r for r in json.loads((Path(s["pieces"]) / "sections.json").read_text())["sections"]}
     for sample in s["pictures"]:
         r = rows[sample]
+        if s["image"]["value"] == "color":
+            raise SystemExit("`pictures` draws gray volumes only")
         im, i0, ipx = image(s, r, r["zarr"])
         p0, pum, F = field(s, r)
         n = np.array(F.shape[1:]) * 4

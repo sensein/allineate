@@ -23,6 +23,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { watchCsp } from './csp_watch.mjs';
 import { stubDandiApi } from './dandi_api_stub.mjs';
+import { CHANGED } from './manifest_stub.mjs';
 import { tinyModels } from './tiny_model.mjs';
 
 const ROOT = path.resolve(process.env.SITE), OUT = process.env.SHOT_DIR || '.', PORT = +(process.env.PORT || 8472);
@@ -39,6 +40,8 @@ const ARCHIVE = {
   151: ['a1f97dee-4b44-4975-82df-2dffb6c7134c', '7cf5a9ea-205e-48b4-bdd4-545a5c61c510', 'ses-20210718h20m15s50', 3171035, '4d72211e1a0fb431a0e4d45d2087b833-1'],
 };
 const infoOf = (route) => {
+  // when the dataset last changed: without it the page says over the image that its list may be old
+  if (/\/api\/dandisets\/\d{6}\/$/.test(route.request().url())) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ draft_version: { modified: CHANGED } }) });
   const [n, a] = Object.entries(ARCHIVE).find(([, q]) => route.request().url().includes(`/assets/${q[0]}/`)) || [], json = a ? { asset_id: a[0], blob: a[1], zarr: null, path: `sub-MITU01/${a[2]}/micr/sub-MITU01_${a[2]}_sample-${n}_photo.jpg`, size: a[3], metadata: { digest: { 'dandi:dandi-etag': a[4] } } } : { count: 0, next: null, previous: null, results: [] };
   return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(json) });
 };

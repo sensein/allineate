@@ -80,4 +80,4 @@ def main(files):
 if __name__ == "__main__":
     d = os.path.join(HERE, "..", "datasets", "000108", "illumination")
     main(sys.argv[1:] or [os.path.join(d, k + ".json") for k in ("MITU01_20210721h22m29s00_128_YO", "MITU01_20210822h18m19s32_42_LEC",
-                                                                 "MITU01h3_20220219h16m37s36_12_NN")])
+                                                                 "MITU01h3_20220219h16m37s36_12_NN", "MITU01_20210722h16m33s43_126_NN")])

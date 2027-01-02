@@ -317,7 +317,7 @@ export class Zarr {
       if (signal.aborted) throw abortError(signal);
       if (t) await sleep(d[t - 1], signal);
       const get = (url, range) => LINE.go(l, () => READS.go(signal, async (stop, came) => {
-        const r = await fetch(url, { signal: stop, ...(this.keep ? {} : { priority: 'low' }), ...(range ? { headers: { range } } : {}) }); came();   // the image on screen goes before a small picture
+        const r = await fetch(url, { signal: stop, ...(this.keep ? {} : { priority: 'low' }), ...(range ? { headers: { range }, cache: 'no-store' } : {}) }); came();   // the image on screen goes before a small picture. Parts of one file: a browser's cache would let only one of them load at a time
         if (r.status === 404) return null;
         if (r.status === 403) { if (t >= Math.min(2, d.length)) return null; throw new Error('HTTP 403'); }   // S3 answers 403 for a missing key; a transient 403 is retried first
         if (!r.ok || (range && r.status !== 206)) throw new Error(`HTTP ${r.status}`);   // never a whole shard: it can have 5 GB

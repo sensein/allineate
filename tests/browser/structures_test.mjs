@@ -32,7 +32,9 @@ const wideSet = (id, title) => { const j = JSON.parse(EXAMPLE), middle = [34500,
     q.rings = q.rings.map((ring) => ring.map((p) => p.map((v, i) => +(middle[i] + (v - (lo[i] + hi[i]) / 2) * k).toFixed(1)))); }
   return j; };
 const checks = [], problems = [], sent = []; page.on('pageerror', (e) => problems.push(e.message.slice(0, 200)));
-page.on('request', (q) => { const u = new URL(q.url()); if (q.method() !== 'GET' || (/^http/.test(u.protocol) && !['localhost', 'dandiarchive.s3.amazonaws.com'].includes(u.hostname))) sent.push(`${q.method()} ${u.href.slice(0, 120)}`); });
+let dated = false;                                                              // the page asks once in a visit when the dataset of the strips last changed
+page.on('request', (q) => { const u = new URL(q.url()); if (q.isNavigationRequest() && q.frame() === page.mainFrame()) dated = false;
+  if (!dated && q.method() === 'GET' && u.href === 'https://api.dandiarchive.org/api/dandisets/000108/') { dated = true; return; } if (q.method() !== 'GET' || (/^http/.test(u.protocol) && !['localhost', 'dandiarchive.s3.amazonaws.com'].includes(u.hostname))) sent.push(`${q.method()} ${u.href.slice(0, 120)}`); });
 const check = (name, ok, detail = '') => { checks.push(!!ok); console.log((ok ? 'PASS  ' : 'FAIL  ') + name + (detail ? ' | ' + detail : '') + ` [${((Date.now() - t0) / 1000).toFixed(0)} s]`); };
 // How often the archive is asked: 21,208 to 21,959 requests in twelve ordinary runs (eight in CI, one alone and three at once on 4 cores), 46 for one
 // address. With each file asked for twice it is 27,305 and 70. A limit of 30,000 and 60 fails for that, and leaves room for an ordinary run.
