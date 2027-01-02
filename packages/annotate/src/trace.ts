@@ -798,7 +798,15 @@ export function globalToPlane(g: ArrayLike<number>, axis: Axis, dimIdx: Record<A
 }
 
 /** what an image beside the first one can be (#461): a part of layer names and of the names of label documents, so a link cannot bring others */
-export const BESIDE_ROLES: readonly string[] = ['photo', 'mri'];
+export const isBesideRole = (role: string): boolean => /^(?:photo|mri|image-[A-Za-z0-9_-]{1,40})$/.test(role);
+/** the role of the view of a picture (`image:BF`: another image of the piece) as layers and label documents have it (`image-BF`) */
+export const besideRole = (view: string): string =>
+  view.startsWith('image:')
+    ? `image-${view
+        .slice(6)
+        .replace(/[^A-Za-z0-9_-]/g, '_')
+        .slice(0, 40)}`
+    : view;
 
 /**
  * The volume of an image that stands beside the first one (#461), as an outline of a link states it: only what the label document needs, and
@@ -809,14 +817,15 @@ export function besideVolume(v: unknown, asset: string): Record<string, unknown>
   const { shape, voxel_size_um: size, origin_um: origin, pixel_axes: px, dandiset, content, ...o } = v as Record<string, unknown>;
   const three = (x: unknown, ok: (n: number) => boolean): x is number[] =>
     Array.isArray(x) && x.length === 3 && x.every((n) => typeof n === 'number' && Number.isFinite(n) && ok(n));
-  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || o.level !== 0) return null;
+  const level = o.level as number; // another image of a section can be drawn on at a coarser one
+  if (o.asset !== asset || !/^[\w.+-]{1,400}$/.test(asset) || !Number.isInteger(level) || level < 0 || level > 31) return null;
   if (!three(shape, (n) => Number.isInteger(n) && n > 0 && n <= 1e6) || !three(size, (n) => n > 0) || !three(origin, () => true))
     return null;
   return {
     shape,
     voxel_size_um: size,
     origin_um: origin,
-    level: 0,
+    level,
     ...(typeof dandiset === 'string' && /^\d{6}$/.test(dandiset) ? { dandiset } : {}),
     asset,
     ...(typeof content === 'string' && content.length <= 200 ? { content } : {}),

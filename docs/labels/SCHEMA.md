@@ -122,7 +122,8 @@ a hole, a ring inside that hole is an island, and a ring beside the others is an
 - A plane across z, y or x is better written with `axis`: older readers open that.
 - The box around such a shape is mostly empty, so it has a limit of its own: 2^29 voxels in one filled shape (`TILTED_BOX_VOXELS`).
 - Only a document with such a plane is written as 1.6.0. Every other one is still written as 1.5.0.
-- The page draws, shows and changes such shapes on a picture that stands beside an image and is cut at an angle, such as the MRI beside a slab. A picture that
+- The page draws, shows and changes such shapes on a picture that stands beside an image and is cut at an angle, such as the MRI beside a slab or the template
+  beside a section. A picture that
   is opened alone shows straight planes only: the page then says how many shapes lie on a tilted plane, and saves them unchanged.
 - A plane across an axis that is written as a tilted one and lies exactly halfway between two layers can mark the other of the two.
 
@@ -176,7 +177,11 @@ where the strips of the slab lay (issue #295, [STRIPS.md](../models/STRIPS.md)):
 `stated` (as the archive states them; also when it is absent) or `mixed`. `volume.places` says the same for a whole file, and files
 at different places are not merged. `params` is free-form, so no version changes. Absent: not known, as in every shape drawn before.
 
-`properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461).
+`properties.params.beside` is there when the shape was drawn on a picture beside another image, such as the photo beside the stains (issue #461), or another image
+of the same section or of the section next to it, or the template beside a section. Each such picture has a label document of its own, on its own grid.
+Another image of a section takes the level of its pyramid that fits the zoom at its first shape, and `volume` states that `level`, its `shape`,
+and its voxel size.
+The template is another brain's or an average one, and a flat plane stands for the section in it: a place in it is approximate.
 It records how the picture was shown: `asset`, the image it stood beside; `x_y_from_pixel`, the 2 x 3 matrix that gave the place in voxels of that
 image for a column and a row (of a picture that is cut at an angle: `x_y_z_from_um`, 3 x 4, for x, y and z in um); and `from`, the table with the places and its date. It is a record only: the shape is in places of its own image, the one in `volume`.
 

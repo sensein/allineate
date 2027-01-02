@@ -1458,7 +1458,7 @@ $('trace-export').onclick = () => traceDo(async (t) => {
   const done = savePoint(hook(), false);                                         // the labels as exported, for the question about unsaved work (#249)
   const named = who !== 'anonymous', file = await project.labelFile(hook(), named), { omitted } = file;
   let text = file.named;
-  const { more } = file, zip = more.length > 0, begun = JSON.parse(text), of = (d) => `on the ${d.role}`, told = (d) => describeLabelExport(d, since, new Date().toISOString());
+  const { more } = file, zip = more.length > 0, begun = JSON.parse(text), of = (d) => `on the ${d.called}`, told = (d) => describeLabelExport(d, since, new Date().toISOString());
   // one file for each image: a program that reads one gets the shapes of one image (#461)
   const lines = zip ? [`${more.length + 1} label files in a ZIP, one for each image`, ...told(begun).map((l) => `on this image: ${l}`), ...more.flatMap((d) => told(JSON.parse(d.text)).map((l) => `${of(d)}: ${l}`))] : told(begun);
   const kept = describeKeptNames(JSON.parse(omitted), who); for (const d of more) {
@@ -1603,7 +1603,7 @@ function applyAnnotateSettings(raw) {
 /** the stain a shape was drawn on: of its image in a stack, else of the slab on screen */
 const stainOf = (r) => { const im = current && current.image; return im ? (r.axis === 'z' && im.planes && im.planes[r.plane] && im.planes[r.plane].contrast) || '' : (current && current.at.stain) || ''; };
 const goToShape = (r) => traceDo(async (tt) => {
-  const sets = hook().sets; if (r.on && !r.here && sets && sets.on && !tt.hold('')) { const role = r.on === 'MRI' ? 'mri' : r.on, i = sets.info().set.views.findIndex((v) => v.show.includes(role)); if (i >= 0) sets.setActive(i); else if (sets.info().set.views.length < 4) sets.add([role]); }   // the view with that picture, where one is shown at a time
+  const sets = hook().sets, now = r.on && tt.regions().find((q) => q.id === r.id); if (now && !now.here && sets && sets.on && !tt.hold('')) { const role = r.view, i = sets.info().set.views.findIndex((v) => v.show.includes(role)); if (i >= 0) sets.setActive(i); else if (sets.info().set.views.length < 4) sets.add([role]); }   // the view with that picture, where it is closed or one is shown at a time
   if (tt.hold()) return;                                                         // a shape is being drawn: the plane stays
   if (window.__modes) window.__modes.lookAlong(r.axis); tt.goTo(r.id); tt.choose(r.id);
 });
@@ -1916,7 +1916,17 @@ async function openCard(how, { dataset, opening, ...what }) {
   if (goes && window.__modes) window.__modes.follow(dataset, { keep: window.__modes.session.explore.filter.dataset === dataset });
 }
 /** the files of the image on screen, as a project lists its sources */
-const imageSources = () => (current && current.image ? filesIn(current.image).slice(0, 5000).map((f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest, layers: [current.channels[0].layer] })) : []);
+const fileSource = (f) => ({ asset: f.dandi ? f.dandi.path : f.local ? f.local.path : f.name, ...(f.local ? { computer: true, folder: f.local.folder } : {}), ...(f.dandi ? { asset_id: f.dandi.asset, dandiset: f.dandi.dandiset, version: f.dandi.version } : {}), ...(f.url ? { url: f.url } : {}), size: f.size, digest: f.digest });
+const imageSources = (h, labeled) => {
+  if (!current?.image) return [];
+  const sources = filesIn(current.image).slice(0, 5000).map((f) => ({ ...fileSource(f), layers: [current.channels[0].layer] }));
+  // A section panel is temporary. Its document identifies the image even when no viewer layer remains.
+  for (const asset of new Set(labeled)) {
+    const image = asset && h.trace?.sectionFile(asset);
+    if (image) for (const f of filesIn(image)) sources.push({ ...fileSource(f), image_id: asset });
+  }
+  return sources;
+};
 /** the slab on screen as a review set names one (#288, structures/set.ts): the strips of each stain as they were joined, and those of the archive that were left out */
 function openedSlab() {
   const h = hook(), c = current; if (!c || !h || !h.ready || c.at.mode !== 'slab') return null;

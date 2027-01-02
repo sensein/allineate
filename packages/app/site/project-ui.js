@@ -62,8 +62,8 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   const freeName = (p, first = 'trace') => [first, ...[...p.id].map((_, i) => `${first}-${i + 2}`)].find((n) => !p.id.has(n));
   /** The label documents of view `h` as they are now, with their names in project `p`. The first image has one also without shapes, so that the file says
    *  what the others stand beside, but not in a project that has documents already. */
-  const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, text }) => {
-    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, role, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
+  const docsOf = async (h, main, p = null, o = {}) => (await inViewer(h, h.trace.exportAll(o))).filter((d) => d.asset || !p || h.trace.info().own || !p.docs.length).map(({ asset, role, called, text }) => {
+    const b = asset && p && (p.beside || []).find((x) => x.asset === asset); return { asset, role, called, text, name: !asset ? main : b ? b.name : p ? freeName(p, `trace-${role}`) : `trace-${role}` };
   });
   /** `part`: the file does not have all that changed in the view, so the next save looks again. Call it before a file is made of the labels of view `h`. What it gives back takes, once the file is out, the documents that the project has from now on;
    *  `mine`: those of this view, when the project did not have them; `now`: those of this view, when it did. Without it a save on another image would leave that one out (#587) */
@@ -145,7 +145,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
   /** a document has something in it: not only the image that it is of */
   const holds = (d) => { const l = d.doc || JSON.parse(d.text); return (l.annotations || []).length > 0 || Object.keys(l.label_sets || {}).length > 0; };
   /** the documents of a view in a file of their own: under the names that they have without a project */
-  const alone = (mine) => mine.map((d) => ({ name: d.asset ? d.name.replace(/-\d+$/, '') : 'trace', text: d.text }));
+  const alone = (mine) => mine.map((d) => ({ name: d.asset ? `trace-${d.role}` : 'trace', text: d.text }));
 
   /** the page asks what to open (#267): no viewer is on its way */
   const NO_IMAGE = 'no image is open. Open the image that these labels belong to, then this file again';
@@ -164,7 +164,7 @@ export function installProject({ $, images = null, codes = null, sources = () =>
     const { bytes, report } = await writeProject({
       ng: h.viewState(), ui: uiState(), labels: plainDocs(labels), editorCode: $('proj-editor').checked ? $('pycode').value : null, codeOf: (sha) => (codes ? codes.get(sha) : null),
       createdBy: names && who ? who : null, includeCode: $('proj-code').checked, includeNames: names,
-      assets, dandiset: '000108', extraSources: sources(), app: { name: 'allineate', url: site() },
+      assets, dandiset: '000108', extraSources: sources(h, labels.map(assetOf)), app: { name: 'allineate', url: site() },
     });
     const name = `allineate-project-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${PROJECT_SUFFIX}`, a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
