@@ -13,6 +13,7 @@ import { stubDandiApi } from './dandi_api_stub.mjs';
 import { arrangeBy, arranged, openData } from './controls.mjs';
 import { viewIn } from './link.mjs';
 import { ROWS } from './manifest_stub.mjs';
+import { galleryOpensSeveral } from './gallery_checks.mjs';
 const PORT = +(process.env.PORT || 8457), SHOTS = process.env.SHOT_DIR || '.', HERE = path.dirname(fileURLToPath(import.meta.url)), URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const srv = spawn(process.execPath, [path.join(HERE, '../../scripts/serve_site.mjs'), process.env.SITE, String(PORT)]);
 await new Promise((res) => srv.stdout.once('data', res));
@@ -138,6 +139,9 @@ check('... and stops when it is there', await shows(p, 3) && await until(p, () =
   await f.evaluate(() => window.__late); await f.waitForTimeout(6000); slow = 0;
   const still = await f.evaluate(() => ({ asks: !!document.querySelector('dialog[open] #od-ok'), image: window.__shell.current && window.__shell.current.image && window.__shell.current.image.name })); check('a late image does not close the question about an image from a folder', still.asks && !still.image, JSON.stringify(still));
   if (still.asks) { await f.fill('#od-px', '1'); await f.click('#od-ok'); } check('... which then opens', await until(f, () => { const q = window.__shell.current; return !!(q && q.image && q.image.name === 'own.png'); }, null, 30000)); await f.context().close(); fs.rmSync(dir, { recursive: true }); }
+
+// 4b. the gallery (#703): several images chosen and opened together
+{ const g = await fresh(listLink({ filter: { dataset: '000001' } })); await shows(g, 1); await galleryOpensSeveral(g, { check }); await g.context().close(); }
 
 // 5. a link to this view carries the filter: the list stands beside it as thumbnails
 const link = await p.evaluate(() => window.__shell.shareUrl()), carried = viewIn(link).ui.explore;
